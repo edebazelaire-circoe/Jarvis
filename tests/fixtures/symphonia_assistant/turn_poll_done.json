@@ -1,0 +1,13 @@
+{
+  "ok": true,
+  "status": "done",
+  "turn_id": "0b0bf4cdbfd14526b3d5f85e06ddf6d2",
+  "session": {"id": "alfred-20261127184424-794ad211"},
+  "message": {
+    "at": "2026-11-27T18:44:31Z",
+    "role": "assistant",
+    "content": "Votre prochain rendez-vous est le point équipe, demain à 9 heures."
+  },
+  "ui_actions": [],
+  "conversation_id": "home.chat-20261127184415-2d1b02e0"
+}

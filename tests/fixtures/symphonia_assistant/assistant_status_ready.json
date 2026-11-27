@@ -1,0 +1,13 @@
+{
+  "mode": "symphonia",
+  "connection": "ready",
+  "reason": null,
+  "message": null,
+  "since": "2026-11-27T18:00:00Z",
+  "next_attempt_at": null,
+  "attempts": 0,
+  "symphonia_origin": "https://symphonia.example.com",
+  "session_id": "mae_4b1f0c9e2d7a4e8b9c3f5a6d7e8f9a0b",
+  "pa": {"agent_id": "alfred", "display_name": "Alfred"},
+  "protocol_version": 1
+}

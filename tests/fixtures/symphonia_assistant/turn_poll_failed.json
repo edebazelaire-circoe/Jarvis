@@ -1,0 +1,9 @@
+{
+  "ok": true,
+  "status": "failed",
+  "turn_id": "0b0bf4cdbfd14526b3d5f85e06ddf6d2",
+  "error": {
+    "code": "harness_not_found",
+    "message": "no available harness for agent 'alfred': executable 'ollama' was not found on this server (PATH)"
+  }
+}

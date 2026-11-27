@@ -1,0 +1,8 @@
+{
+  "ok": false,
+  "error": {
+    "code": "turn_not_found",
+    "message": "unknown assistant turn 'deadbeef'",
+    "details": {"turn_id": "deadbeef"}
+  }
+}

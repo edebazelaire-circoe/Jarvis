@@ -1,0 +1,291 @@
+# Mode assistant Symphonia — contrat client (niveau 2)
+
+En **mode assistant Symphonia**, le cerveau principal de Jarvis est l'**Assistant personnel (PA)** de la personne
+dans Symphonia. Jarvis garde tout le reste : Voix, Chat, Control Center, réglages, scène, Tool Brain, services
+locaux. Seul l'emplacement `BrainBackend` de Core change d'occupant, et seulement dans ce mode.
+
+| | |
+| --- | --- |
+| **Fil (propriétaire)** | dépôt Symphonia, `docs/concepts/maestro-interface.md` : interface `maestro`, protocole `1`, routes, enveloppes, codes de refus. **Cette page ne le recopie pas** : elle dit ce que Jarvis en fait. |
+| **Contrat typé client** | `jarvis/domain/symphonia_assistant.py` (résolveur de mode, états, raisons, enveloppes `to_payload()` / `from_payload()`, règle d'erreur), importé par les Slices 02 et 05 |
+| **Fixtures** | `tests/fixtures/symphonia_assistant/` : copies conformes de celles de Symphonia (`tests/fixtures/maestro_interface/`) + `assistant_status_*.json` (propres à Jarvis). Changer l'un sans l'autre est interdit. |
+| **Tests** | `tests/unit/test_symphonia_assistant_contract.py` |
+| **Origine** | handoff `jarvis-symphonia-pa-integration-v1` (Symphonia), Slice 01 ; décisions PM-D1..PM-D6 |
+| **Statut** | contrat + types + fixtures. Le backend (02), le conteneur et le lanceur (05), le canal d'actions (04) sont **à venir** : tout ce qui suit est la cible qu'ils implémentent. |
+
+Vocabulaire : **Maestro** est le futur nom du produit et le nom de l'interface côté Symphonia ; le code et le dépôt
+restent **Jarvis** en V1 (`client.name = "jarvis"`). Le mot de réveil « Hey Jarvis » reste.
+
+## 1. Choisir le mode (PM-D6)
+
+Un seul résolveur, `resolve_assistant_mode(cli_mode=, cli_url=, environ=)`, lu par chaque processus à sa
+composition : Core (`_brain_backend_from_env`, Slice 02), Control Center et Voix (Slice 05), lanceur (Slice 05).
+
+| Source | Clé | Valeurs |
+| --- | --- | --- |
+| ligne de commande (prioritaire) | `--mode` | `local` \| `symphonia-assistant` |
+| ligne de commande | `--symphonia-url` | `http(s)://hôte[:port]` |
+| environnement | `JARVIS_ASSISTANT_MODE` | `local` \| `symphonia` (vide = `local`) |
+| environnement | `JARVIS_SYMPHONIA_URL` | `http(s)://hôte[:port]` |
+
+Règles :
+
+- rien de posé = **mode local**, exactement le Jarvis d'aujourd'hui ;
+- l'URL est une **origine** (ni chemin, ni requête, ni identifiant), normalisée ; `http` n'est admis que vers la
+  boucle locale (`localhost`, `127.0.0.0/8`, `::1`), sinon `https` : le cookie de session voyage avec chaque requête ;
+- refus **explicites**, jamais de retour silencieux au cerveau local (`AssistantModeError`, sous-classe de
+  `ConfigurationError` : `jarvis.app.main` écrit une ligne `Jarvis: …` sur stderr et sort en **2**) :
+
+  | Code | Cas |
+  | --- | --- |
+  | `assistant_mode_invalid` | valeur de mode inconnue |
+  | `symphonia_url_missing` | mode assistant sans URL |
+  | `symphonia_url_invalid` | URL illisible, schéma autre que http(s), chemin, requête, identifiant |
+  | `symphonia_url_insecure` | `http` vers une autre machine |
+  | `symphonia_url_without_mode` | `--symphonia-url` sans `--mode symphonia-assistant` (une URL seule ne change jamais de cerveau ; `JARVIS_SYMPHONIA_URL` seule est ignorée en mode local) |
+
+- le mode ne change **jamais** à chaud ni à cause d'une panne réseau : un Symphonia injoignable donne l'état
+  `degraded` (§ 4), pas le cerveau local ;
+- le lanceur transmet le mode à chaque enfant par `AssistantModeConfig.to_environment()` (toujours explicite, y compris
+  `JARVIS_ASSISTANT_MODE=local`).
+
+## 2. Identifiants : lien de connexion et cookie (PM-D2)
+
+Symphonia n'a ni jeton d'API ni appairage : Jarvis s'authentifie comme un navigateur qui a racheté un **Launcher Login
+Link** (lien à usage unique, 10 minutes, session `desktop` de 12 h pour l'**opérateur d'amorçage** du serveur — limite
+V1). Détail du rachat, en-têtes et preuve en conditions réelles : contrat Symphonia § 3.
+
+Sources du lien, lues par Core dans cet ordre chaque fois qu'il n'a pas de session valable (démarrage,
+`auth_required`, `session_expired`) :
+
+1. `JARVIS_SYMPHONIA_LOGIN_LINK` (le lien complet ou le jeton seul) — au démarrage seulement ;
+2. `JARVIS_SYMPHONIA_LOGIN_LINK_FILE` — chemin d'un fichier qui contient le lien ;
+3. la **boîte de dépôt** `<racine runtime>/symphonia-login-link` (`login_link_inbox`), où le lanceur dépose un lien
+   frais (§ 9). Core la **consomme** : il la lit puis l'efface, que le rachat réussisse ou non.
+
+Règles : jamais sur la ligne de commande ; jamais dans un journal, `launcher.json`, `/v1/health`, `/api/status`, un
+support bundle ni un message d'erreur (`login_link_token` et `SessionCookie` ne montrent jamais la valeur) ; le jeton
+est racheté sur l'origine **configurée** (`redemption_url`), jamais sur l'hôte que le lien imprimé nomme. Le cookie
+(nom et valeur tels que reçus, `parse_session_cookie`) vit **en mémoire** de Core en V1 : un redémarrage de Core
+demande un nouveau lien (le lanceur Desktop en fournit un à chaque lancement). Le persister est hors V1.
+
+## 3. Un seul cerveau qui répond (D04, containment — Slice 05)
+
+En mode assistant, la seule source d'une réponse de fond est `BrainOrchestrator` → backend Symphonia. Chaque autre
+chemin qui ferait répondre un modèle local est fermé ou refusé dans ce mode. Inventaire relevé à la lecture (la
+Slice 05 le ré-audite et prouve chaque fermeture) :
+
+| Chemin local | Où | Dans ce mode |
+| --- | --- | --- |
+| Voix `legacy` : la surface Realtime répond elle-même, avec le catalogue d'outils Core et `claude_task` | `v2_config.VoiceArchitecture.LEGACY`, `runtime/realtime_tools.py` | architecture vocale **forcée à `continuous_brain`** (catalogue vide, chaque tour complet part à Core) ; le réglage `voice_arch` et `JARVIS_VOICE_ARCH=legacy` sont ignorés et le contrôle est verrouillé. Une pile vocale sans contrôles de sortie sémantiques (Gemini Live) est refusée, comme en mode continu aujourd'hui |
+| `ClaudeGateway` vers l'agent du Control Center | `runtime/claude_gateway.py` | non construit |
+| Délégation Voix → Back Brain (`voice.delegate->core.job`) | `runtime/back_brain_worker.py`, `voice_surface.back_brain_delegation` | désactivée |
+| Front Brain « Luna » (`front_brain`) | `domain/voice_architecture.py` | refusé |
+| Panneau du Control Center qui interroge directement l'agent local (`POST /api/agent/ask` sans Core) | `runtime/control_center.py` | refusé avec un code stable |
+| Choix du cerveau principal (`provider` « CLI du cerveau », `cli.agent`, `JARVIS_AGENT_CLI`) | `control_center_brain_config_panel.js`, `PATCH /api/brains/core/config` | masqué / verrouillé : il contredit le mode |
+
+Le Tool Brain (décisions d'interface, éteint par défaut) n'est pas un cerveau qui répond : il reste. Les réglages et
+effets de Jarvis restent ; seuls les contrôles qui contredisent le mode sont masqués (D06).
+
+## 4. État de connexion
+
+`ConnectionState` : `connecting` → `ready` ; `ready` → `reconnecting` ; `connecting` / `reconnecting` → `degraded` ;
+`degraded` → `ready`. La connexion s'établit **au démarrage de Core** (rachat du lien, enregistrement de la Maestro
+Session), pas au premier tour, pour que l'état soit visible avant que la personne parle.
+
+| État | Quand |
+| --- | --- |
+| `connecting` | démarrage : aucune session encore |
+| `ready` | cookie valable, Maestro Session vivante, PA résolu (`assistant.display_name` connu) |
+| `reconnecting` | depuis `ready`, perte passagère (session inconnue ou expirée côté serveur, coupure du long-poll) ; ré-enregistrement immédiat ; au-delà de `RECONNECT_WINDOW_S` (10 s) → `degraded` |
+| `degraded` | une `DegradedReason`, rouge et **persistant** jusqu'au retour de `ready` |
+
+| `DegradedReason` | Origine | Reprise (`RETRY_POLICY`) |
+| --- | --- | --- |
+| `symphonia_unreachable` | transport (connexion, délai), 502/503/504 sans code | `backoff` : 1, 2, 4, 8, 16, 30 s (plafond), ±20 % |
+| `symphonia_error` | 5xx avec code, réponse illisible, `identity_unavailable`, `maestro_session_limit` | `backoff` |
+| `pa_unavailable` | `maestro_pa_unavailable`, `conversation_central_required` | `backoff` |
+| `auth_required` | pas de lien, lien refusé (`login_link_invalid`, `login_link_malformed`), `401 auth_required` | `credential` : aucun appel réseau, relecture locale des sources de lien toutes les 2 s |
+| `session_expired` | `401 session_expired` (« connexion à renouveler ») | `credential` |
+| `access_refused` | 403 de classe d'accès ou d'origine (`request_forbidden_origin` : déploiement à corriger) | `slow` : 300 s |
+| `protocol_mismatch` | `maestro_protocol_unsupported`, enveloppe refusée, écho absent, `forbidden` + `unclassified_route` (serveur sans Maestro) | `slow` : 300 s |
+
+La table complète code → réaction est `classify_refusal` ; la règle de lecture d'une erreur (code de premier niveau,
+sinon `error.code`, sinon `http_<statut>`) est `refusal_from_payload`. `details` n'est jamais prononcé ni journalisé
+en entier (il peut porter une trace du serveur). La réaction `reregister` (session inconnue ou expirée) passe par
+`reconnecting` sans dégrader ; `ignore` (résultat d'action tardif) se journalise seulement.
+
+## 5. Un tour en mode assistant (Slice 02)
+
+Le backend `SymphoniaPersonalAssistantBrainBackend` (`jarvis/adapters/symphonia_brain.py`) suit les conventions de
+`ControlCenterBrainBackend` : une session `aiohttp` paresseuse derrière un verrou, `CancelledError` toujours propagé,
+jetons d'erreur stables, `DiagnosticSink`. Requêtes : en-têtes du contrat Symphonia § 3.3 (cookie posé **à la main**,
+aucune jarre de cookies, pas d'`Origin`, `X-Maestro-Protocol: 1`), redirections jamais suivies.
+
+1. Pas `ready` : en `connecting` / `reconnecting`, attendre au plus `TURN_CONNECT_GRACE_S` (5 s) ; sinon **échec
+   immédiat** : parole d'erreur `DEGRADED_MESSAGES[raison]` (`SpeechKind.ERROR`), `FAILED` avec la classe
+   `NOT_READY_FAILURE[raison]` (`symphonia_unreachable`, `symphonia_auth_required`…). **Aucune réponse locale.**
+2. `ACCEPTED` (« Demande transmise à <nom du PA>. »), puis `POST …/messages` avec `TurnDispatch.for_turn(texte,
+   correlation_id, session)`. Échec de transport : un seul nouvel essai immédiat, même `client_request_id` (rejeu
+   idempotent côté serveur) ; puis `symphonia_unreachable`. Refus `reregister` : ré-enregistrer puis un seul nouvel
+   essai. `TurnDispatched.from_payload(…, expected_session_id=…)` exige l'écho, sinon `protocol_mismatch`.
+3. Sondage `GET …/messages/<turn_id>` toutes les `TURN_POLL_INTERVAL_S` (1 s), `TurnOutcome` :
+   `done` → `COMPLETED` + `SPEECH` du texte `message.content` (rien n'est dit s'il est vide) ;
+   `failed` → parole d'erreur + `FAILED` `symphonia_turn_stopped` (`assistant_turn_stopped`) ou `symphonia_turn_failed`
+   (le `error.code` du serveur va au diagnostic, jamais dans la parole) ; `turn_not_found` → `symphonia_turn_lost`.
+4. Délai : `JARVIS_BRAIN_TIMEOUT_S` (défaut 600 s, comme aujourd'hui) → arrêt demandé, `symphonia_turn_timeout`.
+5. Annulation par Core (`CancelledError`, nouvelle prise de parole) : `POST …/stop` `TurnStop(conversation, turn_id)`
+   borné à `STOP_TIMEOUT_S` (3 s), protégé de l'annulation, puis l'annulation est relancée. Le `turn_id` garantit que
+   Jarvis n'arrête jamais un tour tapé sur la page Home.
+6. Un tour `addressing = uncertain` (mode continu) **n'est pas transmis** en V1 : Symphonia n'a pas de convention
+   « pas pour moi », le PA répondrait à une phrase captée à côté. Le tour se solde `COMPLETED` sans parole et une
+   trace `info` `core.brain.symphonia.uncertain_dropped`. (Question ouverte pour une V2 : porter l'adressage.)
+7. Pièces jointes (`turn.attachments`) : non transmises en V1 ; trace `warning`
+   `core.brain.symphonia.attachments_dropped`.
+
+Les marqueurs propres à l'agent du Control Center (`[pas-pour-moi]`, reformulations retirées / redites) ne
+s'appliquent pas : le PA ne les connaît pas.
+
+## 6. Conversations (PM-D1)
+
+Correspondance d'identité : contrat Symphonia § 6.4. Côté Jarvis : chaque `conversation_id` (voix, Chat, Boards)
+aboutit à **la** conversation Home courante du PA ; Jarvis n'envoie jamais de poignée de conversation, il suit donc
+une « Nouvelle conversation » faite dans Symphonia ; `correlation_id` → `client_request_id` = `jarvis:<correlation_id>`
+(`client_request_id()`) ; `work_id` reste `brain-turn:<correlation_id>`. Les tours Jarvis sont visibles sur le rail Home
+de Symphonia (même PA, même fil).
+
+## 7. Capacités optionnelles de Core (PM-D5)
+
+| Capacité sondée par Core | Backend Symphonia V1 | Conséquence |
+| --- | --- | --- |
+| `board_host` (`v2_app.py`) | **absente** | pas de cerveaux de Board côté agent local ; Core garde ses Boards |
+| `next_notices` | **absente** | pas de relais spontanés (fin de sous-agent local) ; les messages autonomes du PA restent dans Symphonia en V1 |
+| `attach_diagnostics` | fournie | journal de Core |
+| `observe_interaction_mode` | **absente** | le mode d'interaction n'est pas transmis au PA en V1 |
+| `run_turn_with_context` (`ContextAwareBrainBackend`) | **absente** en V1 | Core appelle `run_turn(turn, state, emit)` ; le contexte de travail local ne part pas |
+| `base_url` (journal de démarrage de `app.py`) | fournie : l'origine Symphonia | la ligne « Cerveau relié… » nomme Symphonia |
+| `close()` | fournie | ferme le long-poll, tente `…/close` (borné), ferme la session HTTP |
+
+La Slice 02 prouve que Core démarre et sert sans les capacités absentes.
+
+## 8. Où l'état se lit
+
+Un seul bloc, `AssistantConnectionStatus.to_payload()` (fixtures `assistant_status_local.json`,
+`assistant_status_ready.json`, `assistant_status_degraded.json`), publié à trois endroits sans être recalculé :
+
+| Surface | Champ | Propriétaire |
+| --- | --- | --- |
+| Core `GET /v1/health` | `assistant` | Slice 02 |
+| Control Center `GET /api/status` (sondé chaque seconde par la page) | `assistant`, relu de Core dans le même battement que les autres lectures | Slice 05 |
+| `launcher.json` (et `--state-file`) | `assistant` | Slice 05 |
+
+En mode local le bloc vaut `{"mode": "local"}`. La page montre `degraded` en **rouge persistant** avec `message` et la
+prochaine tentative (`next_attempt_at`, `attempts`), et le nom du PA quand `ready` (Slice 05, interface existante
+conservée).
+
+## 9. Lancement, focus, amorçage — Desktop
+
+Contrat demandé par la tâche sœur `symphonia-desktop-shell-pa-v1` : Desktop lance Jarvis, ne le reconstruit pas.
+Point d'entrée : **`launch`** (`jarvis/runtime/product_launcher.py`), le seul qui possède déjà l'instance unique
+(`InstanceLock`, `<racine runtime>/launcher.lock`), l'état publié (`launcher.json`) et la réouverture
+(`reopen_running`). Ce qui suit est la cible de la Slice 05.
+
+### 9.1 Commande (une par système)
+
+| Cas | Commande |
+| --- | --- |
+| Windows, produit installé | `<install>\runtime\python\python.exe -B -m jarvis launch --mode symphonia-assistant --symphonia-url <origine> [--state-file <chemin>]`, lancé avec `CREATE_NO_WINDOW` et stderr capturé (pas `pythonw.exe`, qui n'a pas de stderr) |
+| macOS, produit installé | `<JARVIS.app>/Contents/Resources/package/runtime/python/bin/python3 -B -m jarvis launch …` (mêmes arguments ; `docs/macos-portability.md`) |
+| Checkout de développement | `<checkout>/.venv/Scripts/python.exe` (Windows) ou `<checkout>/.venv/bin/python` `-m jarvis launch …`, **dossier courant = le checkout** (sa racine runtime de développement est `./runtime`, sauf `JARVIS_RUNTIME_DIR`), URL locale admise (`http://127.0.0.1:8000`) |
+
+Environnement fourni par Desktop : `JARVIS_SYMPHONIA_LOGIN_LINK_FILE=<fichier 0600 contenant le lien>` (ou
+`JARVIS_SYMPHONIA_LOGIN_LINK`), `JARVIS_LAUNCHER_NOTIFY=stderr` (jamais de boîte de dialogue), au besoin
+`JARVIS_OPEN_BROWSER=0`, et en développement à côté d'un autre Jarvis : `JARVIS_CORE_PORT`, `JARVIS_UI_PORT`,
+`JARVIS_DATA_ROOT`. **Aucun identifiant sur la ligne de commande.**
+
+### 9.2 Comportement de `launch` en mode assistant
+
+1. Résoudre le mode (§ 1) ; refus → sortie **2**.
+2. Admission : produit installé comme aujourd'hui ; checkout de développement **admis seulement en mode assistant**
+   (le mode local garde le refus `not_installed_product`).
+3. Remise du lien : s'il y en a un, il est déposé dans la boîte `<racine runtime>/symphonia-login-link` (écriture
+   atomique, droits du seul utilisateur) et le fichier source est effacé. Jamais copié ailleurs.
+4. Instance unique : verrou tenu par un autre lanceur → lire `launcher.json` ; même mode et même origine → rouvrir la
+   page (`reopen_running`) et sortir **0** (le lien déposé à l'étape 3 renouvelle la session de l'instance en cours :
+   son Core consomme la boîte) ; autre mode ou autre origine → sortie **4** `already_running_other_mode` ;
+   `launcher.json` illisible (instance en démarrage) → sortie **0**.
+5. Verrou libre mais un Core répond déjà sur le port configuré (Jarvis lancé hors lanceur) → sortie **3**
+   `ports_in_use` ; aucune tentative d'adoption.
+6. Démarrage des enfants avec `to_environment()` ; la suite est le lanceur d'aujourd'hui.
+
+« Focus » en V1 = rouvrir la page du Control Center dans le navigateur par défaut (`webbrowser.open`, ce que fait
+`reopen_running`) : Jarvis n'a pas de fenêtre native, Desktop ne doit supposer aucun handle de fenêtre.
+
+### 9.3 Codes de sortie et stderr
+
+| Code | Sens |
+| --- | --- |
+| 0 | instance déjà ouverte dans le même mode (page rouverte) ; ou arrêt propre après « Quitter JARVIS » |
+| 1 | échec du lancement (enfant impossible, Core pas prêt dans le délai…) |
+| 2 | configuration refusée (mode, URL, admission) |
+| 3 | `ports_in_use` |
+| 4 | `already_running_other_mode` |
+| 130 | Ctrl+C |
+
+En cas d'échec, la **dernière ligne de stderr** est exactement `jarvis-launch: <code>: <message>` (une ligne, sans
+identifiant ni chemin d'identifiant), `<code>` étant le code stable (`symphonia_url_missing`, `ports_in_use`,
+`child_unstartable`…).
+
+### 9.4 Fichier d'état
+
+`<racine runtime>/launcher.json`, recopié à l'identique dans `--state-file` quand il est donné, écrit atomiquement,
+effacé à l'arrêt. `schema: "jarvis.launcher-state"`, **`schema_version: 2`** ajoute à la version 1 :
+
+| Champ | Valeurs |
+| --- | --- |
+| `phase` | `starting` (avant Core et Control Center prêts) \| `running` \| `stopping` |
+| `assistant` | le bloc du § 8, relu de Core `/v1/health` par la boucle de veille (au plus toutes les 2 s) |
+
+Desktop sait que Jarvis est utilisable quand `phase = running` et `assistant.connection = ready` ; un fichier absent
+après la sortie du processus = échec, expliqué par le code de sortie et la ligne stderr.
+
+## 10. Capacités locales (Slice 04, vue client)
+
+- Manifeste à l'enregistrement : vide (`[]`) jusqu'à la Slice 04, puis une **liste blanche explicite** de capacités
+  en lecture (`side_effect: read`, plafond V1 côté Symphonia). Rien de générique : ni shell, ni fichier, ni DOM.
+- Exécution : seulement par un chemin Jarvis existant qui applique sa propre politique. Constat de lecture qui corrige
+  la prémisse de PM-D4 : `POST /v1/mcp/tools/call` n'exécute que les outils des **plugins MCP** (`<plugin_id>.<nom>`)
+  et refuse les noms natifs (`native_tool_call_directly`) ; les outils natifs décrits par `mcp_tool_meta.ToolMeta`
+  sont servis par les serveurs MCP stdio du cerveau, pas par une route de Core. Le chemin natif candidat est
+  `CoreToolRouter` (`POST /v1/tools/call`, politique `V2ActionBroker`, dont les `ActionImpact.READ_ONLY` :
+  `memory_search`, `calendar_list`, `calendar_get`, `drive_search`, `drive_get`, `drive_read`). La Slice 04 choisit et
+  prouve.
+- Chaque action : jamais commencée après son `deadline` (`ActionRequest.expired`) ; un refus de la politique locale
+  ou de la personne → `denied` ; indisponible → `unavailable` ; échec → `error` ; abandon local → `timeout`
+  (`ActionResult`). Un résultat tardif refusé par le serveur est journalisé et oublié.
+
+## 11. Journal
+
+`RuntimeJournal` de Core, événements `core.brain.symphonia.*` : changement d'état (`connection`, `reason`, `attempts`),
+enregistrement / renouvellement après interruption / remplacement / fermeture de session (identifiants seulement),
+tour transmis / terminé / échoué (`correlation_id`, `turn_id`, code), tours non transmis (incertain, pièces jointes).
+Le chemin normal est journalisé en `info`. Jamais un jeton, un cookie, un lien, le texte d'un tour ni `details`.
+
+## 12. Requis, défaut, interdit
+
+- **Requis** : mode explicite ; refus typés ; aucune réponse locale en mode assistant ; écho de session vérifié ;
+  état publié au § 8 ; reprise automatique ; secrets hors de tout enregistrement.
+- **Défaut** : mode local ; bail 60 s, attente 25 s, sondage 1 s, délai du tour 600 s, manifeste vide.
+- **Interdit** : basculer de cerveau sur une panne ; rejouer un tour en local ; un identifiant en argument de
+  commande ; suivre une redirection de rachat ; envoyer un jeton à une autre origine que celle configurée ; une jarre
+  de cookies implicite ; un canal entrant sur la machine de la personne ; une capacité générique.
+
+## 13. Répartition
+
+| Slice | Dépôt | Possède |
+| --- | --- | --- |
+| 01 | les deux | ce contrat, le contrat Symphonia, `jarvis/domain/symphonia_assistant.py`, les fixtures |
+| 02 | Jarvis | `jarvis/adapters/symphonia_brain.py`, `_brain_backend_from_env`, connexion et état dans Core (`/v1/health`) |
+| 03 | Symphonia | routes de session, champ d'entrée, liaison de run, module `maestro` |
+| 04 | les deux | canal d'actions, liste blanche, outils `maestro.*` |
+| 05 | Jarvis | `argparse` / `launch`, containment (§ 3), `/api/status`, interface, `launcher.json` v2 |

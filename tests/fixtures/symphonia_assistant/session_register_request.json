@@ -1,0 +1,33 @@
+{
+  "interface": "maestro",
+  "client": {
+    "name": "jarvis",
+    "version": "0.2.0",
+    "instance_id": "jvi_8f3c2a1b9d0e4f56",
+    "platform": "windows"
+  },
+  "lease_seconds": 60,
+  "capabilities": [
+    {
+      "name": "calendar_list",
+      "title": "Lister les événements de l'agenda",
+      "description": "Liste les événements de l'agenda de la personne entre deux instants, lus sur son ordinateur par Jarvis.",
+      "side_effect": "read",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "start": {"type": "string", "description": "Début, ISO 8601 avec fuseau"},
+          "end": {"type": "string", "description": "Fin, ISO 8601 avec fuseau"}
+        },
+        "required": ["start", "end"],
+        "additionalProperties": false
+      },
+      "output_example": {
+        "events": [
+          {"title": "Point équipe", "start": "2026-11-28T09:00:00+01:00", "end": "2026-11-28T09:30:00+01:00"}
+        ]
+      },
+      "timeout_seconds": 20
+    }
+  ]
+}

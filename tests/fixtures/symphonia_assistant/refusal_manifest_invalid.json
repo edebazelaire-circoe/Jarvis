@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "status": 400,
+  "code": "maestro_manifest_invalid",
+  "message": "Le manifeste de capacités est invalide : rien n'a été enregistré.",
+  "details": {"field": "capabilities[3].name", "reason": "duplicate"}
+}
