@@ -9,9 +9,9 @@ locaux. Seul l'emplacement `BrainBackend` de Core change d'occupant, et seulemen
 | **Fil (propriétaire)** | dépôt Symphonia, `docs/concepts/maestro-interface.md` : interface `maestro`, protocole `1`, routes, enveloppes, codes de refus. **Cette page ne le recopie pas** : elle dit ce que Jarvis en fait. |
 | **Contrat typé client** | `jarvis/domain/symphonia_assistant.py` (résolveur de mode, états, raisons, enveloppes `to_payload()` / `from_payload()`, règle d'erreur), importé par les Slices 02 et 05 |
 | **Fixtures** | `tests/fixtures/symphonia_assistant/` : copies conformes de celles de Symphonia (`tests/fixtures/maestro_interface/`) + `assistant_status_*.json` (propres à Jarvis). Changer l'un sans l'autre est interdit. |
-| **Tests** | `tests/unit/test_symphonia_assistant_contract.py` (contrat) ; `tests/unit/test_symphonia_brain_backend.py` (backend, contre le faux serveur `tests/fakes/fake_symphonia.py`) |
+| **Tests** | `tests/unit/test_symphonia_assistant_contract.py` (contrat) ; `tests/unit/test_symphonia_brain_backend.py` (backend, contre le faux serveur `tests/fakes/fake_symphonia.py`) ; `tests/unit/test_symphonia_capabilities.py` (liste blanche, exécuteur, vrai `CoreToolRouter`) |
 | **Origine** | handoff `jarvis-symphonia-pa-integration-v1` (Symphonia), Slice 01 ; décisions PM-D1..PM-D6 |
-| **Statut** | contrat + types + fixtures. **Construit (Slice 02)** : le backend et la connexion de Core (`jarvis/adapters/symphonia_brain.py`), la sélection dans `_brain_backend_from_env`, le bloc `assistant` de `/v1/health` — §§ 2, 4-8 et 11, marqués **[construit]**, avec les détails que l'implémentation a fixés. **À venir** : le conteneur et le lanceur (05), le canal d'actions (04). |
+| **Statut** | contrat + types + fixtures. **Construit (Slice 02)** : le backend et la connexion de Core (`jarvis/adapters/symphonia_brain.py`), la sélection dans `_brain_backend_from_env`, le bloc `assistant` de `/v1/health` — §§ 2, 4-8 et 11, marqués **[construit]**. **Construit (Slice 04)** : les capacités locales (§ 10 : liste blanche `memory_search`, exécution par `CoreToolRouter`, une tâche par action) et leur journal (§ 11), éprouvés contre un vrai Displayer. **À venir** : le conteneur et le lanceur (05). |
 
 Vocabulaire : **Maestro** est le futur nom du produit et le nom de l'interface côté Symphonia ; le code et le dépôt
 restent **Jarvis** en V1 (`client.name = "jarvis"`). Le mot de réveil « Hey Jarvis » reste.
@@ -212,6 +212,7 @@ de Symphonia (même PA, même fil).
 | `board_host` (`v2_app.py`) | **absente** | pas de cerveaux de Board côté agent local ; Core garde ses Boards |
 | `next_notices` | **absente** | pas de relais spontanés (fin de sous-agent local) ; les messages autonomes du PA restent dans Symphonia en V1 |
 | `attach_diagnostics` | fournie | journal de Core |
+| `attach_core_tools` (Slice 04, sondée après `attach_diagnostics`) | fournie | le `CoreToolRouter` de Core : manifeste et exécuteur des capacités locales (§ 10) |
 | `observe_interaction_mode` | **absente** | le mode d'interaction n'est pas transmis au PA en V1 |
 | `run_turn_with_context` (`ContextAwareBrainBackend`) | **absente** en V1 | Core appelle `run_turn(turn, state, emit)` ; le contexte de travail local ne part pas |
 | `base_url` (journal de démarrage de `app.py`) | fournie : l'origine Symphonia | la ligne « Cerveau relié… » nomme Symphonia |
@@ -309,24 +310,50 @@ effacé à l'arrêt. `schema: "jarvis.launcher-state"`, **`schema_version: 2`** 
 Desktop sait que Jarvis est utilisable quand `phase = running` et `assistant.connection = ready` ; un fichier absent
 après la sortie du processus = échec, expliqué par le code de sortie et la ligne stderr.
 
-## 10. Capacités locales (Slice 04, vue client)
+## 10. Capacités locales (Slice 04, vue client) — [construit] [éprouvé]
 
-- Manifeste à l'enregistrement : vide (`[]`) jusqu'à la Slice 04, puis une **liste blanche explicite** de capacités
-  en lecture (`side_effect: read`, plafond V1 côté Symphonia). Rien de générique : ni shell, ni fichier, ni DOM.
-- **[construit, provisoire]** Jusqu'à la Slice 04, toute action reçue dans le long-poll est soldée `unavailable`
-  (`error.code` `maestro_capability_unavailable`), une action échue n'est pas soldée (le serveur l'a déjà fait), un
-  refus `ignore` du résultat est journalisé et oublié (`docs/legacy/symphonia-actions-unavailable.md`). Couture de la
-  Slice 04 : `SymphoniaConnection(action_handler=…)` ; les actions sont traitées une à une dans la tâche du long-poll.
-- Exécution : seulement par un chemin Jarvis existant qui applique sa propre politique. Constat de lecture qui corrige
-  la prémisse de PM-D4 : `POST /v1/mcp/tools/call` n'exécute que les outils des **plugins MCP** (`<plugin_id>.<nom>`)
-  et refuse les noms natifs (`native_tool_call_directly`) ; les outils natifs décrits par `mcp_tool_meta.ToolMeta`
-  sont servis par les serveurs MCP stdio du cerveau, pas par une route de Core. Le chemin natif candidat est
-  `CoreToolRouter` (`POST /v1/tools/call`, politique `V2ActionBroker`, dont les `ActionImpact.READ_ONLY` :
-  `memory_search`, `calendar_list`, `calendar_get`, `drive_search`, `drive_get`, `drive_read`). La Slice 04 choisit et
-  prouve.
-- Chaque action : jamais commencée après son `deadline` (`ActionRequest.expired`) ; un refus de la politique locale
-  ou de la personne → `denied` ; indisponible → `unavailable` ; échec → `error` ; abandon local → `timeout`
-  (`ActionResult`). Un résultat tardif refusé par le serveur est journalisé et oublié.
+Le PA peut demander à Jarvis d'exécuter une capacité locale (`maestro.<nom>`, fil Symphonia § 8). Code :
+`jarvis/adapters/symphonia_capabilities.py` (liste blanche, exécuteur) et `SymphoniaConnection`
+(`jarvis/adapters/symphonia_brain.py` : manifeste, tâches, échéances, envoi du résultat).
+
+- **Manifeste = liste blanche explicite** (`ALLOWLIST`), annoncé à l'enregistrement. V1 : **une** entrée,
+  `memory_search` (`side_effect: read`, délai 20 s) — la mémoire à long terme de Jarvis cherchée par l'outil mémoire
+  DU CERVEAU (`BrainMemoryTools.search` : portées de la politique du cerveau, au plus 3 appels mémoire par tour du PA,
+  un tour neuf du PA — un `turn_id` neuf — rouvre le budget). Schéma fermé (`query` 1-2 000 caractères, `limit` 1-8),
+  sortie `{items: [{id, title, text, level, retention, source, revision, why}], degraded, calls_left}` (la forme de
+  `GET /v1/memory/brain/search`, `SearchOutcome.to_payload`). Annoncée seulement quand Core a une mémoire
+  (`CoreToolRouter.memory_available`) ; sans exécuteur branché, le manifeste est vide.
+- **Hors liste en V1** : `calendar_list` / `calendar_get` / `drive_search` / `drive_get` / `drive_read` (pourtant
+  `READ_ONLY`). Sans identifiants Google, l'agenda de Core est un agenda de repli en mémoire (un succès vide mentirait)
+  et Drive répond « Aucun Google Drive n'est configuré » ; Symphonia a ses propres outils d'agenda. Les ajouter = une
+  entrée de `ALLOWLIST` + un test, le jour où leurs identifiants sont prouvés. Rien de générique : un nom hors liste
+  n'atteint jamais le routeur (`unavailable` `maestro_capability_unknown`) ; ni shell, ni fichier, ni DOM.
+- **Exécution par le chemin de Jarvis** (PM-D4 amendée) : `CoreToolRouter.call` — le routeur EN PROCESSUS de Core, celui
+  de `POST /v1/tools/call` — et sa politique `V2ActionBroker`. Constat de lecture : le routeur avait `memory_search`
+  dans sa table de politique (`READ_ONLY`) mais aucune exécution (il répondait `deny`) ; la Slice 04 l'a branchée sur
+  `BrainMemoryTools` (`jarvis/core/v2_tools.py`, `memory_tools=lambda: self.memory.tools`). Core remet le routeur au
+  backend par la capacité optionnelle `attach_core_tools` (§ 7), sondée après `attach_diagnostics`.
+- **La politique locale décide, jamais Symphonia** : `confirm` n'est **jamais** accordé à distance (la confirmation que
+  le routeur garde en attente est retirée par un « non », puis `denied` `jarvis_confirmation_required`) ; `clarify` →
+  `denied` `jarvis_policy_clarify` ; `deny` → `denied` `jarvis_policy_denied` (ou `unavailable` `memory_unavailable`
+  quand Core n'a pas de mémoire) ; budget mémoire épuisé → `denied` `memory_tool_budget_exceeded` ; portée refusée →
+  `denied` `memory_scope_denied` ; arguments hors contrat, requête sans mot cherchable → `error` `invalid_arguments` ;
+  défaut de Jarvis → `error` `local_capability_failed` (type journalisé, jamais le message brut).
+- **Cycle de vie** : chaque action remise par le long-poll s'exécute dans **sa propre tâche** ; le long-poll continue et
+  tient le bail. Jamais commencée après son `deadline` (`action.expired`) ; bornée par l'échéance moins
+  `ACTION_RESULT_MARGIN_S` (1 s), au-delà `timeout` `local_deadline` (la durée annoncée par le serveur,
+  `deadline - issued_at`, borne aussi, contre un décalage d'horloge). Un résultat refusé par le serveur
+  (`already_settled`, session perdue) est journalisé et oublié, jamais renvoyé. **Déconnexion** (long-poll en échec,
+  identifiants perdus, arrêt de Core, manifeste changé) : le travail local en vol est **annulé**, rien n'est soldé ni
+  rejoué. **Manifeste changé** sur une session vivante : ré-enregistrement (remplacement, même `instance_id`) ; le
+  serveur solde `unavailable` ce que l'ancienne session avait en attente.
+- **[éprouvé]** 2026-11-27 contre un vrai Displayer (port 18781) et un vrai Core en mode assistant (port 18782),
+  mémoire semée par l'API de Jarvis (`POST /v1/memory/candidates` puis décision `accept`) : enregistrement
+  `capabilities: ["memory_search"]`, action reçue puis soldée `ok` en 5 ms, le PA (modèle scripté côté serveur,
+  outil de dev non versionné) a lu la vraie note et Jarvis a dit sa réponse. Jarvis tué (SIGKILL) : l'action suivante
+  est remise dans le long-poll mort puis soldée `timeout` par le serveur, la suivante `timeout`, la dernière
+  `unavailable` (`maestro_session_expired`) à l'expiration du bail, et l'outil `maestro.memory_search` disparaît de
+  l'étape suivante du PA. Détail : contrat Symphonia § 8.6.
 
 ## 11. Journal
 
@@ -340,21 +367,34 @@ Le chemin normal est journalisé en `info`. Jamais un jeton, un cookie, un lien,
 `login_link_unreadable`, `login_link_unconsumed`, `cookie_expired`, `credentials_dropped`, `session_registered`
 (`replaced_session_id`, `maestro_module`, `refused_capabilities`), `session_lost`, `session_closed`,
 `session_close_failed`, `call_failed` (`operation`, `code`, `status`, `reaction`, `reason`, `attempts`,
-`exception_type`), `supervisor_failed`, `action_unavailable`, `action_expired`, `action_settled`,
-`action_result_ignored`, `turn_dispatched` (`turn_id`, `replayed`, `session_id`), `dispatch_retry`, `turn_completed`
+`exception_type`), `supervisor_failed`, `turn_dispatched` (`turn_id`, `replayed`, `session_id`), `dispatch_retry`, `turn_completed`
 (`answer_chars`), `turn_failed_remote` (`code` du serveur et son message, borné), `turn_failed` (`error_class`,
 `code`), `turn_cancelled`, `turn_stop_requested` (`outcome`), `turn_stop_failed`, `uncertain_dropped`,
 `attachments_dropped`, `system_turn_dropped`, `status_invalid`. Le composition root écrit aussi `brain.backend` « Cerveau relié à
 l'Assistant personnel de Symphonia » (`url` : l'origine).
 
+**[construit, Slice 04]** Capacités locales (`core.brain.symphonia.action.*`, identifiants et codes seulement, jamais un
+argument ni un résultat) : `action.manifest` (`capabilities` : les noms annoncés), `action.capabilities_refused`
+(`warning`, nom + code de chaque capacité que Symphonia a refusée), `action.received` (`action_id`, `capability`,
+`turn_id`, `deadline`), `action.settled` (`status`, `code`, `duration_ms` ; `warning` quand ce n'est pas `ok`),
+`action.expired` (reçue après son échéance, jamais commencée), `action.cancelled` (une action annulée en vol) et
+`action.cancelled_all` (`reason` : `connection_lost`, `credentials_dropped`, `manifest_changed`, `closing` ; `count`),
+`action.failed` (`error`, `exception_type` : défaut de Jarvis), `action.result_refused` (le serveur refuse le résultat,
+réaction `ignore`, p. ex. `maestro_action_already_settled`) et `action.result_failed` (autre échec de l'envoi), tous
+deux oubliés, `action.unavailable` (aucun exécuteur branché). `session_registered` porte maintenant les noms acceptés et
+refusés. Côté serveur, les lignes `maestro action issued` / `settled` (contrat Symphonia § 8.6) portent les mêmes
+`action_id`.
+
 ## 12. Requis, défaut, interdit
 
 - **Requis** : mode explicite ; refus typés ; aucune réponse locale en mode assistant ; écho de session vérifié ;
   état publié au § 8 ; reprise automatique ; secrets hors de tout enregistrement.
-- **Défaut** : mode local ; bail 60 s, attente 25 s, sondage 1 s, délai du tour 600 s, manifeste vide.
+- **Défaut** : mode local ; bail 60 s, attente 25 s, sondage 1 s, délai du tour 600 s, manifeste = la liste blanche
+  (`memory_search` quand Core a une mémoire, sinon vide), marge d'échéance d'une action 1 s.
 - **Interdit** : basculer de cerveau sur une panne ; rejouer un tour en local ; un identifiant en argument de
   commande ; suivre une redirection de rachat ; envoyer un jeton à une autre origine que celle configurée ; une jarre
-  de cookies implicite ; un canal entrant sur la machine de la personne ; une capacité générique.
+  de cookies implicite ; un canal entrant sur la machine de la personne ; une capacité générique ; relayer un nom
+  d'outil hors liste blanche ; accorder une confirmation locale à distance ; rejouer une action.
 
 ## 12 bis. Lancer Core en mode assistant (opérateur)
 
@@ -386,5 +426,5 @@ serveur : `tests/fakes/fake_symphonia.py` (`FakeSymphonia`, `mint_link()`).
 | 01 | les deux | ce contrat, le contrat Symphonia, `jarvis/domain/symphonia_assistant.py`, les fixtures |
 | 02 | Jarvis | `jarvis/adapters/symphonia_brain.py`, `_brain_backend_from_env`, connexion et état dans Core (`/v1/health`) |
 | 03 | Symphonia | routes de session, champ d'entrée, liaison de run, module `maestro` |
-| 04 | les deux | canal d'actions, liste blanche, outils `maestro.*` |
+| 04 | les deux | canal d'actions, liste blanche, outils `maestro.*` — **construit** (`symphonia_capabilities.py`, `memory_search` de `CoreToolRouter`, sonde `attach_core_tools`) |
 | 05 | Jarvis | `argparse` / `launch`, containment (§ 3), `/api/status`, interface, `launcher.json` v2 |

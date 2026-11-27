@@ -9,6 +9,9 @@ formes des fixtures. Ce que ces tests tiennent (`docs/symphonia-assistant-mode.m
 - la reprise automatique (perte de connexion, session oubliée, cookie expiré, lien neuf dans la boîte de dépôt) ;
 - l'annulation qui arrête CE tour (`turn_id`), le délai du tour, la session refusée à l'envoi ;
 - la composition (`_brain_backend_from_env`) et un Core réel qui sert sans `board_host` / `next_notices` ;
+- les capacités locales (Slice 04) : manifeste annoncé, action dans sa propre tâche pendant que le long-poll tient le
+  bail, échéance locale, action échue jamais commencée, déconnexion qui annule sans rejouer, manifeste changé qui
+  remplace la session, résultat refusé oublié, un Core réel qui exécute `memory_search` par son routeur ;
 - qu'aucun jeton, cookie, lien ni texte de tour n'entre au journal.
 """
 
@@ -56,6 +59,7 @@ from jarvis.domain.v2 import (
 )
 from jarvis.ports.v2 import BrainBackend
 from tests.fakes.fake_symphonia import FakeSymphonia, TurnScript
+from tests.unit.test_symphonia_capabilities import FakeRouter
 
 ANSWER = "Votre prochain rendez-vous est le point équipe, demain à 9 heures."
 QUESTION = "Quel est mon prochain rendez-vous ?"
@@ -555,7 +559,7 @@ async def test_uncertain_and_system_turns_are_not_forwarded_and_attachments_are_
     assert journal.of("attachments_dropped")[0]["count"] == 1
 
 
-async def test_an_action_handed_out_before_slice_04_is_answered_unavailable(symphonia, tmp_path):
+async def test_without_an_executor_the_manifest_is_empty_and_an_action_is_refused_unavailable(symphonia, tmp_path):
     backend, journal = backend_for(symphonia, tmp_path)
     try:
         await connected(backend)
@@ -564,10 +568,183 @@ async def test_an_action_handed_out_before_slice_04_is_answered_unavailable(symp
     finally:
         await backend.close()
 
+    assert symphonia.registrations[0]["capabilities"] == []
     assert symphonia.results == [{"action_id": action.action_id, "body": {
         "status": "unavailable", "error": {"code": ACTION_UNAVAILABLE_CODE,
-                                           "message": "Jarvis n'exécute encore aucune capacité locale."}}}]
-    assert journal.of("action_unavailable")[0]["capability"] == "calendar_list"
+                                           "message": "Jarvis n'exécute aucune capacité locale dans cette configuration."}}}]
+    assert journal.of("action.unavailable")[0]["capability"] == "calendar_list"
+
+
+# ---------------------------------------------------------------------- capacités locales (Slice 04)
+
+
+class BlockingRouter(FakeRouter):
+    """`CoreToolRouter` dont l'exécution attend `release` : prouve qu'une action ne bloque pas le long-poll."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.release = asyncio.Event()
+        self.started = asyncio.Event()
+        self.cancelled = False
+
+    async def call(self, name, arguments, *, conversation_id):  # noqa: ANN001
+        self.calls.append((name, dict(arguments), conversation_id))
+        self.started.set()
+        try:
+            await self.release.wait()
+        except asyncio.CancelledError:
+            self.cancelled = True
+            raise
+        return dict(self.answer)
+
+
+def polls(server: FakeSymphonia) -> int:
+    return sum(1 for item in server.requests if item["method"] == "GET" and item["path"].endswith("/actions"))
+
+
+async def test_the_registration_announces_the_allowlist_and_an_action_round_trips(symphonia, tmp_path):
+    backend, journal = backend_for(symphonia, tmp_path)
+    router = FakeRouter()
+    backend.attach_core_tools(router)
+    try:
+        await connected(backend)
+        accepted = backend.connection.session.capabilities
+        action = symphonia.queue_action("memory_search", {"query": "dentiste"}, turn_id="turn-1")
+        await until(lambda: symphonia.results)
+    finally:
+        await backend.close()
+
+    [announced] = symphonia.registrations[0]["capabilities"]
+    assert announced["name"] == "memory_search" and announced["side_effect"] == "read"
+    assert accepted == ("memory_search",)
+    assert router.calls == [("memory_search", {"query": "dentiste", "limit": 6}, None)]
+    [posted] = symphonia.results
+    assert posted["action_id"] == action.action_id and posted["body"]["status"] == "ok"
+    assert posted["body"]["result"]["items"][0]["title"] == "Dentiste"
+    received, settled = journal.of("action.received")[0], journal.of("action.settled")[0]
+    assert received["turn_id"] == "turn-1" and settled["status"] == "ok" and settled["code"] is None
+    assert "dentiste" not in json.dumps(journal.rows, ensure_ascii=False)  # ni argument ni résultat au journal
+
+
+async def test_an_action_runs_in_its_own_task_while_the_long_poll_keeps_the_lease(symphonia, tmp_path):
+    backend, _ = backend_for(symphonia, tmp_path)
+    router = BlockingRouter()
+    backend.attach_core_tools(router)
+    try:
+        await connected(backend)
+        symphonia.queue_action("memory_search", {"query": "dentiste"})
+        await asyncio.wait_for(router.started.wait(), 5)
+        seen = polls(symphonia)
+        await until(lambda: polls(symphonia) >= seen + 2)  # le long-poll continue pendant que l'action tourne
+        assert symphonia.results == [] and backend.connection.state is ConnectionState.READY
+        router.release.set()
+        await until(lambda: symphonia.results)
+    finally:
+        await backend.close()
+    assert symphonia.results[0]["body"]["status"] == "ok"
+
+
+async def test_an_action_past_its_local_budget_answers_timeout_before_the_server_deadline(symphonia, tmp_path):
+    backend, journal = backend_for(symphonia, tmp_path)
+    router = BlockingRouter()
+    backend.attach_core_tools(router)
+    try:
+        await connected(backend)
+        symphonia.queue_action("memory_search", {"query": "dentiste"}, timeout_s=1.5)
+        await until(lambda: symphonia.results, timeout=5)
+    finally:
+        await backend.close()
+    body = symphonia.results[0]["body"]
+    assert body == {"status": "timeout", "error": {"code": "local_deadline", "message": body["error"]["message"]}}
+    assert router.cancelled is True and journal.of("action.settled")[0]["status"] == "timeout"
+
+
+async def test_an_action_handed_out_after_its_deadline_is_never_started(symphonia, tmp_path):
+    backend, journal = backend_for(symphonia, tmp_path)
+    router = FakeRouter()
+    backend.attach_core_tools(router)
+    try:
+        await connected(backend)
+        action = symphonia.queue_action("memory_search", {"query": "dentiste"}, timeout_s=-1)
+        await until(lambda: journal.of("action.expired"))
+    finally:
+        await backend.close()
+    assert router.calls == [] and symphonia.results == []
+    assert journal.of("action.expired")[0]["action_id"] == action.action_id
+
+
+async def test_a_lost_connection_cancels_the_local_work_and_retries_nothing(symphonia, tmp_path):
+    backend, journal = backend_for(symphonia, tmp_path)
+    router = BlockingRouter()
+    backend.attach_core_tools(router)
+    try:
+        await connected(backend)
+        symphonia.queue_action("memory_search", {"query": "dentiste"})
+        await asyncio.wait_for(router.started.wait(), 5)
+        await symphonia.stop()  # Symphonia tombe : le long-poll échoue
+        await until(lambda: router.cancelled)
+        assert journal.of("action.cancelled") and journal.of("action.cancelled_all")[0]["reason"] == "connection_lost"
+        await symphonia.start()
+        await until(lambda: backend.connection.state is ConnectionState.READY and len(symphonia.registrations) >= 2)
+    finally:
+        await backend.close()
+    assert symphonia.results == [] and len(router.calls) == 1  # rien n'est soldé ni rejoué
+
+
+async def test_a_manifest_change_replaces_the_live_session(symphonia, tmp_path):
+    backend, journal = backend_for(symphonia, tmp_path)
+    try:
+        await connected(backend)
+        first = backend.connection.session.session_id
+        backend.attach_core_tools(FakeRouter())  # Core branche son routeur après coup : le manifeste change
+        await until(lambda: len(symphonia.registrations) == 2 and backend.connection.session is not None
+                    and backend.connection.session.session_id != first)
+        replacement = backend.connection.session
+        backend.attach_core_tools(FakeRouter())  # même manifeste : rien ne bouge
+        await asyncio.sleep(0.1)
+    finally:
+        await backend.close()
+    assert symphonia.registrations[0]["capabilities"] == []
+    assert [c["name"] for c in symphonia.registrations[1]["capabilities"]] == ["memory_search"]
+    assert replacement.replaced_session_id == first and replacement.capabilities == ("memory_search",)
+    assert len(symphonia.registrations) == 2
+    assert journal.of("action.manifest")[0]["capabilities"] == ["memory_search"]
+
+
+async def test_a_result_the_server_refuses_is_journaled_and_forgotten(symphonia, tmp_path):
+    backend, journal = backend_for(symphonia, tmp_path)
+    backend.attach_core_tools(FakeRouter())
+    symphonia.result_refusals.append((409, "maestro_action_already_settled"))
+    try:
+        await connected(backend)
+        symphonia.queue_action("memory_search", {"query": "dentiste"})
+        await until(lambda: journal.of("action.result_refused"))
+        await asyncio.sleep(0.1)
+        assert backend.connection.state is ConnectionState.READY
+    finally:
+        await backend.close()
+    assert journal.of("action.result_refused")[0]["code"] == "maestro_action_already_settled"
+    assert len(symphonia.results) == 1  # jamais renvoyé
+
+
+async def test_a_write_capability_the_server_refuses_is_named_in_the_journal(symphonia, tmp_path):
+    """Le plafond V1 est aussi celui du serveur : un descripteur `write` (jamais dans la liste blanche) serait refusé
+    et nommé, jamais accepté en silence."""
+
+    from jarvis.adapters.symphonia_capabilities import MEMORY_SEARCH
+    from jarvis.domain.symphonia_assistant import CapabilityDescriptor, SideEffect
+
+    write = CapabilityDescriptor("memory_append", "Écrire", "Écrit une note.", SideEffect.WRITE,
+                                 {"type": "object"}, {})
+    backend, journal = backend_for(symphonia, tmp_path)
+    backend.connection.set_capabilities((MEMORY_SEARCH.descriptor, write), FakeRouter().call)
+    try:
+        await connected(backend)
+    finally:
+        await backend.close()
+    assert backend.connection.manifest[1].name == "memory_append"
+    refused = journal.of("action.capabilities_refused")[0]["refused"]
+    assert refused == [{"name": "memory_append", "code": "maestro_capability_side_effect_refused"}]
 
 
 async def test_no_token_cookie_link_or_turn_text_reaches_the_journal(symphonia, tmp_path):
@@ -675,6 +852,32 @@ async def test_a_real_core_serves_a_text_turn_through_the_pa_without_the_local_c
     assert completed and completed[0].content == ANSWER
     [sent] = dispatches(symphonia)
     assert sent["body"]["client_request_id"] == "jarvis:chat:smoke-1"
+
+
+async def test_a_real_core_hands_its_tool_router_to_the_backend_and_executes_memory_search(symphonia, tmp_path):
+    """Slice 04 : Core sonde `attach_core_tools`, le manifeste annoncé est celui de SA mémoire, et l'action du PA
+    s'exécute par le vrai `CoreToolRouter` (politique `V2ActionBroker`, outils mémoire du cerveau)."""
+
+    from jarvis.core.v2_app import JarvisCoreApplication
+    from tests.unit.test_memory_routes import wiring_with_notes
+
+    wiring, _ = await wiring_with_notes(tmp_path)
+    backend, journal = backend_for(symphonia, tmp_path)
+    core = JarvisCoreApplication(data_root=tmp_path / "core", brain_backend=backend, diagnostics=journal, memory=wiring)
+    await core.start()
+    try:
+        await connected(backend)
+        symphonia.queue_action("memory_search", {"query": "budget Atlas", "limit": 2}, turn_id="turn-1")
+        await until(lambda: symphonia.results)
+    finally:
+        await core.stop()
+        await backend.close()
+
+    assert [c["name"] for c in symphonia.registrations[0]["capabilities"]] == ["memory_search"]
+    assert journal.of("action.manifest") == [{"capabilities": ["memory_search"]}]  # probed after the journal exists
+    body = symphonia.results[0]["body"]
+    assert body["status"] == "ok" and body["result"]["items"][0]["title"] == "Budget Atlas"
+    assert body["result"]["calls_left"] == 2 and body["result"]["degraded"] == []
 
 
 async def test_run_core_v2_starts_the_connection_after_core_and_publishes_its_status(tmp_path, monkeypatch):

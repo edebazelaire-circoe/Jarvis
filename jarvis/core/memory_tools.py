@@ -77,6 +77,15 @@ class SearchOutcome:
     degraded: tuple[str, ...] = ()
     calls_left: int = 0
 
+    def to_payload(self) -> dict[str, Any]:
+        """The wire form of a Brain search: the `jarvis-memory` MCP route (`GET /v1/memory/brain/search`) and Core's
+        `memory_search` tool (`CoreToolRouter`, the Symphonia assistant mode's `maestro.memory_search`) answer it."""
+
+        return {"items": [{"id": item.memory_id, "title": item.title, "text": item.snippet, "level": item.level.value,
+                           "retention": item.retention.value, "source": item.provenance_ref, "revision": item.revision,
+                           "why": item.why} for item in self.items],
+                "degraded": list(self.degraded), "calls_left": self.calls_left}
+
 
 @dataclass(frozen=True, slots=True)
 class KnowledgeOutcome:

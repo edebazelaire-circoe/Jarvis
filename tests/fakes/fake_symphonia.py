@@ -9,7 +9,7 @@ Ce qu'il fait : rachat d'un Launcher Login Link (303 + `Set-Cookie`, usage uniqu
 seul cookie, en-tête `X-Maestro-Protocol` exigé, enregistrement / remplacement / long-poll / résultat / fermeture de
 Maestro Session, envoi d'un tour idempotent par `client_request_id` avec écho, sondage, arrêt par `turn_id`. Tout est
 en mémoire. Les leviers des tests : `mint_link`, `forget_sessions` (redémarrage), `expire_user_sessions`,
-`queue_action`, `echo`, `answer`.
+`queue_action`, `result_refusals`, `echo`, `answer`. L'enregistrement applique le plafond V1 du serveur (`read` seul).
 
 Il note chaque requête (`requests`) : méthode, chemin, en-têtes pertinents et corps, pour que les tests prouvent ce que
 le client envoie (et ce qu'il n'envoie pas : `Origin`, `Sec-Fetch-Site`).
@@ -33,12 +33,14 @@ from jarvis.domain.symphonia_assistant import (
     ActionsPoll,
     AssistantIdentity,
     MaestroSession,
+    RefusedCapability,
     RegistrationResponse,
     SessionRegistration,
     TurnDispatch,
     TurnOutcome,
     TurnStatus,
     WireError,
+    SideEffect,
     format_instant,
 )
 
@@ -122,6 +124,8 @@ class FakeSymphonia:
         self.dispatch_refusals: list[tuple[int, str]] = []
         #: Nombre d'envois dont la réponse est perdue (connexion coupée APRÈS l'enregistrement du tour).
         self.drop_dispatch_responses = 0
+        #: Refus forcé sur le résultat d'une action : (statut, code) pour les N prochains résultats.
+        self.result_refusals: list[tuple[int, str]] = []
         self._runner: web.AppRunner | None = None
 
     # -- cycle de vie ------------------------------------------------------------------------------------
@@ -181,13 +185,20 @@ class FakeSymphonia:
         for token in self.user_sessions:
             self.user_sessions[token] = "expired"
 
-    def queue_action(self, capability: str = "calendar_list") -> ActionRequest:
-        session = next(iter(self.sessions.values()))
-        action = ActionRequest(f"mact_{secrets.token_hex(16)}", capability, {}, _now() + timedelta(seconds=20),
-                               _now())
+    def queue_action(self, capability: str = "calendar_list", arguments: dict[str, Any] | None = None, *,
+                     timeout_s: float = 20.0, turn_id: str | None = None) -> ActionRequest:
+        """Remettre une action à la session vivante (la plus récente) au prochain long-poll."""
+
+        session = [item for item in self.sessions.values() if item.state == "live"][-1]
+        action = ActionRequest(f"mact_{secrets.token_hex(16)}", capability, dict(arguments or {}),
+                               _now() + timedelta(seconds=timeout_s), _now(), turn_id)
         session.actions.append(action)
         session.action_event.set()
         return action
+
+    def live_session(self) -> MaestroSession | None:
+        live = [item.record for item in self.sessions.values() if item.state == "live"]
+        return live[-1] if live else None
 
     def requests_to(self, path_prefix: str) -> list[dict[str, Any]]:
         return [item for item in self.requests if item["path"].startswith(path_prefix)]
@@ -261,6 +272,11 @@ class FakeSymphonia:
         except (WireError, ValueError) as exc:
             return _refusal(400, "maestro_session_invalid", str(exc))
         self.registrations.append(registration.to_payload())
+        # Plafond V1 du serveur (contrat § 8.4) : `read` accepté, le reste refusé et nommé.
+        accepted = tuple(c.name for c in registration.capabilities if c.side_effect is SideEffect.READ)
+        refused = tuple(RefusedCapability(c.name, "maestro_capability_side_effect_refused",
+                                          "Seules les capacités en lecture sont acceptées dans cette version.")
+                        for c in registration.capabilities if c.side_effect is not SideEffect.READ)
         replaced = None
         for session_id, session in list(self.sessions.items()):
             if session.instance_id == registration.client.instance_id and session.state == "live":
@@ -269,7 +285,7 @@ class FakeSymphonia:
                 replaced = session_id
         now = _now()
         record = MaestroSession(f"mae_{secrets.token_hex(16)}", "live", registration.lease_seconds,
-                                now + timedelta(seconds=registration.lease_seconds), now, (), (), replaced)
+                                now + timedelta(seconds=registration.lease_seconds), now, accepted, refused, replaced)
         self.sessions[record.session_id] = _Session(record, registration.client.instance_id)
         return web.json_response(RegistrationResponse(record, self.assistant).to_payload(), status=201)
 
@@ -302,6 +318,9 @@ class FakeSymphonia:
         if isinstance(session, web.Response):
             return session
         self.results.append({"action_id": request.match_info["action_id"], "body": await request.json()})
+        if self.result_refusals:
+            status, code = self.result_refusals.pop(0)
+            return _refusal(status, code, f"refused: {code}")
         return web.json_response({"ok": True, "session_id": session.record.session_id,
                                   "action_id": request.match_info["action_id"], "accepted": True})
 

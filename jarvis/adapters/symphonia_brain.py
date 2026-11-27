@@ -10,9 +10,11 @@ Deux objets :
 
 - `SymphoniaConnection` : la connexion de **ce** processus Core, établie au démarrage et pas au premier tour (§ 4).
   Elle rachète un Launcher Login Link (§ 2), garde le cookie de session **en mémoire**, enregistre une Maestro
-  Session au manifeste vide et la tient vivante par le long-poll `…/actions`. Son état (`connecting`, `ready`,
-  `reconnecting`, `degraded`) et sa raison sont le bloc `assistant` de `/v1/health` (§ 8). La reprise est
-  automatique, au rythme de `RETRY_POLICY` ; jamais un autre cerveau.
+  Session avec le manifeste des capacités locales (§ 10, `symphonia_capabilities.py`) et la tient vivante par le
+  long-poll `…/actions`. Chaque action remise par le long-poll s'exécute dans SA tâche (le long-poll continue et
+  renouvelle le bail), bornée par son échéance ; une déconnexion annule le travail local en vol, rien n'est rejoué.
+  Son état (`connecting`, `ready`, `reconnecting`, `degraded`) et sa raison sont le bloc `assistant` de `/v1/health`
+  (§ 8). La reprise est automatique, au rythme de `RETRY_POLICY` ; jamais un autre cerveau.
 - `SymphoniaPersonalAssistantBrainBackend` : le tour (§ 5). Pas prêt → phrase d'erreur et `FAILED` à classe stable,
   **aucune réponse locale** ; prêt → `ACCEPTED` qui nomme le PA, envoi idempotent (`client_request_id`), écho de
   session vérifié, sondage chaque seconde, `COMPLETED` + parole de la réponse. Une annulation de Core demande
@@ -47,6 +49,7 @@ import aiohttp
 
 import jarvis
 from jarvis.adapters.control_center_brain import public_answer_kind
+from jarvis.adapters.symphonia_capabilities import CoreTools, LocalCapabilityExecutor
 from jarvis.domain.symphonia_assistant import (
     CLIENT_NAME,
     CREDENTIAL_CHECK_S,
@@ -75,6 +78,7 @@ from jarvis.domain.symphonia_assistant import (
     AssistantIdentity,
     AssistantMode,
     AssistantModeConfig,
+    CapabilityDescriptor,
     ClientIdentity,
     ConnectionState,
     DegradedReason,
@@ -135,9 +139,11 @@ INSTANCE_PREFIX = "jvi_"
 #: Distribution dont la version est annoncée à Symphonia (`client.version`).
 DISTRIBUTION = "jarvis-local-v1"
 
-#: Code d'une action refusée tant qu'aucune capacité locale n'est exécutée (manifeste vide jusqu'à la Slice 04,
-#: `docs/legacy/symphonia-actions-unavailable.md`).
+#: Code d'une action reçue alors qu'aucun exécuteur n'est branché (Core sans routeur d'outils : manifeste vide, le
+#: serveur n'en remet donc pas) : refus `unavailable`, jamais exécutée (§ 10).
 ACTION_UNAVAILABLE_CODE = "maestro_capability_unavailable"
+#: Marge prise sur l'échéance d'une action : Jarvis abandonne assez tôt pour que son `timeout` arrive avant celui du serveur.
+ACTION_RESULT_MARGIN_S = 1.0
 
 _REDACTIONS = (
     (re.compile(r"(token=)[^&\s'\"]+"), r"\1<redacted>"),
@@ -288,6 +294,12 @@ class SymphoniaConnection:
         self._clock = clock or _utc_now
         self._jitter = jitter or (lambda: random.uniform(-1.0, 1.0))
         self._action_handler = action_handler or self._answer_unavailable
+        #: Le manifeste annoncé à l'enregistrement (§ 10) ; vide tant qu'aucun exécuteur n'est branché.
+        self._manifest: tuple[CapabilityDescriptor, ...] = ()
+        #: Manifeste changé depuis l'enregistrement : la supervision ré-enregistre (remplacement, même `instance_id`).
+        self._manifest_dirty = False
+        #: Une tâche par action en cours (jamais dans la tâche du long-poll) ; annulées à la déconnexion.
+        self._action_tasks: set[asyncio.Task[None]] = set()
         self.identity = ClientIdentity(CLIENT_NAME, _client_version(), INSTANCE_PREFIX + secrets.token_hex(8),
                                        _client_platform())
         self._diagnostics: Any = _NullSink()
@@ -321,6 +333,31 @@ class SymphoniaConnection:
 
     def attach_diagnostics(self, sink) -> None:  # noqa: ANN001 - DiagnosticSink
         self._diagnostics = sink
+
+    def attach_core_tools(self, tools: CoreTools) -> None:
+        """Brancher le routeur d'outils de Core (`CoreToolRouter`) : le manifeste et son exécuteur (§ 10)."""
+
+        executor = LocalCapabilityExecutor(tools, emit=self._emit)
+        self.set_capabilities(executor.manifest(), executor.execute)
+
+    def set_capabilities(self, manifest: tuple[CapabilityDescriptor, ...], handler: ActionHandler) -> None:
+        """Annoncer `manifest` et exécuter par `handler`. Un manifeste qui change sur une session vivante la remplace
+        (ré-enregistrement, même `instance_id`) : le serveur solde `unavailable` ce que l'ancienne avait en attente."""
+
+        self._action_handler = handler
+        if manifest == self._manifest:
+            return
+        self._manifest = tuple(manifest)
+        self._emit("action.manifest", "manifeste des capacités locales",
+                   data={"capabilities": [capability.name for capability in self._manifest]})
+        if self._session is not None and not self._closing:
+            self._manifest_dirty = True
+            self._cancel_actions("manifest_changed")
+            self._interrupt()
+
+    @property
+    def manifest(self) -> tuple[CapabilityDescriptor, ...]:
+        return self._manifest
 
     def start(self) -> None:
         """Lancer la supervision (idempotent). Rend la main aussitôt : l'état se lit dans `status()`."""
@@ -407,6 +444,10 @@ class SymphoniaConnection:
         if task is not None:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
+        self._cancel_actions("closing")
+        actions = [task for task in self._action_tasks if not task.done()]
+        if actions:
+            await asyncio.gather(*actions, return_exceptions=True)
         session = self._session
         if session is not None and self._cookie is not None:
             try:
@@ -501,7 +542,7 @@ class SymphoniaConnection:
                 self._await_credentials()
                 return
             await self._redeem(*found)
-        if self._session is None:
+        if self._session is None or self._manifest_dirty:
             await self._register()
         await self._poll()
 
@@ -622,6 +663,7 @@ class SymphoniaConnection:
     def _drop_credentials(self, reason: DegradedReason) -> None:
         self._cookie = None
         self._session = None
+        self._cancel_actions("credentials_dropped")
         self._credential_reason = reason
         if self._state is ConnectionState.READY:
             # Jamais `ready` sans session : la dégradation est publiée avant toute attente.
@@ -641,20 +683,26 @@ class SymphoniaConnection:
     # -- session Maestro (§ 4 ; contrat Symphonia § 5) ------------------------------------------------------
 
     async def _register(self) -> None:
-        registration = SessionRegistration(self.identity, self._timings.lease_s, ())
+        manifest = self._manifest
+        registration = SessionRegistration(self.identity, self._timings.lease_s, manifest)
         payload = await self.call("POST", SESSIONS_PATH, json_body=registration.to_payload(), operation="register")
         try:
             response = RegistrationResponse.from_payload(payload)
         except WireError as exc:
             raise SymphoniaCallError.from_wire("register", exc, 201) from None
         self._session, self._assistant = response.session, response.assistant
+        self._manifest_dirty = manifest != self._manifest  # changé pendant l'enregistrement : encore une fois
+        refused = response.session.refused_capabilities
         self._emit("session_registered", "Maestro Session enregistrée",
                    data={"session_id": response.session.session_id,
                          "replaced_session_id": response.session.replaced_session_id,
                          "pa_agent_id": response.assistant.agent_id,
                          "maestro_module": response.assistant.maestro_module,
-                         "capabilities": len(response.session.capabilities),
-                         "refused_capabilities": [item.code for item in response.session.refused_capabilities]})
+                         "capabilities": list(response.session.capabilities),
+                         "refused_capabilities": [{"name": item.name, "code": item.code} for item in refused]})
+        if refused:
+            self._emit("action.capabilities_refused", "capacités locales refusées par Symphonia", level="warning",
+                       data={"refused": [{"name": item.name, "code": item.code} for item in refused]})
         self._set_state(ConnectionState.READY)
 
     async def _poll(self) -> None:
@@ -687,42 +735,94 @@ class SymphoniaConnection:
         except WireError as exc:
             raise SymphoniaCallError.from_wire("poll", exc, 200) from None
         for action in poll.actions:
-            await self._settle_action(session, action)
+            self._start_action(session, action)
         if not poll.actions and loop.time() - started < self._timings.min_poll_interval_s:
             self._hold(self._timings.min_poll_interval_s)
 
-    async def _settle_action(self, session: MaestroSession, action: ActionRequest) -> None:
+    # -- actions du PA (§ 10 ; contrat Symphonia § 8) ---------------------------------------------------------
+
+    def _start_action(self, session: MaestroSession, action: ActionRequest) -> None:
+        """Une action remise par le long-poll : jamais commencée après son échéance, sinon lancée dans SA tâche."""
+
         if action.expired(self._clock()):
             # Le serveur l'a déjà soldée `timeout` : elle n'est jamais commencée (contrat Symphonia § 8.1).
-            self._emit("action_expired", "action Maestro reçue après son échéance : ignorée", level="warning",
+            self._emit("action.expired", "action Maestro reçue après son échéance : ignorée", level="warning",
                        data={"action_id": action.action_id, "capability": action.capability})
             return
-        result = await self._action_handler(action)
+        self._emit("action.received", "action Maestro reçue",
+                   data={"action_id": action.action_id, "capability": action.capability, "turn_id": action.turn_id,
+                         "deadline": format_instant(action.deadline)})
+        task = asyncio.create_task(self._run_action(session, action),
+                                   name=f"jarvis-symphonia-action-{action.action_id}")
+        self._action_tasks.add(task)
+        task.add_done_callback(self._action_tasks.discard)
+
+    def _action_budget(self, action: ActionRequest) -> float:
+        """Le temps laissé à l'exécution locale : jusqu'à l'échéance (au plus la durée annoncée par le serveur), moins
+        `ACTION_RESULT_MARGIN_S` pour que le résultat parte avant que le serveur ne solde l'action `timeout`."""
+
+        remaining = (action.deadline - self._clock()).total_seconds()
+        if action.issued_at is not None:
+            remaining = min(remaining, (action.deadline - action.issued_at).total_seconds())
+        return max(0.0, remaining - ACTION_RESULT_MARGIN_S)
+
+    async def _run_action(self, session: MaestroSession, action: ActionRequest) -> None:
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        budget = self._action_budget(action)
+        try:
+            result = await asyncio.wait_for(self._action_handler(action), budget)
+        except TimeoutError:
+            result = ActionResult(ActionStatus.TIMEOUT, error=ActionError(
+                "local_deadline", f"Jarvis n'a pas terminé l'action avant son échéance ({budget:.0f} s) : abandonnée."))
+        except asyncio.CancelledError:
+            self._emit("action.cancelled", "action Maestro annulée : connexion perdue ou Core arrêté",
+                       data={"action_id": action.action_id, "capability": action.capability})
+            raise
+        # argued: the handler maps every expected failure itself; anything left is a defect, answered `error`, journaled
+        except Exception as exc:  # noqa: BLE001
+            self._emit("action.failed", "exécuteur d'action en échec : défaut de Jarvis", level="error",
+                       data={"action_id": action.action_id, "capability": action.capability,
+                             "exception_type": type(exc).__name__})
+            result = ActionResult(ActionStatus.ERROR, error=ActionError(
+                "local_capability_failed", f"La capacité locale a échoué dans Jarvis ({type(exc).__name__})."))
         path = (f"{SESSIONS_PATH}/{quote(session.session_id, safe='')}/actions/"
                 f"{quote(action.action_id, safe='')}/result")
+        data = {"action_id": action.action_id, "capability": action.capability, "status": result.status.value,
+                "code": None if result.error is None else result.error.code,
+                "duration_ms": int((loop.time() - started) * 1000)}
         try:
             await self.call("POST", path, json_body=result.to_payload(), operation="action_result")
         except SymphoniaCallError as error:
-            if error.reaction is not RefusalReaction.IGNORE:
-                raise
-            self._emit("action_result_ignored", "résultat d'action refusé par Symphonia : oublié", level="warning",
-                       data={"action_id": action.action_id, **error.log_data()})
+            # Rien n'est rejoué : un résultat tardif (`already_settled`) ou une session perdue (le long-poll s'en
+            # aperçoit et ré-enregistre) laisse l'issue que le serveur a déjà donnée au PA.
+            kind = "action.result_refused" if error.reaction is RefusalReaction.IGNORE else "action.result_failed"
+            self._emit(kind, "résultat d'action non accepté par Symphonia : oublié", level="warning",
+                       data={**data, **error.log_data()})
             return
-        self._emit("action_settled", "action Maestro soldée",
-                   data={"action_id": action.action_id, "capability": action.capability,
-                         "status": result.status.value})
+        self._emit("action.settled", "action Maestro soldée", level="info" if result.status is ActionStatus.OK
+                   else "warning", data=data)
+
+    def _cancel_actions(self, reason: str) -> None:
+        """Annuler le travail local en vol (déconnexion, remplacement, arrêt) : rien n'est rejoué ni soldé d'ici."""
+
+        running = [task for task in self._action_tasks if not task.done() and not task.cancelling()]
+        for task in running:
+            task.cancel()
+        if running:
+            self._emit("action.cancelled_all", "actions Maestro en cours annulées",
+                       data={"reason": reason, "count": len(running)})
 
     async def _answer_unavailable(self, action: ActionRequest) -> ActionResult:
-        """Jusqu'à la Slice 04, aucune capacité locale ne s'exécute : toute action est soldée `unavailable`.
+        """Aucun exécuteur branché (Core sans routeur d'outils : tests, sans tête) : la capacité ne s'exécute pas.
 
-        Temporaire (`docs/legacy/symphonia-actions-unavailable.md`) : retiré quand la Slice 04 branche son
-        exécuteur (`action_handler`) et déclare un manifeste non vide.
-        """
+        Le manifeste est alors vide, donc Symphonia ne remet aucune action ; une action reçue quand même est refusée
+        `unavailable`, jamais exécutée ni réussie (contrat Symphonia § 8.3)."""
 
-        self._emit("action_unavailable", "action Maestro refusée : aucune capacité locale dans cette version",
+        self._emit("action.unavailable", "action Maestro refusée : aucun exécuteur de capacités locales",
                    level="warning", data={"action_id": action.action_id, "capability": action.capability})
         return ActionResult(ActionStatus.UNAVAILABLE, error=ActionError(
-            ACTION_UNAVAILABLE_CODE, "Jarvis n'exécute encore aucune capacité locale."))
+            ACTION_UNAVAILABLE_CODE, "Jarvis n'exécute aucune capacité locale dans cette configuration."))
 
     # -- état ---------------------------------------------------------------------------------------------
 
@@ -744,6 +844,7 @@ class SymphoniaConnection:
             if reason in (DegradedReason.AUTH_REQUIRED, DegradedReason.SESSION_EXPIRED):
                 self._drop_credentials(reason)
         self._session = None
+        self._cancel_actions("connection_lost")
         if reason is not None:
             self._last_reason = reason
         if reason in (None, DegradedReason.SYMPHONIA_UNREACHABLE):
@@ -804,9 +905,9 @@ class _TurnFailed(Exception):
 class SymphoniaPersonalAssistantBrainBackend:
     """`BrainBackend` qui confie le tour au PA de la personne dans Symphonia (§ 5).
 
-    Capacités optionnelles de Core (§ 7) : fournit `attach_diagnostics`, `base_url`, `close`, et les deux du mode
-    assistant (`start_connection`, `assistant_status`) ; n'a ni `board_host`, ni `next_notices`, ni
-    `observe_interaction_mode`, ni `run_turn_with_context` — Core les sonde et s'en passe.
+    Capacités optionnelles de Core (§ 7) : fournit `attach_diagnostics`, `base_url`, `close`, et celles du mode
+    assistant (`start_connection`, `assistant_status`, `attach_core_tools` — § 10) ; n'a ni `board_host`, ni
+    `next_notices`, ni `observe_interaction_mode`, ni `run_turn_with_context` — Core les sonde et s'en passe.
     """
 
     #: Délai d'un tour (`JARVIS_BRAIN_TIMEOUT_S`, comme aujourd'hui).
@@ -831,6 +932,11 @@ class SymphoniaPersonalAssistantBrainBackend:
 
         self._diagnostics = sink
         self.connection.attach_diagnostics(sink)
+
+    def attach_core_tools(self, tools: CoreTools) -> None:
+        """Recevoir le routeur d'outils de Core (capacité optionnelle sondée par `v2_app`) : capacités locales (§ 10)."""
+
+        self.connection.attach_core_tools(tools)
 
     async def start_connection(self) -> None:
         """Établir la connexion au démarrage de Core, avant le premier tour (§ 4). Rend la main aussitôt."""

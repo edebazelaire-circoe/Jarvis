@@ -735,7 +735,8 @@ class JarvisCoreApplication:
         self.back_brain = BackBrainTaskService(self.jobs, self.conversations, self.voice_ledger)
         self.tools = CoreToolRouter(scheduler=self.scheduler, calendar=self.calendar, drive=self.drive, timezone=timezone,
                                     frame_untrusted_content=self.connector_policy.frame_untrusted_content,
-                                    native_calendar=self.connector_policy.offers_native_calendar)
+                                    native_calendar=self.connector_policy.offers_native_calendar,
+                                    memory_tools=lambda: self.memory.tools)
         self._stopped = asyncio.Event()
         self._notification_task: asyncio.Task[None] | None = None
         self._notification_queue: asyncio.Queue[ProtocolEnvelope] | None = None
@@ -753,6 +754,13 @@ class JarvisCoreApplication:
         attach_diagnostics = getattr(brain_backend, "attach_diagnostics", None)
         if callable(attach_diagnostics) and diagnostics is not None:
             attach_diagnostics(diagnostics)
+        # Mode assistant Symphonia (`docs/symphonia-assistant-mode.md` § 10) : le backend reçoit CE routeur, la frontière
+        # d'outils et sa politique (`V2ActionBroker`), pour exécuter les capacités locales que le PA demande. Capacité
+        # optionnelle, sondée après `attach_diagnostics` (le manifeste annoncé est journalisé) ; le backend du Control
+        # Center ne l'a pas.
+        attach_core_tools = getattr(brain_backend, "attach_core_tools", None)
+        if callable(attach_core_tools):
+            attach_core_tools(self.tools)
         observe_mode = getattr(brain_backend, "observe_interaction_mode", None)
         if callable(observe_mode):
             self.interaction_mode.add_listener(observe_mode)

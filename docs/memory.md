@@ -789,7 +789,7 @@ is Slice 05b.
 | GET | `/v1/memory/candidates/{candidate_id}` | one candidate whole (body, sources, conflicts) |
 | POST | `/v1/memory/candidates/{candidate_id}/decision` | `{"decision": "accept"|"reject", "actor"?}` (default actor `human.owner`); the only write of this surface. 404 unknown, 409 decided otherwise, 403 `system.*` actor, 400 bad input, 503 no pipeline |
 | POST | `/v1/memory/candidates` | **Slice 05b.** The Brain's `memory_propose`: body `{title, body?, kind?, level?, retention?, confidence?, reason?, scope?}`; creates one `proposed` candidate (201, or 200 `already_proposed`), never a note |
-| GET | `/v1/memory/brain/search?q=[&limit]` | **Slice 05b.** Brain recall on demand: canonical text with source and revision, narrowed by the Brain policy, superseded never offered |
+| GET | `/v1/memory/brain/search?q=[&limit]` | **Slice 05b.** Brain recall on demand: canonical text with source and revision, narrowed by the Brain policy, superseded never offered. The same search (`SearchOutcome.to_payload`) is Core's native `memory_search` tool (`CoreToolRouter`), which the Symphonia assistant mode's PA calls as `maestro.memory_search` (`docs/symphonia-assistant-mode.md` § 10) |
 | GET | `/v1/memory/brain/notes/{memory_id}` | **Slice 05b.** One note for the Brain (text up to 6 000 characters); a scope outside the policy is `memory_scope_denied` |
 | GET | `/v1/memory/brain/knowledge/search?q=[&kind&limit]` | **Slice 05b.** Wiki, CodeGraph and skills hits limited to the Brain loadout |
 | GET | `/v1/memory/brain/knowledge/{kind}/{asset_id}` | **Slice 05b.** One loadout asset (text up to 8 000 characters, version, `stale`) |
