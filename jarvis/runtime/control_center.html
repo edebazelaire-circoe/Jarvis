@@ -106,6 +106,27 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:15px 
 @media(forced-colors:active){.live-chip{border-color:CanvasText}.live-led i,.live-stop::after{forced-color-adjust:none;background:Highlight}}
 /* Puce affichée : les indicateurs d'enregistrement descendent d'une rangée. */
 body:has(#liveBanner:not([hidden])) #recIndicators{top:calc(var(--shell-gutter) + var(--shell-control) + 6px)}
+/* Mode assistant Symphonia (docs/symphonia-assistant-mode.md § 8) : la connexion au PA, même puce et même place que
+   GPT-Live (haut-droite ; les deux ne coexistent pas : la voix n'ouvre aucune session Live dans ce mode). Rouge et
+   persistante en `degraded` (rien ne répond à la place du PA), ambre et calme en connexion / reconnexion, absente
+   sinon. Le texte se replie, jamais tronqué. Étroit : sous le lanceur, sur toute la largeur. Les indicateurs
+   d'enregistrement descendent de la hauteur réelle de la puce (`--assistant-banner-h`, posée par `renderAssistant`). */
+.assistant-banner{max-width:min(520px,calc(100vw - 2 * var(--shell-gutter) - var(--shell-launcher-w) - 12px))}
+body:has(#assistantBanner:not([hidden])) #recIndicators{top:calc(var(--shell-gutter) + var(--assistant-banner-h,var(--shell-control)) + 6px)}
+/* Les deux puces à la fois (session Live d'avant le mode, ou Core muet pour la Live seulement) : empilées, jamais l'une
+   sur l'autre ; les indicateurs d'enregistrement passent sous les deux. */
+body:has(#liveBanner:not([hidden])) #assistantBanner{top:calc(var(--shell-gutter) + var(--shell-control) + 6px)}
+body:has(#liveBanner:not([hidden])):has(#assistantBanner:not([hidden])) #recIndicators{top:calc(var(--shell-gutter) + var(--shell-control) + var(--assistant-banner-h,var(--shell-control)) + 12px)}
+.assistant-chip{height:auto;min-height:var(--shell-control);padding:7px 12px;align-items:flex-start;gap:10px}
+.assistant-chip .live-led{margin-top:2px}
+.assistant-banner[data-state="degraded"] .assistant-chip{--live-ink:var(--danger);background:color-mix(in srgb,var(--danger) 12%,var(--shell-glass-strong))}
+.assistant-banner[data-state="connecting"] .assistant-chip,.assistant-banner[data-state="reconnecting"] .assistant-chip{--live-ink:var(--warn)}
+.assistant-text{display:flex;flex-direction:column;gap:3px;min-width:0;white-space:normal;overflow-wrap:anywhere}
+.assistant-text strong{font-size:11px;font-weight:700;letter-spacing:.1em}
+#assistantMessage{color:var(--text);line-height:1.35}
+#assistantNext{color:var(--muted);font-variant-numeric:tabular-nums}
+fieldset.assistant-locked{border:0;margin:0;padding:0;min-width:0;opacity:.62}
+@media(max-width:700px){.assistant-banner{left:var(--shell-gutter);max-width:none;justify-content:flex-start;top:calc(var(--shell-gutter) + var(--shell-control) + 8px)}}
 /* Carte Board (bas-gauche depuis la Slice 02) : sa place et son apparence viennent de
    `control_center_boards.js` (rail partagé avec Bare Hands et les notes de la scène) ;
    le panneau s'ouvre au-dessus d'elle (`place`, qui pose `left`/`bottom`). Rang 39 : il
@@ -2671,6 +2692,14 @@ button.wsp-ename:hover{color:var(--accent)}
          bloquée jusqu'à l'expiration d'une heure. Deux clics, sans dialogue. -->
     <button class="live-ack" id="liveAck" type="button" hidden title="La session est terminée de votre côté : Core la clôt sans relevé d'usage final et la voix peut rouvrir.">CONSIDÉRER COMME FERMÉE</button>
   </section>
+  <!-- Mode assistant Symphonia (docs/symphonia-assistant-mode.md § 8) : connexion au PA telle que Core la publie (bloc
+       `assistant` de /api/status, `control_center_assistant.js`). Cachée en mode local et quand le PA est prêt. -->
+  <section class="live-banner assistant-banner" id="assistantBanner" role="status" aria-live="polite" aria-label="Connexion à l’assistant Symphonia" data-shell-control hidden>
+    <div class="live-chip assistant-chip">
+      <span class="live-led" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span class="assistant-text"><strong id="assistantState"></strong><span id="assistantMessage"></span><span id="assistantNext"></span></span>
+    </div>
+  </section>
   <!-- Lanceur global (zone haut-droit ; orbital-ui Slice 08, D11 ;
        docs/control-center-shell.md › Global launcher). Trois outils fréquents
        visibles — dont les deux qui portent un badge (Agents, Errors), jamais
@@ -3004,6 +3033,7 @@ button.wsp-ename:hover{color:var(--accent)}
 /* Primitives visuelles des Réglages (Slice 02) : `window.JarvisSettingsUI`. Contrat : `docs/settings/settings-shell.md`. */
 /*__CONTROL_CENTER_SETTINGS_UI_JS__*/
 /*__CONTROL_CENTER_LIVE_JS__*/
+/*__CONTROL_CENTER_ASSISTANT_JS__*/
 /*__CONTROL_CENTER_CATALOG_JS__*/
 /* Identité des rôles et grammaire des relations (jarvis-organic-agent-orchestration, Slice 09) : avant la scène et les
    Réglages, qui la lisent tous deux (`window.JarvisRoleIdentity`). */
@@ -3038,6 +3068,34 @@ function statusFor(x){const k=String(x.kind||''),lvl=String(x.level||'info'),r=x
 function timeOf(ts){const t=String(ts||'');return t.length>19?t.slice(11,23):t}
 function entries(items){if(!items.length)return '<div class="empty">Aucune entrée.</div>';return items.slice().reverse().map(x=>{const data=x.data&&Object.keys(x.data).length?x.data:null;return `<details class="entry ${x.level==='error'?'error':''}"><summary><span class="ico">${iconFor(String(x.kind||''))}</span><span class="etxt"><span class="emsg">${esc(x.message)}</span><span class="emeta">${esc(timeOf(x.ts))} · ${esc(x.kind)}${x.archived_at?' · archivé le '+esc(timeOf(x.archived_at)):''}</span></span><span class="dot ${statusFor(x)}"></span></summary><div class="detail"><div class="emeta" style="margin-bottom:6px"><span class="chip">${esc(x.level)}</span>${esc(x.ts)}</div>${data?`<pre class="log">${esc(JSON.stringify(data,null,2))}</pre>`:'<div class="hint">Aucun détail supplémentaire.</div>'}</div></details>`}).join('')}
 const LIVE={base:0,received:0,running:false};
+/* Mode assistant Symphonia : la puce suit le bloc `assistant` du battement ; son compte à rebours et son « depuis »
+   avancent chaque seconde entre deux battements (`tickAssistant`). */
+const ASSISTANT={block:null};
+function renderAssistant(block){
+  const status=window.JarvisAssistantStatus;if(!status)return;
+  status.remember(block);ASSISTANT.block=block||null;
+  const view=status.project(block,Date.now()),banner=$('#assistantBanner');
+  if(!view.visible){if(!banner.hidden){banner.hidden=true;console.info('[assistant] assistant_banner.hidden '+JSON.stringify({mode:view.mode,state:view.state||null}))}return}
+  const changed=banner.hidden||banner.dataset.state!==view.state;
+  banner.hidden=false;banner.dataset.state=view.state;banner.setAttribute('aria-live',view.state==='degraded'?'assertive':'polite');
+  $('#assistantState').textContent=view.title;$('#assistantMessage').textContent=view.message;$('#assistantNext').textContent=view.next;
+  banner.title=[view.title,view.message,view.next,view.origin?`Symphonia : ${view.origin}`:'',view.reason?`raison : ${view.reason}`:''].filter(Boolean).join('\n');
+  document.documentElement.style.setProperty('--assistant-banner-h',`${banner.offsetHeight||34}px`);
+  if(changed)console.info('[assistant] assistant_banner.shown '+JSON.stringify({state:view.state,reason:view.reason}));
+}
+function tickAssistant(){if(ASSISTANT.block&&!$('#assistantBanner').hidden)renderAssistant(ASSISTANT.block)}
+/* Ce que CE Control Center verrouille en mode assistant (`assistant_containment` de /api/status et /api/settings) :
+   l'agent local ne répond pas (message direct, démarrage, console), le choix du cerveau et l'architecture vocale sont
+   verrouillés. Le serveur refuse de toute façon (409) ; la page ne montre pas un geste qui serait refusé. */
+function applyAssistantContainment(containment){
+  const active=!!(containment&&containment.active===true);
+  if(active===ASSISTANT.locked)return;
+  ASSISTANT.locked=active;ASSISTANT.containment=active?containment:null;
+  document.documentElement.toggleAttribute('data-assistant-mode',active);
+  console.info('[assistant] assistant_containment '+JSON.stringify({active,origin:active?containment.symphonia_origin:null}));
+}
+function assistantLocked(){return ASSISTANT.locked===true}
+setInterval(tickAssistant,1000);
 function tickLive(){if(!LIVE.running)return;$('#liveElapsed').textContent=JarvisLiveView.duration(LIVE.base+(Date.now()-LIVE.received)/1000)}
 function renderLive(live){const view=JarvisLiveView.project(live),banner=$('#liveBanner');if(!view.visible){banner.hidden=true;LIVE.running=false;return}banner.hidden=false;banner.classList.toggle('uncertain',view.uncertain);$('#liveState').textContent=view.badge;LIVE.base=view.elapsed;LIVE.received=Date.now();LIVE.running=!view.frozen;$('#liveElapsed').textContent=JarvisLiveView.duration(view.elapsed);tickLive();const parts=view.details.map(esc);if(view.warning)parts.push(`<span class="live-warning">${esc(view.warning)}</span>`);$('#liveMeta').innerHTML=parts.join(' · ');banner.title=[`GPT-Live · ${view.label}`,...view.details,view.warning].filter(Boolean).join('\n');const stop=$('#liveStop');stop.disabled=view.disabled;setLiveStop(view.action);const ack=$('#liveAck');if(!view.acknowledge){ack.hidden=true;resetLiveAck()}else ack.hidden=false}
 /* Le carré d'arrêt n'a pas de texte visible : ce qu'il fait se lit dans son nom et son infobulle. */
@@ -3477,7 +3535,7 @@ async function renderErrors(){const archived=errorsView==='archived';title.textC
    qui tarde ne s'empile pas sous le suivant — et une échéance de 4 s, au-delà de laquelle la lecture est abandonnée
    et la page passe en « statut perdu » au lieu de rester figée sur le dernier état. */
 const STATUS_BEAT={inFlight:false,timeoutMs:4000};
-async function refreshStatus(){if(STATUS_BEAT.inFlight)return;STATUS_BEAT.inFlight=true;const statusAbort=typeof AbortController==='function'?new AbortController():null;const statusTimer=setTimeout(()=>{if(statusAbort)statusAbort.abort()},STATUS_BEAT.timeoutMs);try{const s=await api('/api/status',statusAbort?{signal:statusAbort.signal}:undefined),online=s.voice_online===true;renderLive(s.live);try{if(window.JarvisRuntimeWheel)JarvisRuntimeWheel.gate(s)}catch(jarvisError){console.error('[jarvis] jarvis_wheel_gate_failed',jarvisError)}try{settingsSupportGate(s.support_mode)}catch(supportError){console.error('[settings] support_mode.gate_failed',supportError)}$('.face').style.visibility=online?'visible':'hidden';const b=$('#errorBadge');b.textContent=s.error_count;b.style.display=s.error_count?'flex':'none';renderBackgroundPills(s.background,s.boards);try{if(window.JarvisPresentationAttentionControl)JarvisPresentationAttentionControl.gate(s.background)}catch(attentionError){console.error('[attention] presentation_attention_gate_failed',attentionError)}try{if(window.JarvisScene)JarvisScene.gate(s.scene,s.scene_limits)}catch(sceneError){console.error('[scène] scene.gate_failed',sceneError)}try{if(window.JarvisBarehandsCommandChannel)JarvisBarehandsCommandChannel.gate(s.barehands)}catch(handsError){console.error('[barehands] command_gate_failed',handsError)}try{if(window.JarvisBarehands)JarvisBarehands.gate(s.barehands)}catch(switchError){console.error('[barehands] switch_gate_failed',switchError)}try{if(window.JarvisProductEdition&&JarvisProductEdition.instance)JarvisProductEdition.instance.gate(s.boards)}catch(editionError){console.error('[edition] edition.gate_failed',editionError)}try{if(window.JarvisBoardsControl)JarvisBoardsControl.gate(s.boards,s.interaction_mode,s.presentation)}catch(boardsError){console.error('[boards] boards_gate_failed',boardsError)}try{if(window.JarvisDossier)JarvisDossier.gate(s.boards,s.dossier_navigation)}catch(dossierError){console.error('[dossier] dossier_gate_failed',dossierError)}try{if(window.JarvisPresentationRail)JarvisPresentationRail.gate(s)}catch(railError){console.error('[presentation-rail] gate_failed',railError)}AG.agent=s.agent||null;AG.cli=s.agent_cli||'';if(!(current==='agents'&&coreOk()))updateSubagentBadge(s.subagents,false);watchSubagents(s.subagents)}catch(e){try{markBackgroundUnconfirmed()}catch(_pillsError){/* les pastilles non plus */}try{if(window.JarvisScene)JarvisScene.statusLost()}catch(_sceneError){/* la scène ne doit pas casser le statut */}try{if(window.JarvisBarehandsCommandChannel)JarvisBarehandsCommandChannel.statusLost()}catch(_handsError){/* le canal de commandes non plus */}try{if(window.JarvisBoardsControl)JarvisBoardsControl.statusLost()}catch(_boardsError){/* la carte Board non plus : elle doit cesser d'afficher un Board et une séance que plus rien ne confirme */}try{if(window.JarvisDossier)JarvisDossier.statusLost()}catch(_dossierError){/* le Dossier non plus : il dit « Core ne répond pas » et suspend ses écritures */}try{if(window.JarvisPresentationAttentionControl)JarvisPresentationAttentionControl.statusLost()}catch(_attentionError){/* l'avertissement de vérification non plus : les cartes déjà posées décrivent un fait constaté, elles ne prétendent pas à un état vivant */}try{if(window.JarvisRuntimeWheel)JarvisRuntimeWheel.statusLost()}catch(_jarvisError){/* le sous-menu JARVIS non plus : il dit « état inconnu », jamais le dernier état connu */}$('.face').style.visibility='hidden';updateSubagentBadge(null)}finally{clearTimeout(statusTimer);STATUS_BEAT.inFlight=false}}
+async function refreshStatus(){if(STATUS_BEAT.inFlight)return;STATUS_BEAT.inFlight=true;const statusAbort=typeof AbortController==='function'?new AbortController():null;const statusTimer=setTimeout(()=>{if(statusAbort)statusAbort.abort()},STATUS_BEAT.timeoutMs);try{const s=await api('/api/status',statusAbort?{signal:statusAbort.signal}:undefined),online=s.voice_online===true;renderLive(s.live);try{renderAssistant(s.assistant);applyAssistantContainment(s.assistant_containment)}catch(assistantError){console.error('[assistant] assistant_banner_failed',assistantError)}try{if(window.JarvisRuntimeWheel)JarvisRuntimeWheel.gate(s)}catch(jarvisError){console.error('[jarvis] jarvis_wheel_gate_failed',jarvisError)}try{settingsSupportGate(s.support_mode)}catch(supportError){console.error('[settings] support_mode.gate_failed',supportError)}$('.face').style.visibility=online?'visible':'hidden';const b=$('#errorBadge');b.textContent=s.error_count;b.style.display=s.error_count?'flex':'none';renderBackgroundPills(s.background,s.boards);try{if(window.JarvisPresentationAttentionControl)JarvisPresentationAttentionControl.gate(s.background)}catch(attentionError){console.error('[attention] presentation_attention_gate_failed',attentionError)}try{if(window.JarvisScene)JarvisScene.gate(s.scene,s.scene_limits)}catch(sceneError){console.error('[scène] scene.gate_failed',sceneError)}try{if(window.JarvisBarehandsCommandChannel)JarvisBarehandsCommandChannel.gate(s.barehands)}catch(handsError){console.error('[barehands] command_gate_failed',handsError)}try{if(window.JarvisBarehands)JarvisBarehands.gate(s.barehands)}catch(switchError){console.error('[barehands] switch_gate_failed',switchError)}try{if(window.JarvisProductEdition&&JarvisProductEdition.instance)JarvisProductEdition.instance.gate(s.boards)}catch(editionError){console.error('[edition] edition.gate_failed',editionError)}try{if(window.JarvisBoardsControl)JarvisBoardsControl.gate(s.boards,s.interaction_mode,s.presentation)}catch(boardsError){console.error('[boards] boards_gate_failed',boardsError)}try{if(window.JarvisDossier)JarvisDossier.gate(s.boards,s.dossier_navigation)}catch(dossierError){console.error('[dossier] dossier_gate_failed',dossierError)}try{if(window.JarvisPresentationRail)JarvisPresentationRail.gate(s)}catch(railError){console.error('[presentation-rail] gate_failed',railError)}AG.agent=s.agent||null;AG.cli=s.agent_cli||'';if(!(current==='agents'&&coreOk()))updateSubagentBadge(s.subagents,false);watchSubagents(s.subagents)}catch(e){try{markBackgroundUnconfirmed()}catch(_pillsError){/* les pastilles non plus */}try{if(window.JarvisScene)JarvisScene.statusLost()}catch(_sceneError){/* la scène ne doit pas casser le statut */}try{if(window.JarvisBarehandsCommandChannel)JarvisBarehandsCommandChannel.statusLost()}catch(_handsError){/* le canal de commandes non plus */}try{if(window.JarvisBoardsControl)JarvisBoardsControl.statusLost()}catch(_boardsError){/* la carte Board non plus : elle doit cesser d'afficher un Board et une séance que plus rien ne confirme */}try{if(window.JarvisDossier)JarvisDossier.statusLost()}catch(_dossierError){/* le Dossier non plus : il dit « Core ne répond pas » et suspend ses écritures */}try{if(window.JarvisPresentationAttentionControl)JarvisPresentationAttentionControl.statusLost()}catch(_attentionError){/* l'avertissement de vérification non plus : les cartes déjà posées décrivent un fait constaté, elles ne prétendent pas à un état vivant */}try{if(window.JarvisRuntimeWheel)JarvisRuntimeWheel.statusLost()}catch(_jarvisError){/* le sous-menu JARVIS non plus : il dit « état inconnu », jamais le dernier état connu */}$('.face').style.visibility='hidden';updateSubagentBadge(null)}finally{clearTimeout(statusTimer);STATUS_BEAT.inFlight=false}}
 async function openPanel(name){if(window.JarvisChat)window.JarvisChat.close();if(window.JarvisRelationBoard)window.JarvisRelationBoard.close();current=name;document.querySelectorAll('.dock button[data-panel]').forEach(b=>b.classList.toggle('active',b.dataset.panel===name));panel.classList.add('open');title.textContent={errors:'Errors',trace:'Trace',agents:'Agents'}[name];closeMenu(false);if(name==='agents'){openAgentsPanel();return}stopAgentsPolling();body.innerHTML='<div class="empty">Chargement…</div>';try{if(name==='errors')await renderErrors();if(name==='trace')body.innerHTML=entries(await api('/api/trace'))}catch(e){body.innerHTML=`<div class="entry error">${esc(e.message)}</div>`}}
 /* Un seul panneau latéral : fermer `#panel` ferme aussi le Chat (Échap, inspecteur du Studio). */
 function closePanel(){if(window.JarvisChat)window.JarvisChat.close();if(window.JarvisRelationBoard)window.JarvisRelationBoard.close();current=null;panel.classList.remove('open');document.querySelectorAll('.dock button[data-panel]').forEach(b=>b.classList.remove('active'));closeMenu(false);stopAgentsPolling()}
@@ -4081,7 +4139,7 @@ function cardHtml(t,{level=0,compact=false,head=false}={}){
     const a=AG.agent||{},c=a.console||{};
     st=brainState(t);
     model=prettyModel(t.model);
-    line=t.activity||(t.busy?'Tour en cours…':brainArmed(t)?'En attente d’une demande':t.state==='exited'?'Le processus s’est arrêté':'Arrêté · clic droit pour démarrer');
+    line=t.activity||(t.busy?'Tour en cours…':brainArmed(t)?'En attente d’une demande':t.state==='exited'?'Le processus s’est arrêté':assistantLocked()?'Arrêté · fermé en mode assistant Symphonia':'Arrêté · clic droit pour démarrer');
     lineTitle=line;
     meta.push(`<span>${esc(st.label)}</span>`);
     if(a.pid)meta.push(`<span>PID ${esc(a.pid)}</span>`);
@@ -4709,13 +4767,15 @@ function menuItems(id){
     return items;
   }
   const a=AG.agent||{},c=a.console||{},armed=brainArmed({state:a.state||(t&&t.state)});
+  /* Mode assistant Symphonia : l'agent local ne se lance pas (le serveur refuse, 409) ; Arrêter reste. */
+  const locked=assistantLocked(),lockedNote=' · fermé en mode assistant';
   items.push('-',
-    {act:'start',label:'Démarrer',disabled:armed},
-    {act:'restart',label:'Redémarrer'},
+    {act:'start',label:locked?'Démarrer'+lockedNote:'Démarrer',disabled:armed||locked},
+    {act:'restart',label:locked?'Redémarrer'+lockedNote:'Redémarrer',disabled:locked},
     {act:'kill',label:'Arrêter',danger:true,disabled:!armed},
     '-');
   if(c.open)items.push({act:'console-open',label:'Ramener la console Windows'},{act:'console-close',label:'Fermer la console Windows',danger:true});
-  else items.push({act:'console-open',label:'Console Windows',disabled:c.supported===false});
+  else items.push({act:'console-open',label:locked?'Console Windows'+lockedNote:'Console Windows',disabled:c.supported===false||locked});
   return items;
 }
 function anchorOf(card){
@@ -4991,9 +5051,12 @@ $('#agentBadge').addEventListener('click',()=>openAgentsAt('list'));
 setInterval(tickTimers,1000);
 
 /* --- envoi direct au brain (vue trace du brain) ------------------------------------ */
-function sendBox(){return `<div style="margin-top:14px"><textarea id="agentInput" placeholder="Message direct au brain… (Ctrl+Entrée pour envoyer)"></textarea><button class="action" id="sendAgent" style="margin-top:7px">Envoyer</button></div>`}
+function sendBox(){
+  if(assistantLocked())return `<div class="notice" style="margin-top:14px">Mode assistant Symphonia : ${esc(window.JarvisAssistantStatus?JarvisAssistantStatus.name():'l’assistant')} répond par Jarvis Core. Le message direct à l’agent local est fermé dans ce mode.</div>`;
+  return `<div style="margin-top:14px"><textarea id="agentInput" placeholder="Message direct au brain… (Ctrl+Entrée pour envoyer)"></textarea><button class="action" id="sendAgent" style="margin-top:7px">Envoyer</button></div>`}
 function bindSend(after){
   const button=$('#sendAgent'),input=$('#agentInput');
+  if(!button||!input)return;  // mode assistant Symphonia : pas de champ (`sendBox`)
   const send=async()=>{
     const text=input.value.trim();
     if(!text)return;
@@ -5225,7 +5288,11 @@ async function voiceArchitectureHtml(){
   const records=voiceOptions('architecture_compat'),isArch=item=>String(item.persistence||'').startsWith('voice_architecture.config.');
   const arch=records.filter(isArch),compatibility=records.filter(item=>!isArch(item)&&item.runtime_status==='live-compatibility'),tuning=records.filter(item=>!isArch(item)&&item.runtime_status!=='live-compatibility');
   const query=SET.data.voice.architecture,config=voiceArchitectureConfig(),profile=(query.architectures||[]).find(item=>item.id===config.architecture);
-  let html='<h4 class="voice-group">Architecture versionnée</h4>'+arch.filter(item=>item.id==='architecture').map(voiceOptionHtml).join('');
+  /* Mode assistant Symphonia (docs/symphonia-assistant-mode.md § 3) : la voix tourne en continu, chaque phrase part au PA
+     par Core ; le choix d'architecture est montré, conservé, mais verrouillé (le serveur refuse un changement, 409). */
+  const assistant=SET.data.assistant_containment&&SET.data.assistant_containment.active===true?SET.data.assistant_containment:null;
+  let html=assistant?`<div class="notice" data-assistant-lock>Mode assistant Symphonia : la voix capte et chaque phrase complète part à votre assistant (${esc(window.JarvisAssistantStatus?JarvisAssistantStatus.name():'Symphonia')}) par Jarvis Core, en conversation continue. Le choix ci-dessous est conservé et reprendra effet en mode local.</div><fieldset class="assistant-locked" disabled>`:'';
+  html+='<h4 class="voice-group">Architecture versionnée</h4>'+arch.filter(item=>item.id==='architecture').map(voiceOptionHtml).join('');
   if(profile)html+=`<div class="hint">${esc(profile.description)}</div>`;
   if(query.compatibility_runtime&&!SET.architectureDirty)html+='<div class="notice">Compatibilité conservée. Enregistrer sans modifier l’architecture garde le fonctionnement actuel.</div><button class="action" data-architecture-activate>Utiliser explicitement cette architecture</button>';
   if(query.problem&&!SET.architectureDirty)html+=`<div class="notice bad">${esc(query.problem.message)}</div>`;
@@ -5233,7 +5300,11 @@ async function voiceArchitectureHtml(){
     ?'<div class="notice">Retour au mode continu avec le cerveau Claude à l’enregistrement : chaque tour part au cerveau, qui lance ses sous-agents.</div>'
     :'<div class="hint">Ces architectures répondent sans le cerveau Claude du Control Center : ni sous-agents pilotés, ni historique dans sa console.</div><button class="action" data-architecture-brain>Revenir au mode continu avec le cerveau Claude</button>';
   html+=arch.filter(item=>item.id!=='architecture').map(voiceOptionHtml).join('');
-  html+=`<h4 class="voice-group">Pile de compatibilité</h4><div class="hint">Lue seulement sans architecture versionnée.</div>${compatibility.map(voiceOptionHtml).join('')}`;
+  if(assistant)html+='</fieldset>';
+  /* Mode assistant : la pile et le modèle de compatibilité SONT ceux de la voix (OpenAI Realtime exigée) ; seul le mode
+     vocal historique (`voice_arch`) est verrouillé. */
+  const compatHtml=item=>assistant&&item.id==='voice_arch'?`<fieldset class="assistant-locked" disabled>${voiceOptionHtml(item)}</fieldset>`:voiceOptionHtml(item);
+  html+=`<h4 class="voice-group">Pile de compatibilité</h4><div class="hint">${assistant?'Utilisée par la voix en mode assistant Symphonia : choisissez OpenAI Realtime.':'Lue seulement sans architecture versionnée.'}</div>${compatibility.map(compatHtml).join('')}`;
   html+=`<h4 class="voice-group">Réglage fin : détection de parole et vérificateur de locuteur</h4><div class="hint">Points de départ des mesures, pas des valeurs réglées : ne les changez qu’après mesure (docs/SPEAKER_BENCHMARK.md). Vide = défaut.</div>${tuning.map(voiceOptionHtml).join('')}`;
   return html;
 }

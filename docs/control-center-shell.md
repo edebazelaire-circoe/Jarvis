@@ -60,7 +60,7 @@ wheel/dossier refactor), so neither skin styles it.
 | Zone | Surfaces today | Owner of the content |
 | --- | --- | --- |
 | `top-left` | `.dock` (global launcher, Slice 08: one row of 34 px buttons — four since the wheel/dossier refactor Slice 04 folded Réglages into « Plus d’outils » —, the « Plus d’outils » popover under it, left-aligned; moved here from the top-right on 2026-10-29; see [Global launcher](#global-launcher-dock)) | page |
-| `top-right` | since 2026-10-29 the GPT-Live chip `.live-banner`, only while a session is open, and under it the recording indicators `#recIndicators` (red `REC` for the screen, audio cue), only while Core lists an open capture — see [capture.md](capture.md) › *Interface*; both stop left of the open right bands (`--shell-rails-open-w`) and of an open side panel; empty at rest | `control_center_capture_wheel.js`, page |
+| `top-right` | since 2026-10-29 the GPT-Live chip `.live-banner`, only while a session is open (in Symphonia assistant mode the same place holds the Symphonia connection chip `#assistantBanner` while connecting, reconnecting or degraded — never both: the voice opens no Live session in that mode), and under it the recording indicators `#recIndicators` (red `REC` for the screen, audio cue), only while Core lists an open capture — see [capture.md](capture.md) › *Interface*; both stop left of the open right bands (`--shell-rails-open-w`) and of an open side panel; empty at rest | `control_center_capture_wheel.js`, page |
 | `left-edge` | `#toolWheel` anchor and orbital tool wheel (Slice 02; live by default since Slice 04; five categories since the wheel/dossier refactor Slice 03: JARVIS, Sélection, Dossier, Capture, Paramètres); `#barehandsHud`, `#barehandsPalette` hosts stay declared but hidden while the wheel is visible (Slice 03) | their modules |
 | `left-low` | `#screenshotPreview` (Slice 05): preview of the last successful screenshot, right of the wheel anchor, its bottom 172 px above the page bottom so it clears the bottom-left context zone (Board card and scene notes stacked up to 162 px) | `control_center_screenshot_preview.js` |
 | `bottom-left` | Board card `#boardsHud` (its panel `#boardsPanel` opens above it, see [Board card](#board-card-boardshud)), `.sc-status` notes of the scene | `control_center_boards.js`, scene |
@@ -389,7 +389,8 @@ controls; the wheel and the indicators are placed by the sheet instead.)
 | `.dock` | top-left (2026-10-29; before: top-right) | page |
 | `#recIndicators` | top-right (2026-10-29; top-left since the wheel/dossier refactor Slice 04) | page (host); content by `control_center_capture_wheel.js` |
 | `#bgPills` | bottom-centre (status centre) | page (host); content by `renderBackgroundPills` |
-| `.live-banner` | top-right (2026-10-29; before: top-centre, then top-left) | page |
+| `#liveBanner` (class `.live-banner`) | top-right (2026-10-29; before: top-centre, then top-left) | page |
+| `#assistantBanner` (class `.live-banner`) | top-right: Symphonia assistant connection chip (assistant mode only, hidden when ready; red and persistent when degraded) — [symphonia-assistant-mode.md](symphonia-assistant-mode.md) § 8 | page; content by `control_center_assistant.js` |
 | `#panel`, `#chatPanel` | right (`#chatPanel` is a full-height band) | page |
 | `#barehandsHud`, `#barehandsPalette` | left-edge (hidden while the wheel is visible) | page (hosts) |
 | `#toolWheel` | left-edge | page |

@@ -22,7 +22,10 @@ from jarvis.adapters.control_center_brain import REDIT_MARKER
 from jarvis.adapters.file_replace import replace_with_retry
 from jarvis.adapters.webrtc_echo import echo_cancellation_installed
 from jarvis.domain.errors import ConfigurationError
+from jarvis.domain.symphonia_assistant import AssistantModeConfig
 from jarvis.domain.voice_architecture import VoiceConfigError
+from jarvis.runtime import assistant_containment
+from jarvis.runtime.assistant_status import AssistantStatusView
 from jarvis.runtime.voice_architecture_config import (
     parse_voice_mode, store_voice_architecture, voice_architecture_query,
 )
@@ -492,6 +495,9 @@ WORK_SCRIPT_FILE = "control_center_work.js"
 WORK_SCRIPT_MARKER = "/*__CONTROL_CENTER_WORK_JS__*/"
 LIVE_SCRIPT_FILE = "control_center_live.js"
 LIVE_SCRIPT_MARKER = "/*__CONTROL_CENTER_LIVE_JS__*/"
+#: Puce de connexion au PA et nom de l'assistant en mode assistant Symphonia (`docs/symphonia-assistant-mode.md` § 8).
+ASSISTANT_SCRIPT_FILE = "control_center_assistant.js"
+ASSISTANT_SCRIPT_MARKER = "/*__CONTROL_CENTER_ASSISTANT_JS__*/"
 CATALOG_SCRIPT_FILE = "control_center_catalog.js"
 CATALOG_SCRIPT_MARKER = "/*__CONTROL_CENTER_CATALOG_JS__*/"
 #: Contrats et schémas Bare Hands V1 (Slice 01) : identité de main et de
@@ -1270,6 +1276,20 @@ class _ActiveBoardRead(NamedTuple):
     supported: bool
 
 
+def _local_brain_refusal(control: Any, route: str) -> web.Response | None:
+    """Mode assistant Symphonia (`docs/symphonia-assistant-mode.md` § 3) : une route qui ferait répondre (ou lancer)
+    l'agent local est refusée, `409 assistant_mode_local_brain_refused`, et dite au journal. `None` en mode local (ou
+    pour un hôte sans mode, comme un double de test) : la route est inchangée."""
+
+    assistant = getattr(control, "assistant", None)
+    if not isinstance(assistant, AssistantModeConfig) or not assistant.is_symphonia:
+        return None
+    control.journal.emit("agent.assistant_mode_refused", f"{route} refusée : mode assistant Symphonia",
+                         level="warning", data={"code": assistant_containment.LOCAL_BRAIN_REFUSED, "route": route})
+    return web.json_response({"ok": False, "code": assistant_containment.LOCAL_BRAIN_REFUSED,
+                              "error": assistant_containment.refusal_message(assistant)}, status=409)
+
+
 class ControlCenter:
     def __init__(
         self,
@@ -1305,8 +1325,16 @@ class ControlCenter:
         boards_dir: Path | None = None,
         seal_local_secrets: bool | None = None,
         secret_sealer: Any = None,
+        assistant: AssistantModeConfig | None = None,
+        assistant_status: AssistantStatusView | None = None,
     ) -> None:
         self.runtime_root = runtime_root
+        #: Mode assistant Symphonia (`docs/symphonia-assistant-mode.md` § 3), résolu une fois par `jarvis.app` ; absent :
+        #: mode local, exactement le Control Center d'avant. En mode assistant l'agent local ne répond jamais.
+        self.assistant = assistant if assistant is not None else AssistantModeConfig()
+        #: Relais du bloc `assistant` de Core (§ 8) ; sans transport il rend le bloc local.
+        self.assistant_status = (assistant_status if assistant_status is not None
+                                 else AssistantStatusView(self.assistant, None))
         # Secrets locaux (Slice 05 presentation-edition, `jarvis/runtime/local_secrets.py`) : édition produit ou
         # produit installé => clés API scellées par DPAPI à chaque écriture, clair d'avant migré au démarrage.
         from jarvis.runtime import local_secrets
@@ -1786,7 +1814,8 @@ class ControlCenter:
             self.architecture_graph, ArchitectureLayoutStore(runtime_root, journal=self.journal), journal=self.journal)
         self.brain_config = BrainConfigService(
             self.architecture_graph, catalog=self._catalog_view_dict, journal=self.journal,
-            after_settings_write=self._after_brain_settings_write)
+            after_settings_write=self._after_brain_settings_write,
+            main_brain_lock=assistant_containment.lock_reason(self.assistant) if self.assistant.is_symphonia else None)
         self.brain_config_routes = BrainConfigRoutes(self.brain_config, journal=self.journal)
         self.role_routing_routes = SubagentRoleRoutingApi(
             RoleRoutingStore(runtime_root), settings=self._settings, candidates=self._role_routing_candidates,
@@ -2370,9 +2399,14 @@ class ControlCenter:
         board_id, jarvis_session_id}` : Core enregistre `agent_session_id` sur la
         liaison. Refus : 400 `invalid_binding`, 409 `session_closed`, 413 corps
         trop gros, 502 `board_activation_failed` (CLI impossible à démarrer ;
-        rien n'a changé, l'ancien foreground l'est toujours).
+        rien n'a changé, l'ancien foreground l'est toujours). Mode assistant
+        Symphonia : 409 `assistant_mode_local_brain_refused` (aucun cerveau de
+        Board local ne répond dans ce mode).
         """
 
+        refused = _local_brain_refusal(self, "/api/agent/bindings/activate")
+        if refused is not None:
+            return refused
         try:
             raw = await scene_wire.read_bounded_body(request, AGENT_BINDING_MAX_BYTES)
         except scene_wire.SceneBodyTooLarge:
@@ -2519,11 +2553,19 @@ class ControlCenter:
             self.conversation_events.start()
         if self.declaration_relay is not None:
             self.declaration_relay.start()
-        try:
-            await self.agent.start()
-        except RuntimeError as exc:
-            self.journal.emit("agent.unavailable", str(exc), level="error")
-        if self.sessions is not None:
+        if self.assistant.is_symphonia:
+            # Mode assistant (§ 3) : l'agent local n'est pas le cerveau ; il n'est ni lancé ni adopté comme foreground
+            # des Sessions de Core. Ses réglages restent enregistrés pour le mode local.
+            self.journal.emit("agent.assistant_mode_skipped",
+                              "Mode assistant Symphonia : agent local non démarré (le PA répond par Core)",
+                              data={"code": assistant_containment.LOCAL_BRAIN_REFUSED,
+                                    "symphonia_origin": self.assistant.symphonia_origin})
+        else:
+            try:
+                await self.agent.start()
+            except RuntimeError as exc:
+                self.journal.emit("agent.unavailable", str(exc), level="error")
+        if self.sessions is not None and not self.assistant.is_symphonia:
             # Slice 04a : l'agent qui tourne devient le foreground de la liaison
             # active de Core, sans redémarrer. En tâche de fond : Core peut
             # démarrer après nous, et le démarrage n'attend jamais le réseau.
@@ -2586,6 +2628,10 @@ class ControlCenter:
             await self.work_view.aclose()
         if self.live_view is not None:
             await self.live_view.aclose()
+        try:
+            await self.assistant_status.aclose()
+        except Exception:  # noqa: BLE001 - argued: shutdown must never hang on a closing HTTP session
+            pass
         if self.scene_view is not None:
             await self.scene_view.aclose()
         titles, self._board_titles_task = self._board_titles_task, None
@@ -2622,6 +2668,9 @@ class ControlCenter:
         )
         html = html.replace(
             LIVE_SCRIPT_MARKER, page.with_name(LIVE_SCRIPT_FILE).read_text(encoding="utf-8")
+        )
+        html = html.replace(
+            ASSISTANT_SCRIPT_MARKER, page.with_name(ASSISTANT_SCRIPT_FILE).read_text(encoding="utf-8")
         )
         html = html.replace(
             CATALOG_SCRIPT_MARKER, page.with_name(CATALOG_SCRIPT_FILE).read_text(encoding="utf-8")
@@ -2914,9 +2963,11 @@ class ControlCenter:
             active = await self._read_active_board()
             return await self._interaction_mode_status(active), self._boards_status(active)
 
-        live, (interaction_mode, boards) = await asyncio.gather(
+        # Bloc `assistant` de Core (mode assistant Symphonia, § 8) : relu dans le même battement, relayé tel quel.
+        live, (interaction_mode, boards), assistant = await asyncio.gather(
             self._live_status(settings, voice_online=voice_online),
             mode_and_boards(),
+            self.assistant_status.read(),
         )
         return web.json_response({
             "voice_state": voice_state,
@@ -2978,6 +3029,10 @@ class ControlCenter:
             # Pertes visibles (Slice 04) : compteurs du relais des Conversation
             # Events de ce processus ; ceux de Core sont dans `GET /v1/health`.
             "conversation_events": self._conversation_event_counters(),
+            # Mode assistant Symphonia (`docs/symphonia-assistant-mode.md` § 8) : l'état de connexion au PA tel que Core
+            # le publie (`{"mode": "local"}` en mode local ou Core injoignable), et ce que CE processus verrouille.
+            "assistant": assistant,
+            "assistant_containment": assistant_containment.containment_payload(self.assistant),
         })
 
     async def _interaction_mode_status(self, active: _ActiveBoardRead | None = None) -> dict[str, Any]:
@@ -4233,6 +4288,8 @@ class ControlCenter:
             "claude_permission_modes": list(PERMISSION_MODES),
             # Manifeste de capacités des agents de l'édition (Slice 04) : l'interface affiche le verrou, n'élargit rien.
             "agent_capabilities": edition_capabilities().to_payload(),
+            # Mode assistant Symphonia (§ 3) : la page verrouille le CLI du cerveau et l'architecture vocale.
+            "assistant_containment": assistant_containment.containment_payload(self.assistant),
         }
 
     async def get_settings(self, request: web.Request) -> web.Response:
@@ -5848,6 +5905,15 @@ class ControlCenter:
                 creds.migrate_legacy(current)
 
         self._mirror_legacy(current)
+        # Mode assistant Symphonia (`docs/symphonia-assistant-mode.md` § 3) : changer le CLI du cerveau ou
+        # l'architecture vocale contredirait le mode ; rien n'est écrit. Renvoyer la valeur affichée reste permis.
+        locked = assistant_containment.locked_changes(previous_settings, current) if self.assistant.is_symphonia else ()
+        if locked:
+            self.journal.emit("settings.assistant_mode_locked", "Réglage verrouillé par le mode assistant Symphonia",
+                              level="warning", data={"code": assistant_containment.SETTING_LOCKED,
+                                                     "settings": list(locked)})
+            raise web.HTTPConflict(text=assistant_containment.lock_reason(self.assistant),
+                                   headers={SETTINGS_ERROR_CODE_HEADER: assistant_containment.SETTING_LOCKED})
         # Une combinaison que Voice refuserait au démarrage n'est pas écrite :
         # l'erreur tombe ici, en clair, plutôt qu'au prochain lancement de Voice.
         problem = self._voice_arch_problem(current)
@@ -6644,8 +6710,11 @@ class ControlCenter:
         return web.json_response(self.agent.snapshot())
 
     async def agent_console_open(self, request: web.Request) -> web.Response:
-        """Ouvrir la véritable console sur la conversation en cours."""
+        """Ouvrir la véritable console sur la conversation en cours (refusé en mode assistant Symphonia)."""
         del request
+        refused = _local_brain_refusal(self, "/api/agent/console/open")
+        if refused is not None:
+            return refused
         from jarvis.domain.agent_capabilities import AgentCapabilityError
         try:
             return web.json_response(await self.agent.open_console())
@@ -7111,6 +7180,9 @@ class ControlCenter:
 
     async def agent_start(self, request: web.Request) -> web.Response:
         del request
+        refused = _local_brain_refusal(self, "/api/agent/start")
+        if refused is not None:
+            return refused
         try:
             return web.json_response(await self.agent.start())
         except RuntimeError as exc:
@@ -7127,6 +7199,9 @@ class ControlCenter:
         fige la consigne d'une conversation reprise.
         """
 
+        refused = _local_brain_refusal(self, "/api/agent/restart")
+        if refused is not None:
+            return refused
         new_conversation = await self._restart_options(request)
         from jarvis.runtime.prompt_runtime import accepts_keyword_argument
 
@@ -7167,7 +7242,12 @@ class ControlCenter:
         return web.json_response(await self.agent.stop())
 
     async def agent_ask(self, request: web.Request) -> web.Response:
-        """Aller-retour complet : c'est ce que consomme la boucle vocale."""
+        """Aller-retour complet : c'est ce que consomme la boucle vocale.
+
+        Mode assistant Symphonia : `409 assistant_mode_local_brain_refused`, avant toute lecture du corps."""
+        refused = _local_brain_refusal(self, "/api/agent/ask")
+        if refused is not None:
+            return refused
         payload = await request.json()
         if not isinstance(payload, dict):
             raise web.HTTPBadRequest(text="ask payload must be an object")
@@ -7614,6 +7694,9 @@ class ControlCenter:
                                   "last_seq": agent.last_notice_seq, "conversation_id": entry.key})
 
     async def agent_send(self, request: web.Request) -> web.Response:
+        refused = _local_brain_refusal(self, "/api/agent/send")
+        if refused is not None:
+            return refused
         payload = await request.json()
         text = str(payload.get("text") or "") if isinstance(payload, dict) else ""
         if not text.strip():

@@ -770,7 +770,10 @@
       li.className=`chat-msg ${item.role}${item.role==='brain'&&item.status==='failed'?' failed':''}`;
       li.dataset.eventId=item.event_id;
       const who=doc.createElement('span');who.className='chat-who';
-      who.textContent=item.role==='user'?'Vous':(item.status==='failed'?'Jarvis · échec':'Jarvis');
+      /* Mode assistant Symphonia : la réponse vient du PA, nommé comme Symphonia le nomme (`JarvisAssistantStatus`,
+         bloc `assistant` du battement) ; sinon « Jarvis », comme avant. */
+      const name=root.JarvisAssistantStatus&&typeof root.JarvisAssistantStatus.name==='function'?root.JarvisAssistantStatus.name():'Jarvis';
+      who.textContent=item.role==='user'?'Vous':(item.status==='failed'?`${name} · échec`:name);
       li.append(who,doc.createTextNode(item.text==null?'':String(item.text)));
       if(count)li.append(attachmentsLine(count,names));
       return li;
