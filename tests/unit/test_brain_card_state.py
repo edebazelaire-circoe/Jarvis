@@ -75,7 +75,9 @@ def test_start_stop_and_the_service_timer_follow_the_armed_state():
     page = PAGE.read_text(encoding="utf-8")
     menu = page[page.index("function menuItems(") : page.index("function anchorOf(")]
 
-    assert "{act:'start',label:'Démarrer',disabled:armed}" in menu
+    # « Démarrer » suit « armé » ; le mode assistant Symphonia le ferme aussi (docs/symphonia-assistant-mode.md § 3,
+    # le serveur refuse de toute façon) sans toucher « Arrêter », qui ne suit que « armé ».
+    assert "{act:'start',label:locked?'Démarrer'+lockedNote:'Démarrer',disabled:armed||locked}" in menu
     assert "{act:'kill',label:'Arrêter',danger:true,disabled:!armed}" in menu
     assert "==='running'" not in menu
 
