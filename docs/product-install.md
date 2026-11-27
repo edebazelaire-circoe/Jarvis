@@ -194,7 +194,15 @@ logged). `product_setup` exit code 0 = done. `product_setup status` also reports
 
 The development path is unchanged: `project jarvis start`, `scripts/supervisor_v2.py` and
 `python -m jarvis core|control-center|voice` keep their behaviour (no `JARVIS_STOP_REQUEST_FILE`, no
-change); `launch` is a new command for the installed product only.
+change); `launch` is a new command for the installed product only — **except in Symphonia assistant mode**
+(`launch --mode symphonia-assistant --symphonia-url <origin> [--state-file <path>]`), the entry point Symphonia
+Desktop spawns, which is also admitted from a development checkout. That mode adds: the mode resolved by the launcher
+(refusal → exit 2), the login link moved into `runtime\symphonia-login-link` and removed from every child's
+environment, a second invocation in the same mode reopens the page and exits 0 (other mode → 4), a Core already
+listening outside the launcher → 3 (`ports_in_use`), `launcher.json` v2 (`phase`, `assistant`, `assistant_mode`)
+copied to `--state-file`, and every failure ends stderr with `jarvis-launch: <code>: <message>`. Contract and exact
+commands: [symphonia-assistant-mode.md](symphonia-assistant-mode.md) § 9. In local mode nothing changes (a refusal still
+exits 1).
 
 ## Readiness
 

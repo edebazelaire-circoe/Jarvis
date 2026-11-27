@@ -1,0 +1,134 @@
+"""Page du Control Center en mode assistant Symphonia (`docs/symphonia-assistant-mode.md` § 8, Slice 05).
+
+Modèle pur exécuté par node, nourri des fixtures `assistant_status_*.json` :
+
+- la puce : `degraded` rouge persistant « SYMPHONIA INACCESSIBLE · MODE DÉGRADÉ » avec la phrase de Core, la prochaine
+  tentative (compte à rebours) et depuis quand ; connexion / reconnexion calmes avec leur durée ; rien en `ready`, en
+  mode local ni sans bloc ;
+- le nom de l'assistant : celui du PA là où la page nomme déjà l'assistant (Chat, ligne Agent du sous-menu JARVIS) ;
+  « Jarvis » en mode local ;
+- la page sert le module, la puce et ses branchements (battement de statut, verrous de l'agent local et de
+  l'architecture vocale).
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import shutil
+import subprocess
+
+import pytest
+
+from jarvis.runtime.control_center import (
+    ASSISTANT_SCRIPT_FILE, ASSISTANT_SCRIPT_MARKER, JARVIS_WHEEL_SCRIPT_FILE,
+)
+
+ROOT = Path(__file__).resolve().parents[2]
+RUNTIME = ROOT / "jarvis" / "runtime"
+MODULE = RUNTIME / ASSISTANT_SCRIPT_FILE
+WHEEL = RUNTIME / JARVIS_WHEEL_SCRIPT_FILE
+PAGE = RUNTIME / "control_center.html"
+FIXTURES = ROOT / "tests" / "fixtures" / "symphonia_assistant"
+
+
+def fixture(name: str) -> dict:
+    return json.loads((FIXTURES / f"assistant_status_{name}.json").read_text(encoding="utf-8"))
+
+
+def run(tmp_path: Path, body: str):
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node absent")
+    script = tmp_path / "assistant.js"
+    script.write_text(
+        f"require({json.dumps(str(MODULE))});const A=globalThis.JarvisAssistantStatus;\n"
+        f"const W=require({json.dumps(str(WHEEL))});\n"
+        "const out=v=>process.stdout.write(JSON.stringify(v));\n"
+        f"const F={{ready:{json.dumps(fixture('ready'))},degraded:{json.dumps(fixture('degraded'))},"
+        f"local:{json.dumps(fixture('local'))}}};\n" + body,
+        encoding="utf-8",
+    )
+    done = subprocess.run([node, str(script)], capture_output=True, text=True, encoding="utf-8", timeout=60, check=False)
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)
+
+
+def test_degraded_is_red_persistent_with_the_reason_the_next_attempt_and_since(tmp_path):
+    # Fixture : depuis 18:05:00, nouvel essai à 18:05:08, 4 tentatives. Page à 18:05:03.
+    view = run(tmp_path, "out(A.project(F.degraded,Date.parse('2026-11-27T18:05:03Z')))")
+    assert view["visible"] is True and view["tone"] == "bad"
+    assert view["title"] == "SYMPHONIA INACCESSIBLE · MODE DÉGRADÉ"
+    assert view["message"] == "Symphonia est injoignable. Je réessaie automatiquement."
+    assert view["next"] == "Nouvel essai dans 5 s · 4 tentatives · depuis 3 s"
+    assert view["reason"] == "symphonia_unreachable" and view["name"] == "Alfred"
+
+
+def test_the_countdown_says_when_the_attempt_is_running_and_credentials_wait_for_a_link(tmp_path):
+    got = run(tmp_path, """
+      const late=A.project(F.degraded,Date.parse('2026-11-27T18:07:10Z'));
+      const auth=A.project({...F.degraded,reason:'auth_required',next_attempt_at:null,attempts:0,
+        message:'Je ne suis pas connecté à Symphonia : il faut un nouveau lien de connexion.'},Date.parse('2026-11-27T18:05:30Z'));
+      out({late:late.next,auth:auth.next,authMessage:auth.message});""")
+    assert got["late"] == "Nouvel essai en cours… · 4 tentatives · depuis 2 min 10 s"
+    assert got["auth"] == "En attente d’un nouveau lien de connexion · depuis 30 s"
+    assert got["authMessage"].startswith("Je ne suis pas connecté")
+
+
+def test_connecting_and_reconnecting_are_calm_and_timed_ready_and_local_show_nothing(tmp_path):
+    got = run(tmp_path, """
+      const at=Date.parse('2026-11-27T18:00:07Z');
+      out({re:A.project({...F.ready,connection:'reconnecting',session_id:null,attempts:1},at),
+           co:A.project({...F.ready,connection:'connecting',pa:null,session_id:null},at),
+           ready:A.project(F.ready,at),local:A.project(F.local,at),none:A.project(null,at),
+           odd:A.project({...F.ready,connection:'unknown_state'},at)});""")
+    assert got["re"]["tone"] == "calm" and got["re"]["title"] == "RECONNEXION À SYMPHONIA"
+    assert got["re"]["next"] == "tentative 1 · depuis 7 s"
+    assert got["co"]["title"] == "CONNEXION À SYMPHONIA" and got["co"]["message"].startswith("Ouverture de la session")
+    for key in ("ready", "local", "none", "odd"):
+        assert got[key]["visible"] is False, key
+
+
+def test_the_assistant_is_named_after_the_selected_pa_only_in_assistant_mode(tmp_path):
+    got = run(tmp_path, """
+      const before=A.name();A.remember(F.ready);const ready=A.name();
+      A.remember(F.degraded);const degraded=A.name();A.remember(F.local);const local=A.name();
+      A.remember({...F.ready,pa:null});const unnamed=A.name();
+      out({before,ready,degraded,local,unnamed});""")
+    assert got == {"before": "Jarvis", "ready": "Alfred", "degraded": "Alfred", "local": "Jarvis", "unnamed": "Jarvis"}
+
+
+def test_the_jarvis_wheel_names_the_pa_as_the_agent_in_assistant_mode(tmp_path):
+    got = run(tmp_path, """
+      const S={voice_state:'idle',voice_online:true,manual_wake_key:'f9',voice_turn_mode:'auto',agent_cli:'claude',
+        agent:{name:'Claude',state:'stopped'},subagents:{active:0}};
+      const row=s=>W.jarvisItemsOf(W.factsOf(s,'ok')).find(r=>r.id==='agent');
+      const lock={active:true,symphonia_origin:'https://symphonia.example.com'};
+      out({local:row(S),ready:row({...S,assistant:F.ready,assistant_containment:lock}),
+           degraded:row({...S,assistant:F.degraded,assistant_containment:lock}),
+           coreDown:row({...S,assistant:F.local,assistant_containment:lock})});""")
+    assert got["local"]["label"] == "Agent : Claude"
+    assert got["ready"]["label"] == "Agent : Alfred" and got["ready"]["note"] == "prêt"
+    assert "Symphonia (https://symphonia.example.com)" in got["ready"]["detail"]
+    assert "l’agent local ne répond pas" in got["ready"]["detail"]
+    assert got["degraded"]["note"] == "inaccessible · mode dégradé" and got["degraded"]["tone"] == "error"
+    assert got["coreDown"]["label"] == "Agent : assistant Symphonia" and got["coreDown"]["tone"] == "unknown"
+
+
+def test_the_page_serves_the_module_the_chip_and_its_wiring():
+    html = PAGE.read_text(encoding="utf-8")
+    assert ASSISTANT_SCRIPT_MARKER in html
+    assert 'id="assistantBanner" role="status"' in html and 'class="live-banner assistant-banner"' in html
+    assert "renderAssistant(s.assistant);applyAssistantContainment(s.assistant_containment)" in html
+    assert "setInterval(tickAssistant,1000)" in html  # le compte à rebours avance entre deux battements
+    # Agent local fermé : pas de champ « Message direct au brain », Démarrer / Redémarrer / Console désactivés.
+    assert "if(assistantLocked())return `<div class=\"notice\"" in html
+    assert "disabled:armed||locked" in html and "disabled:c.supported===false||locked" in html
+    # Architecture vocale verrouillée, pile de compatibilité laissée (elle EST la pile de la voix dans ce mode).
+    assert '<fieldset class="assistant-locked" disabled>' in html and "item.id==='voice_arch'" in html
+    chat = (RUNTIME / "control_center_chat.js").read_text(encoding="utf-8")
+    assert "root.JarvisAssistantStatus.name()" in chat
+    # Jamais tronqué : aucun ellipsis ni line-clamp dans la puce.
+    module = MODULE.read_text(encoding="utf-8")
+    assert "line-clamp" not in html.split("Mode assistant Symphonia (docs/symphonia-assistant-mode.md § 8)")[1][:1500]
+    assert "text-overflow" not in module
