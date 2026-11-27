@@ -114,9 +114,9 @@ Useful launcher options:
 
 Symphonia assistant mode (the person's Symphonia Personal Assistant answers instead of the
 local agent; explicit `JARVIS_ASSISTANT_MODE=symphonia` + `JARVIS_SYMPHONIA_URL`, a login link
-through `JARVIS_SYMPHONIA_LOGIN_LINK_FILE`): how to run Core in that mode, read its state in the
-`assistant` block of `/v1/health` and renew an expired session is in
-[symphonia-assistant-mode.md](symphonia-assistant-mode.md) § 12 bis.
+through `JARVIS_SYMPHONIA_LOGIN_LINK_FILE`): how to launch Jarvis (or Core alone) in that mode, read its
+state in the `assistant` block of `/v1/health` / `/api/status` and renew an expired session is in
+[symphonia-assistant-mode.md](symphonia-assistant-mode.md) § 14 (the one operator section).
 
 ## PTT behavior
 
