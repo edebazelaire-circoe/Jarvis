@@ -298,6 +298,9 @@ class SymphoniaConnection:
         self._manifest: tuple[CapabilityDescriptor, ...] = ()
         #: Manifeste changé depuis l'enregistrement : la supervision ré-enregistre (remplacement, même `instance_id`).
         self._manifest_dirty = False
+        #: Le PA sélectionné a changé côté Symphonia (un tour l'a appris, § 6) : la supervision ré-enregistre pour relire
+        #: son identité (`assistant.display_name`), sans attendre une reconnexion.
+        self._identity_dirty = False
         #: Une tâche par action en cours (jamais dans la tâche du long-poll) ; annulées à la déconnexion.
         self._action_tasks: set[asyncio.Task[None]] = set()
         self.identity = ClientIdentity(CLIENT_NAME, _client_version(), INSTANCE_PREFIX + secrets.token_hex(8),
@@ -354,6 +357,20 @@ class SymphoniaConnection:
             self._manifest_dirty = True
             self._cancel_actions("manifest_changed")
             self._interrupt()
+
+    def refresh_assistant(self, agent_id: str | None) -> None:
+        """Un tour a été servi par `agent_id` (écho de la dispatch) : si ce n'est plus le PA de l'enregistrement (la
+        personne a changé son assistant sur la page Home), ré-enregistrer -- remplacement, même `instance_id` -- pour
+        relire son nom. Appelé APRÈS le tour : la session que son run utilisait n'est pas remplacée en plein run."""
+
+        assistant = self._assistant
+        if (not agent_id or assistant is None or assistant.agent_id == agent_id or self._session is None
+                or self._closing or self._identity_dirty):
+            return
+        self._emit("pa_changed", "le PA sélectionné a changé dans Symphonia : ré-enregistrement pour relire son nom",
+                   data={"previous_agent_id": assistant.agent_id, "agent_id": agent_id})
+        self._identity_dirty = True
+        self._interrupt()
 
     @property
     def manifest(self) -> tuple[CapabilityDescriptor, ...]:
@@ -542,7 +559,7 @@ class SymphoniaConnection:
                 self._await_credentials()
                 return
             await self._redeem(*found)
-        if self._session is None or self._manifest_dirty:
+        if self._session is None or self._manifest_dirty or self._identity_dirty:
             await self._register()
         await self._poll()
 
@@ -692,6 +709,7 @@ class SymphoniaConnection:
             raise SymphoniaCallError.from_wire("register", exc, 201) from None
         self._session, self._assistant = response.session, response.assistant
         self._manifest_dirty = manifest != self._manifest  # changé pendant l'enregistrement : encore une fois
+        self._identity_dirty = False
         refused = response.session.refused_capabilities
         self._emit("session_registered", "Maestro Session enregistrée",
                    data={"session_id": response.session.session_id,
@@ -1011,7 +1029,10 @@ class SymphoniaPersonalAssistantBrainBackend:
                                               turn_id=None if dispatched is None else dispatched.turn_id)
         self._emit("turn_completed", "réponse du PA reçue",
                    data={**ids, "turn_id": dispatched.turn_id, "answer_chars": len(answer)})
-        return await self._settle_success(turn, work_id, answer, emit)
+        result = await self._settle_success(turn, work_id, answer, emit)
+        # Le serveur dit quel agent a servi le tour : un PA changé sur la page Home est relu (nom des bulles, roue).
+        self.connection.refresh_assistant(dispatched.agent_id)
+        return result
 
     async def _dispatch(self, turn: BrainTurnInput, session: MaestroSession) -> TurnDispatched:
         """`POST …/messages` (§ 5.2) : un rejeu après panne de transport, un après ré-enregistrement, écho exigé."""

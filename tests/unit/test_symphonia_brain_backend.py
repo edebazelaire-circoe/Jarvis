@@ -42,6 +42,7 @@ from jarvis.domain.symphonia_assistant import (
     SYMPHONIA_URL_ENV,
     TURN_FAILURE_SPEECH,
     AssistantConnectionStatus,
+    AssistantIdentity,
     AssistantModeError,
     ConnectionState,
     DegradedReason,
@@ -709,6 +710,37 @@ async def test_a_manifest_change_replaces_the_live_session(symphonia, tmp_path):
     assert replacement.replaced_session_id == first and replacement.capabilities == ("memory_search",)
     assert len(symphonia.registrations) == 2
     assert journal.of("action.manifest")[0]["capabilities"] == ["memory_search"]
+
+
+
+async def test_a_pa_switched_on_the_home_page_is_read_again_after_the_turn_it_served(symphonia, tmp_path):
+    """La personne change d'assistant sur la page Home : le serveur sert le tour par le nouvel agent (écho
+    `agent_id` de la dispatch). Après ce tour -- jamais pendant -- Jarvis ré-enregistre (remplacement, même
+    `instance_id`) et publie le nouveau nom ; un tour servi par le même agent ne ré-enregistre rien."""
+
+    backend, journal = backend_for(symphonia, tmp_path)
+    try:
+        await connected(backend)
+        first = backend.connection.session.session_id
+        await backend.run_turn(a_turn(correlation_id="same-pa"), STATE, RecordingSink())
+        await asyncio.sleep(0.1)
+        assert len(symphonia.registrations) == 1  # même agent : rien ne bouge
+        symphonia.assistant = AssistantIdentity("wilson", "Wilson", "enabled")
+        sink = RecordingSink()
+        result = await backend.run_turn(a_turn(correlation_id="switched"), STATE, sink)
+        assert sink.events[0].public_summary == "Demande transmise à Alfred."  # ce tour-ci est parti sous l'ancien nom
+        await until(lambda: backend.assistant_status()["pa"] == {"agent_id": "wilson", "display_name": "Wilson"})
+        status = backend.assistant_status()
+        follow = RecordingSink()
+        await backend.run_turn(a_turn(correlation_id="after"), STATE, follow)
+    finally:
+        await backend.close()
+    assert result.status is BrainRunStatus.COMPLETED
+    assert status["connection"] == "ready" and status["session_id"] != first
+    assert [r["client"]["instance_id"] for r in symphonia.registrations[1:]] == [
+        symphonia.registrations[0]["client"]["instance_id"]]
+    assert journal.of("pa_changed") == [{"previous_agent_id": "alfred", "agent_id": "wilson"}]
+    assert follow.events[0].public_summary == "Demande transmise à Wilson."
 
 
 async def test_a_result_the_server_refuses_is_journaled_and_forgotten(symphonia, tmp_path):
