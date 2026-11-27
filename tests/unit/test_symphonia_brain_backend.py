@@ -1,0 +1,747 @@
+"""Backend cerveau du mode assistant Symphonia (`jarvis/adapters/symphonia_brain.py`, Slice 02).
+
+Contre un faux Symphonia réel (aiohttp, `tests/fakes/fake_symphonia.py`) qui sert les routes du fil Maestro avec les
+formes des fixtures. Ce que ces tests tiennent (`docs/symphonia-assistant-mode.md` §§ 2, 4-8, 11) :
+
+- un tour servi par le PA : `ACCEPTED` qui nomme le PA, envoi idempotent avec écho, sondage, `COMPLETED` + parole ;
+- jamais de réponse locale : Symphonia injoignable, lien absent, écho manquant donnent une parole d'erreur et un
+  `FAILED` à classe stable, et l'agent du Control Center n'est jamais appelé ;
+- la reprise automatique (perte de connexion, session oubliée, cookie expiré, lien neuf dans la boîte de dépôt) ;
+- l'annulation qui arrête CE tour (`turn_id`), le délai du tour, la session refusée à l'envoi ;
+- la composition (`_brain_backend_from_env`) et un Core réel qui sert sans `board_host` / `next_notices` ;
+- qu'aucun jeton, cookie, lien ni texte de tour n'entre au journal.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import inspect
+import json
+from pathlib import Path
+import socket
+
+import aiohttp
+from aiohttp import web
+from aiohttp.test_utils import TestServer
+import pytest
+
+from jarvis.adapters.control_center_brain import ControlCenterBrainBackend
+from jarvis.adapters.symphonia_brain import (
+    ACTION_UNAVAILABLE_CODE,
+    SymphoniaPersonalAssistantBrainBackend,
+    SymphoniaTimings,
+)
+from jarvis.domain.symphonia_assistant import (
+    ASSISTANT_MODE_ENV,
+    DEGRADED_MESSAGES,
+    LOGIN_LINK_ENV,
+    LOGIN_LINK_FILE_ENV,
+    SYMPHONIA_URL_ENV,
+    TURN_FAILURE_SPEECH,
+    AssistantConnectionStatus,
+    AssistantModeError,
+    ConnectionState,
+    DegradedReason,
+    TurnFailure,
+    resolve_assistant_mode,
+)
+from jarvis.domain.v2 import (
+    AddressingDecision,
+    BrainEvent,
+    BrainRunStatus,
+    BrainTurnInput,
+    BrainTurnSource,
+    BrainWorkingState,
+    SpeechKind,
+)
+from jarvis.ports.v2 import BrainBackend
+from tests.fakes.fake_symphonia import FakeSymphonia, TurnScript
+
+ANSWER = "Votre prochain rendez-vous est le point équipe, demain à 9 heures."
+QUESTION = "Quel est mon prochain rendez-vous ?"
+#: Rythme resserré : mêmes règles que le contrat, délais divisés par 100.
+TIMINGS = SymphoniaTimings(poll_wait_s=1, turn_poll_interval_s=0.02, connect_grace_s=0.5, reconnect_window_s=0.4,
+                           stop_timeout_s=1.0, request_timeout_s=2.0, close_timeout_s=1.0, min_poll_interval_s=0.02,
+                           retry_scale=0.01)
+
+
+class Journal:
+    """Double de `DiagnosticSink` : garde chaque ligne (genre, niveau, message, données)."""
+
+    def __init__(self) -> None:
+        self.rows: list[tuple[str, str, str, dict]] = []
+
+    def emit(self, kind: str, message: str, *, level: str = "info", data=None) -> None:  # noqa: ANN001
+        self.rows.append((kind, level, message, dict(data or {})))
+
+    def kinds(self) -> list[str]:
+        return [row[0] for row in self.rows]
+
+    def of(self, kind: str) -> list[dict]:
+        return [row[3] for row in self.rows if row[0] == "core.brain.symphonia." + kind]
+
+
+class RecordingSink:
+    def __init__(self) -> None:
+        self.events: list[BrainEvent] = []
+
+    async def emit(self, event: BrainEvent) -> None:
+        self.events.append(event)
+
+    def kinds(self) -> list[str]:
+        return [event.kind.value for event in self.events]
+
+
+def a_turn(text: str = QUESTION, correlation_id: str = "corr-1", **extra) -> BrainTurnInput:
+    return BrainTurnInput(conversation_id="conv-1", text=text, correlation_id=correlation_id, **extra)
+
+
+STATE = BrainWorkingState(conversation_id="conv-1")
+
+
+def backend_for(server: FakeSymphonia, tmp_path: Path, *, environ: dict[str, str] | None = None, link: bool = True,
+                timeout_s: float = 5.0) -> tuple[SymphoniaPersonalAssistantBrainBackend, Journal]:
+    env = dict(environ or {})
+    if link:
+        env.setdefault(LOGIN_LINK_ENV, server.mint_link())
+    config = resolve_assistant_mode(environ={ASSISTANT_MODE_ENV: "symphonia", SYMPHONIA_URL_ENV: server.origin})
+    backend = SymphoniaPersonalAssistantBrainBackend(config=config, runtime_root=tmp_path / "runtime", environ=env,
+                                                     timeout_s=timeout_s, timings=TIMINGS, jitter=lambda: 0.0)
+    journal = Journal()
+    backend.attach_diagnostics(journal)
+    return backend, journal
+
+
+async def until(predicate, timeout: float = 5.0) -> None:  # noqa: ANN001
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while not predicate():
+        if loop.time() > deadline:
+            raise AssertionError("condition not reached in time")
+        await asyncio.sleep(0.01)
+
+
+async def connected(backend: SymphoniaPersonalAssistantBrainBackend,
+                    state: ConnectionState = ConnectionState.READY) -> dict:
+    await backend.start_connection()
+    await until(lambda: backend.connection.state is state)
+    return backend.assistant_status()
+
+
+def dispatches(server: FakeSymphonia) -> list[dict]:
+    return [item for item in server.requests
+            if item["method"] == "POST" and item["path"] == "/api/assistant/threads/main/messages"]
+
+
+def free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+@pytest.fixture
+async def symphonia():
+    server = FakeSymphonia()
+    server.max_wait_s = 0.2
+    await server.start()
+    try:
+        yield server
+    finally:
+        await server.stop()
+
+
+# ---------------------------------------------------------------------- un tour servi par le PA
+
+
+async def test_a_ready_turn_round_trips_through_the_personal_assistant(symphonia, tmp_path):
+    backend, journal = backend_for(symphonia, tmp_path)
+    try:
+        status = await connected(backend)
+        sink = RecordingSink()
+        result = await backend.run_turn(a_turn(), STATE, sink)
+    finally:
+        await backend.close()
+
+    assert AssistantConnectionStatus.from_payload(status).to_payload() == status
+    assert status["connection"] == "ready" and status["reason"] is None and status["attempts"] == 0
+    assert status["pa"] == {"agent_id": "alfred", "display_name": "Alfred"}
+    assert status["session_id"].startswith("mae_") and status["symphonia_origin"] == symphonia.origin
+    assert result.status is BrainRunStatus.COMPLETED and result.public_summary == ANSWER
+    assert sink.kinds() == ["accepted", "completed", "speech"]
+    assert sink.events[0].public_summary == "Demande transmise à Alfred."
+    assert {event.work_id for event in sink.events} == {"brain-turn:corr-1"}
+    speech = sink.events[2].speech
+    assert speech is not None and speech.text == ANSWER and speech.kind is SpeechKind.RESULT
+    # Ce que le client envoie : exactement le corps du contrat, l'en-tête de protocole, le cookie posé à la main,
+    # aucune provenance de navigateur.
+    [sent] = dispatches(symphonia)
+    assert sent["body"] == {"message": QUESTION, "client_request_id": "jarvis:corr-1",
+                            "maestro_session_id": status["session_id"]}
+    assert sent["protocol"] == "1" and sent["origin"] is None and sent["sec_fetch_site"] is None
+    assert sent["cookie"].startswith(f"symphonia_session_{symphonia.port}=")
+    [registration] = symphonia.registrations
+    assert registration["capabilities"] == [] and registration["lease_seconds"] == 60
+    assert registration["client"]["name"] == "jarvis" and registration["client"]["instance_id"].startswith("jvi_")
+    # La fermeture de Core ferme la Maestro Session.
+    assert [item["path"] for item in symphonia.requests if item["path"].endswith("/close")] == [
+        f"/api/maestro/sessions/{status['session_id']}/close"]
+    assert journal.of("turn_dispatched")[0]["turn_id"] and journal.of("turn_completed")
+    assert journal.of("session_registered")[0]["maestro_module"] == "enabled"
+
+
+async def test_the_backend_matches_the_brain_backend_port_and_omits_the_control_center_capabilities():
+    """§ 7 : la forme du port est tenue ; les capacités propres à l'agent local sont absentes, par construction."""
+
+    assert inspect.iscoroutinefunction(SymphoniaPersonalAssistantBrainBackend.run_turn)
+    assert (inspect.signature(SymphoniaPersonalAssistantBrainBackend.run_turn)
+            == inspect.signature(BrainBackend.run_turn))
+    for absent in ("board_host", "next_notices", "observe_interaction_mode", "run_turn_with_context"):
+        assert not hasattr(SymphoniaPersonalAssistantBrainBackend, absent)
+    for present in ("attach_diagnostics", "close", "start_connection", "assistant_status"):
+        assert callable(getattr(SymphoniaPersonalAssistantBrainBackend, present))
+
+
+async def test_a_lost_dispatch_answer_is_replayed_once_with_the_same_key(symphonia, tmp_path):
+    """§ 5.2 : un envoi sans réponse est rejoué une fois, même `client_request_id` ; le serveur ne lance qu'un tour."""
+
+    backend, journal = backend_for(symphonia, tmp_path)
+    try:
+        await connected(backend)
+        symphonia.drop_dispatch_responses = 1
+        result = await backend.run_turn(a_turn(), STATE, RecordingSink())
+    finally:
+        await backend.close()
+
+    assert result.status is BrainRunStatus.COMPLETED and result.public_summary == ANSWER
+    sent = dispatches(symphonia)
+    assert len(sent) == 2 and {item["body"]["client_request_id"] for item in sent} == {"jarvis:corr-1"}
+    assert len(symphonia.turns) == 1
+    assert journal.of("dispatch_retry")[0]["code"] == "symphonia_transport_failed"
+    assert journal.of("turn_dispatched")[0]["replayed"] is True
+
+
+async def test_a_failed_turn_speaks_a_stable_error_and_keeps_the_server_code_for_the_journal(symphonia, tmp_path):
+    symphonia.default_script = TurnScript(fail_code="harness_not_found", fail_message="executable 'ollama' not found")
+    backend, journal = backend_for(symphonia, tmp_path)
+    try:
+        await connected(backend)
+        sink = RecordingSink()
+        result = await backend.run_turn(a_turn(), STATE, sink)
+    finally:
+        await backend.close()
+
+    assert result.status is BrainRunStatus.FAILED and result.error == "symphonia_turn_failed"
+    assert sink.kinds() == ["accepted", "speech", "failed"]
+    assert sink.events[1].speech.kind is SpeechKind.ERROR
+    assert sink.events[1].speech.text == TURN_FAILURE_SPEECH[TurnFailure.TURN_FAILED]
+    assert "harness_not_found" not in sink.events[1].speech.text
+    assert journal.of("turn_failed_remote")[0]["code"] == "harness_not_found"
+
+
+async def test_a_turn_the_server_forgot_is_lost_not_retried(symphonia, tmp_path):
+    symphonia.default_script = TurnScript(delay_s=30)
+    backend, _journal = backend_for(symphonia, tmp_path)
+    try:
+        await connected(backend)
+        running = asyncio.create_task(backend.run_turn(a_turn(), STATE, RecordingSink()))
+        await until(lambda: symphonia.turns)
+        symphonia.turns.clear()  # le serveur a redémarré : le tour n'existe plus
+        result = await asyncio.wait_for(running, 5)
+    finally:
+        await backend.close()
+
+    assert result.status is BrainRunStatus.FAILED and result.error == "symphonia_turn_lost"
+    assert len(dispatches(symphonia)) == 1
+
+
+# ---------------------------------------------------------------------- jamais de réponse locale
+
+
+async def test_assistant_mode_while_degraded_speaks_the_error_and_never_calls_the_local_brain(tmp_path, monkeypatch):
+    """D04 : Symphonia injoignable → `degraded` + phrase d'erreur ; l'agent du Control Center n'est jamais appelé."""
+
+    from jarvis.adapters.jsonl_history import JsonlHistoryStore
+    from jarvis.adapters.sqlite_state import SQLiteStateRepository
+    from jarvis.app import _brain_backend_from_env
+    from jarvis.core.brain_service import BRAIN_SPEECH_REQUESTED, BRAIN_WORK_FAILED, BrainOrchestrator
+    from jarvis.core.v2_services import ConversationService, CoreEventBus
+
+    asked: list[object] = []
+
+    async def ask(request: web.Request) -> web.Response:
+        asked.append(await request.json())
+        return web.json_response({"ok": True, "text": "Réponse du cerveau local."})
+
+    app = web.Application()
+    app.add_routes([web.post("/api/agent/ask", ask)])
+    control_center = TestServer(app)
+    await control_center.start_server()
+    monkeypatch.setenv("JARVIS_UI_PORT", str(control_center.port))
+    monkeypatch.setenv(ASSISTANT_MODE_ENV, "symphonia")
+    monkeypatch.setenv(SYMPHONIA_URL_ENV, f"http://127.0.0.1:{free_port()}")  # personne n'écoute
+    monkeypatch.setenv(LOGIN_LINK_ENV, "http://127.0.0.1:1/api/auth/launcher-link?token=" + "t" * 32)
+    monkeypatch.setenv("JARVIS_RUNTIME_DIR", str(tmp_path / "runtime"))
+    backend = _brain_backend_from_env()
+    assert isinstance(backend, SymphoniaPersonalAssistantBrainBackend)
+    journal = Journal()
+    backend.attach_diagnostics(journal)
+    state = SQLiteStateRepository(tmp_path / "state" / "jarvis.sqlite3")
+    await state.initialize()
+    try:
+        status = await connected(backend, ConnectionState.DEGRADED)
+        conversations = ConversationService(state, JsonlHistoryStore(tmp_path / "history"))
+        events = CoreEventBus()
+        brain = BrainOrchestrator(conversations=conversations, events=events, backend=backend)
+        conversation = await conversations.create()
+        queue = events.subscribe()
+        await brain.submit(BrainTurnInput(conversation_id=conversation.id, text=QUESTION))
+        await until(lambda: not brain.active_turn_count)
+        published = []
+        while not queue.empty():
+            published.append(queue.get_nowait())
+    finally:
+        await backend.close()
+        await state.close()
+        await control_center.close()
+
+    assert status["connection"] == "degraded" and status["reason"] == "symphonia_unreachable"
+    assert status["message"] == DEGRADED_MESSAGES[DegradedReason.SYMPHONIA_UNREACHABLE]
+    assert status["next_attempt_at"] is not None and status["attempts"] == 1 and status["session_id"] is None
+    speeches = [event.payload for event in published if event.message_type == BRAIN_SPEECH_REQUESTED]
+    assert [(item["kind"], item["text"]) for item in speeches] == [
+        ("error", DEGRADED_MESSAGES[DegradedReason.SYMPHONIA_UNREACHABLE])]
+    assert {event.payload["error_class"] for event in published
+            if event.message_type == BRAIN_WORK_FAILED} == {"symphonia_unreachable"}
+    assert asked == []
+    assert journal.of("turn_failed")[0]["error_class"] == "symphonia_unreachable"
+
+
+async def test_a_server_without_the_echo_is_a_protocol_mismatch(symphonia, tmp_path):
+    symphonia.echo = False
+    backend, _journal = backend_for(symphonia, tmp_path)
+    try:
+        await connected(backend)
+        sink = RecordingSink()
+        result = await backend.run_turn(a_turn(), STATE, sink)
+        status = backend.assistant_status()
+    finally:
+        await backend.close()
+
+    assert result.status is BrainRunStatus.FAILED and result.error == "symphonia_protocol_mismatch"
+    assert sink.events[-2].speech.text == DEGRADED_MESSAGES[DegradedReason.PROTOCOL_MISMATCH]
+    assert status["connection"] == "degraded" and status["reason"] == "protocol_mismatch"
+
+
+async def test_a_turn_waits_the_grace_while_connecting_then_fails_without_answering(tmp_path):
+    """§ 5.1 : pendant `connecting`, le tour attend la grâce ; au-delà, phrase d'erreur, rien d'autre."""
+
+    hold = asyncio.Event()
+
+    async def slow_redeem(request: web.Request) -> web.Response:
+        del request
+        await hold.wait()
+        return web.Response(status=503)
+
+    app = web.Application()
+    app.add_routes([web.get("/api/auth/launcher-link", slow_redeem)])
+    slow = TestServer(app)
+    await slow.start_server()
+    config = resolve_assistant_mode(environ={ASSISTANT_MODE_ENV: "symphonia",
+                                             SYMPHONIA_URL_ENV: f"http://127.0.0.1:{slow.port}"})
+    backend = SymphoniaPersonalAssistantBrainBackend(
+        config=config, runtime_root=tmp_path, environ={LOGIN_LINK_ENV: "t" * 32}, timings=TIMINGS)
+    try:
+        await backend.start_connection()
+        sink = RecordingSink()
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        result = await backend.run_turn(a_turn(), STATE, sink)
+        waited = loop.time() - started
+        assert backend.connection.state is ConnectionState.CONNECTING
+    finally:
+        hold.set()
+        await backend.close()
+        await slow.close()
+
+    assert TIMINGS.connect_grace_s <= waited < TIMINGS.connect_grace_s + 1.0
+    assert result.error == "symphonia_unreachable" and sink.kinds() == ["speech", "failed"]
+
+
+# ---------------------------------------------------------------------- reprise automatique
+
+
+async def test_a_lost_connection_reconnects_by_itself_then_serves_the_next_turn(symphonia, tmp_path):
+    backend, journal = backend_for(symphonia, tmp_path)
+    try:
+        first = await connected(backend)
+        await symphonia.stop()
+        symphonia.forget_sessions()  # un redémarrage oublie les Maestro Sessions, pas les sessions utilisateur
+        await until(lambda: backend.connection.state is ConnectionState.DEGRADED)
+        degraded = backend.assistant_status()
+        failed = await backend.run_turn(a_turn(correlation_id="corr-down"), STATE, RecordingSink())
+        await symphonia.start()
+        await until(lambda: backend.connection.state is ConnectionState.READY)
+        ready = backend.assistant_status()
+        served = await backend.run_turn(a_turn(correlation_id="corr-up"), STATE, RecordingSink())
+    finally:
+        await backend.close()
+
+    assert degraded["reason"] == "symphonia_unreachable" and degraded["session_id"] is None
+    assert degraded["pa"] == first["pa"]  # le PA connu reste affiché pendant la panne
+    assert failed.status is BrainRunStatus.FAILED and failed.error == "symphonia_unreachable"
+    assert ready["session_id"] != first["session_id"] and ready["attempts"] == 0
+    assert served.status is BrainRunStatus.COMPLETED and served.public_summary == ANSWER
+    states = [row["connection"] for row in journal.of("connection")]
+    assert states[:4] == ["connecting", "ready", "reconnecting", "degraded"] and states[-1] == "ready"
+
+
+async def test_a_session_the_server_forgot_is_registered_again_without_degrading(symphonia, tmp_path):
+    backend, journal = backend_for(symphonia, tmp_path)
+    try:
+        first = await connected(backend)
+        symphonia.forget_sessions()
+        await until(lambda: len(symphonia.registrations) == 2
+                    and backend.connection.state is ConnectionState.READY)
+        second = backend.assistant_status()
+    finally:
+        await backend.close()
+
+    assert second["session_id"] != first["session_id"]
+    assert journal.of("session_lost")[0]["code"] == "maestro_session_not_found"
+    assert "degraded" not in [row["connection"] for row in journal.of("connection")]
+
+
+async def test_a_session_refused_at_dispatch_is_registered_again_and_the_turn_sent_once_more(symphonia, tmp_path):
+    backend, _journal = backend_for(symphonia, tmp_path)
+    try:
+        first = await connected(backend)
+        symphonia.dispatch_refusals = [(410, "maestro_session_expired")]
+        result = await backend.run_turn(a_turn(), STATE, RecordingSink())
+    finally:
+        await backend.close()
+
+    assert result.status is BrainRunStatus.COMPLETED and result.public_summary == ANSWER
+    sent = dispatches(symphonia)
+    assert len(sent) == 2 and sent[0]["body"]["maestro_session_id"] == first["session_id"]
+    assert sent[1]["body"]["maestro_session_id"] != first["session_id"]
+    assert sent[0]["body"]["client_request_id"] == sent[1]["body"]["client_request_id"]
+
+
+async def test_without_a_link_the_connection_waits_for_one_and_picks_up_the_inbox(symphonia, tmp_path):
+    """`auth_required` : aucun appel réseau tant qu'aucun lien neuf n'arrive ; la boîte de dépôt est consommée."""
+
+    backend, journal = backend_for(symphonia, tmp_path, link=False)
+    inbox = tmp_path / "runtime" / "symphonia-login-link"
+    try:
+        status = await connected(backend, ConnectionState.DEGRADED)
+        sink = RecordingSink()
+        refused = await backend.run_turn(a_turn(), STATE, sink)
+        await asyncio.sleep(0.1)
+        assert symphonia.requests == []  # la politique `credential` ne fait que relire les sources locales
+        inbox.parent.mkdir(parents=True, exist_ok=True)
+        inbox.write_text(symphonia.mint_link() + "\n", encoding="utf-8")
+        await until(lambda: backend.connection.state is ConnectionState.READY)
+        served = await backend.run_turn(a_turn(correlation_id="corr-2"), STATE, RecordingSink())
+    finally:
+        await backend.close()
+
+    assert status["reason"] == "auth_required"
+    assert status["message"] == DEGRADED_MESSAGES[DegradedReason.AUTH_REQUIRED]
+    assert refused.error == "symphonia_auth_required" and sink.kinds() == ["speech", "failed"]
+    assert sink.events[0].speech.text == DEGRADED_MESSAGES[DegradedReason.AUTH_REQUIRED]
+    assert not inbox.exists()
+    assert served.status is BrainRunStatus.COMPLETED
+    assert journal.of("login_link_redeemed")[0]["source"] == "inbox"
+
+
+async def test_an_expired_user_session_degrades_until_a_fresh_link_file_arrives(symphonia, tmp_path):
+    """`401 session_expired` → `degraded` (« à renouveler ») ; le lien déjà racheté n'est jamais représenté."""
+
+    link_file = tmp_path / "link.txt"
+    link_file.write_text(symphonia.mint_link(), encoding="utf-8")
+    backend, journal = backend_for(symphonia, tmp_path, link=False, environ={LOGIN_LINK_FILE_ENV: str(link_file)})
+    try:
+        await connected(backend)
+        symphonia.expire_user_sessions()
+        await until(lambda: backend.connection.state is ConnectionState.DEGRADED)
+        status = backend.assistant_status()
+        settled = len(symphonia.requests)
+        await asyncio.sleep(0.15)
+        assert len(symphonia.requests) == settled  # pas de rachat du même lien, pas d'appel avec le cookie mort
+        link_file.write_text(symphonia.mint_link(), encoding="utf-8")
+        await until(lambda: backend.connection.state is ConnectionState.READY)
+    finally:
+        await backend.close()
+
+    assert status["reason"] == "session_expired"
+    assert status["message"] == DEGRADED_MESSAGES[DegradedReason.SESSION_EXPIRED]
+    assert len(symphonia.requests_to("/api/auth/launcher-link")) == 2
+    assert link_file.exists()  # le fichier appartient à qui l'a posé ; seule la boîte est consommée
+    assert [row["source"] for row in journal.of("login_link_redeemed")] == ["file", "file"]
+
+
+async def test_the_token_is_redeemed_on_the_configured_origin_whatever_host_the_link_names(symphonia, tmp_path):
+    backend, _journal = backend_for(symphonia, tmp_path, environ={
+        LOGIN_LINK_ENV: symphonia.mint_link(host="symphonia.invalid")})
+    try:
+        status = await connected(backend)
+    finally:
+        await backend.close()
+
+    assert status["connection"] == "ready"
+    [redeemed] = symphonia.requests_to("/api/auth/launcher-link")
+    assert redeemed["host"] == f"127.0.0.1:{symphonia.port}"
+
+
+# ---------------------------------------------------------------------- annulation, délai, tours non transmis
+
+
+async def test_a_cancelled_turn_asks_symphonia_to_stop_that_turn_then_propagates(symphonia, tmp_path):
+    symphonia.default_script = TurnScript(delay_s=30)
+    backend, journal = backend_for(symphonia, tmp_path)
+    try:
+        await connected(backend)
+        running = asyncio.create_task(backend.run_turn(a_turn(), STATE, RecordingSink()))
+        await until(lambda: journal.of("turn_dispatched"))
+        running.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+    finally:
+        await backend.close()
+
+    [turn] = symphonia.turns.values()
+    assert symphonia.stops == [{"session_id": symphonia.conversation_id, "turn_id": turn.turn_id}]
+    assert turn.stopped
+    assert journal.of("turn_stop_requested")[0]["outcome"] == "requested"
+
+
+async def test_a_turn_past_its_deadline_is_stopped_and_fails_as_a_timeout(symphonia, tmp_path):
+    symphonia.default_script = TurnScript(delay_s=30)
+    backend, _journal = backend_for(symphonia, tmp_path, timeout_s=0.3)
+    try:
+        await connected(backend)
+        sink = RecordingSink()
+        result = await backend.run_turn(a_turn(), STATE, sink)
+    finally:
+        await backend.close()
+
+    assert result.status is BrainRunStatus.FAILED and result.error == "symphonia_turn_timeout"
+    assert sink.events[-2].speech.text == TURN_FAILURE_SPEECH[TurnFailure.TURN_TIMEOUT]
+    [turn] = symphonia.turns.values()
+    assert symphonia.stops == [{"session_id": symphonia.conversation_id, "turn_id": turn.turn_id}]
+
+
+async def test_uncertain_and_system_turns_are_not_forwarded_and_attachments_are_dropped(symphonia, tmp_path):
+    backend, journal = backend_for(symphonia, tmp_path)
+    try:
+        await connected(backend)
+        uncertain = RecordingSink()
+        quiet = await backend.run_turn(a_turn(addressing=AddressingDecision.UNCERTAIN), STATE, uncertain)
+        attached = await backend.run_turn(
+            a_turn(correlation_id="corr-2", source=BrainTurnSource.TEXT, attachments=("jart_1",)), STATE,
+            RecordingSink())
+        woken = RecordingSink()
+        system = await backend.run_turn(a_turn("Consigne interne de réveil.", correlation_id="corr-3",
+                                               source=BrainTurnSource.SYSTEM), STATE, woken)
+    finally:
+        await backend.close()
+
+    assert quiet.status is BrainRunStatus.COMPLETED and quiet.public_summary == "" and uncertain.events == []
+    assert system.status is BrainRunStatus.COMPLETED and woken.events == []
+    assert journal.of("system_turn_dropped") == [{"conversation_id": "conv-1", "correlation_id": "corr-3"}]
+    assert journal.of("uncertain_dropped") == [{"conversation_id": "conv-1", "correlation_id": "corr-1"}]
+    assert attached.status is BrainRunStatus.COMPLETED
+    assert [item["body"]["client_request_id"] for item in dispatches(symphonia)] == ["jarvis:corr-2"]
+    assert journal.of("attachments_dropped")[0]["count"] == 1
+
+
+async def test_an_action_handed_out_before_slice_04_is_answered_unavailable(symphonia, tmp_path):
+    backend, journal = backend_for(symphonia, tmp_path)
+    try:
+        await connected(backend)
+        action = symphonia.queue_action()
+        await until(lambda: symphonia.results)
+    finally:
+        await backend.close()
+
+    assert symphonia.results == [{"action_id": action.action_id, "body": {
+        "status": "unavailable", "error": {"code": ACTION_UNAVAILABLE_CODE,
+                                           "message": "Jarvis n'exécute encore aucune capacité locale."}}}]
+    assert journal.of("action_unavailable")[0]["capability"] == "calendar_list"
+
+
+async def test_no_token_cookie_link_or_turn_text_reaches_the_journal(symphonia, tmp_path):
+    link = symphonia.mint_link()
+    backend, journal = backend_for(symphonia, tmp_path, environ={LOGIN_LINK_ENV: link})
+    try:
+        await connected(backend)
+        await backend.run_turn(a_turn(), STATE, RecordingSink())
+        symphonia.expire_user_sessions()
+        await until(lambda: backend.connection.state is ConnectionState.DEGRADED)
+    finally:
+        await backend.close()
+
+    recorded = json.dumps(journal.rows, ensure_ascii=False, default=str)
+    token = link.rsplit("=", 1)[1]
+    cookies = list(symphonia.user_sessions)
+    assert token not in recorded and all(cookie not in recorded for cookie in cookies)
+    assert QUESTION not in recorded and ANSWER not in recorded
+    assert all(row[0].startswith("core.brain.symphonia.") for row in journal.rows)
+
+
+# ---------------------------------------------------------------------- composition et Core réel
+
+
+def test_the_composition_root_selects_the_backend_from_the_mode(monkeypatch, tmp_path):
+    from jarvis.app import _brain_backend_from_env
+
+    monkeypatch.setenv("JARVIS_RUNTIME_DIR", str(tmp_path / "runtime"))
+    monkeypatch.setenv("JARVIS_UI_PORT", "18888")
+    monkeypatch.delenv(ASSISTANT_MODE_ENV, raising=False)
+    monkeypatch.setenv(SYMPHONIA_URL_ENV, "http://127.0.0.1:8000")  # une URL seule ne change jamais de cerveau
+    assert isinstance(_brain_backend_from_env(), ControlCenterBrainBackend)
+
+    monkeypatch.setenv(ASSISTANT_MODE_ENV, "symphonia")
+    monkeypatch.setenv(SYMPHONIA_URL_ENV, "http://localhost:8000/")
+    monkeypatch.setenv("JARVIS_BRAIN_TIMEOUT_S", "42")
+    backend = _brain_backend_from_env()
+    assert isinstance(backend, SymphoniaPersonalAssistantBrainBackend)
+    assert backend.base_url == "http://localhost:8000" and backend.timeout_s == 42.0
+    assert backend.assistant_status()["connection"] == "connecting"
+
+    for mode, url, code in (("symphonia", "", "symphonia_url_missing"),
+                            ("symphonia", "http://symphonia.example.com", "symphonia_url_insecure"),
+                            ("brainless", "https://symphonia.example.com", "assistant_mode_invalid")):
+        monkeypatch.setenv(ASSISTANT_MODE_ENV, mode)
+        monkeypatch.setenv(SYMPHONIA_URL_ENV, url)
+        with pytest.raises(AssistantModeError) as refused:
+            _brain_backend_from_env()
+        assert refused.value.code == code
+
+
+async def test_a_real_core_serves_a_text_turn_through_the_pa_without_the_local_capabilities(symphonia, tmp_path):
+    """PM-D5 : Core démarre et sert sans `board_host`, `next_notices`, `observe_interaction_mode` ; `/v1/health`
+    publie le bloc `assistant` ; le tour écrit entre par la vraie route de Core."""
+
+    from jarvis.core.v2_app import JarvisCoreApplication
+    from jarvis.domain.conversation_events import ConversationEventType
+    from jarvis.protocol.server import LocalProtocolServer
+    from tests.fakes.conversation_events import wait_emitter_settled
+
+    token = "t" * 48
+    backend, journal = backend_for(symphonia, tmp_path)
+    core = JarvisCoreApplication(data_root=tmp_path / "data", brain_backend=backend, diagnostics=journal)
+    await core.start()
+    server = TestServer(LocalProtocolServer(core, host="127.0.0.1", port=0, token=token,
+                                            assistant_status=backend.assistant_status)._app())
+    legacy = TestServer(LocalProtocolServer(core, host="127.0.0.1", port=0, token=token)._app())
+    await server.start_server()
+    await legacy.start_server()
+    headers = {"Authorization": f"Bearer {token}"}
+    try:
+        assert core.board_host is None and core._brain_notices is None
+        await backend.start_connection()
+        await until(lambda: backend.connection.state is ConnectionState.READY)
+        published = backend.assistant_status()
+        async with aiohttp.ClientSession(headers=headers) as http:
+            async with http.get(f"http://127.0.0.1:{server.port}/v1/health") as response:
+                health = await response.json()
+            async with http.get(f"http://127.0.0.1:{legacy.port}/v1/health") as response:
+                local_health = await response.json()
+            core.voice_channel.started_at -= 10.0  # aucune Voix : après la grâce, le canal est `absent`
+            conversation_id = (await core.sessions.current()).binding.conversation_id
+            body = {"content": QUESTION, "correlation_id": "chat:smoke-1", "source": "text",
+                    "addressing": "addressed"}
+            async with http.post(f"http://127.0.0.1:{server.port}/v1/conversations/{conversation_id}/brain-turns",
+                                 json=body) as response:
+                accepted = response.status
+        await until(lambda: not core.brain.active_turn_count)
+        await wait_emitter_settled(core.conversation_event_emitter)
+        page = await core.conversation_events.list_conversation_events(conversation_id, limit=500)
+    finally:
+        await server.close()
+        await legacy.close()
+        await core.stop()
+        await backend.close()
+
+    assert health["ready"] is True and health["assistant"] == published
+    assert published["connection"] == "ready" and published["pa"]["display_name"] == "Alfred"
+    assert local_health["assistant"] == {"mode": "local"}
+    assert accepted == 202
+    events = [item.event for item in page.events]
+    started = [event for event in events if event.event_type is ConversationEventType.BRAIN_WORK_STARTED]
+    completed = [event for event in events if event.event_type is ConversationEventType.BRAIN_WORK_COMPLETED]
+    assert started and started[0].content == "Demande transmise à Alfred."
+    assert completed and completed[0].content == ANSWER
+    [sent] = dispatches(symphonia)
+    assert sent["body"]["client_request_id"] == "jarvis:chat:smoke-1"
+
+
+async def test_run_core_v2_starts_the_connection_after_core_and_publishes_its_status(tmp_path, monkeypatch):
+    """Le composition root sonde `start_connection` / `assistant_status` ; sans elles (mode local), rien ne change."""
+
+    from types import SimpleNamespace
+
+    from jarvis import app
+    from jarvis.core import v2_app
+    from jarvis.protocol import server as protocol_server
+    from jarvis.runtime.journal import RuntimeJournal
+
+    monkeypatch.setenv("JARVIS_RUNTIME_DIR", str(tmp_path / "runtime"))
+    monkeypatch.setenv("JARVIS_DATA_ROOT", str(tmp_path / "data"))
+    monkeypatch.setattr(app, "_announce_calendar_backend", lambda *args: None)
+    monkeypatch.setattr(app, "_calendar_backend_from_env", lambda: None)
+    monkeypatch.setattr(app, "_drive_backend_from_env", lambda: None)
+    calls: list[str] = []
+    servers: list[dict] = []
+
+    async def start_connection():
+        calls.append("start_connection")
+
+    async def close():
+        calls.append("backend.close")
+
+    def status() -> dict:
+        return {"mode": "symphonia"}
+
+    class Core:
+        def __init__(self, **kwargs):
+            del kwargs
+
+        async def start(self):
+            calls.append("core.start")
+
+        async def wait(self):
+            pass
+
+        async def stop(self):
+            calls.append("core.stop")
+
+    class Server:
+        def __init__(self, *args, **kwargs):
+            del args
+            servers.append(kwargs)
+
+        async def start(self):
+            calls.append("server.start")
+
+        async def stop(self):
+            pass
+
+    monkeypatch.setattr(v2_app, "JarvisCoreApplication", Core)
+    monkeypatch.setattr(protocol_server, "LocalProtocolServer", Server)
+    monkeypatch.setattr(app, "_brain_backend_from_env", lambda: SimpleNamespace(
+        base_url="http://127.0.0.1:8000", start_connection=start_connection, assistant_status=status, close=close))
+    assert await app._run_core_v2() == 0
+    assert calls == ["core.start", "start_connection", "server.start", "core.stop", "backend.close"]
+    assert servers[0]["assistant_status"] is status
+    rows = [row for row in map(json.loads, RuntimeJournal(tmp_path / "runtime").trace_path.read_text().splitlines())
+            if row["kind"] == "brain.backend"]
+    assert rows[-1]["message"] == "Cerveau relié à l'Assistant personnel de Symphonia"
+
+    calls.clear()
+    monkeypatch.setattr(app, "_brain_backend_from_env",
+                        lambda: SimpleNamespace(base_url="http://127.0.0.1:9", close=close))
+    assert await app._run_core_v2() == 0
+    assert calls == ["core.start", "server.start", "core.stop", "backend.close"]
+    assert servers[1]["assistant_status"] is None

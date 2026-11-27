@@ -112,6 +112,12 @@ Useful launcher options:
 - `--no-board`: do not start/use Barehands.
 - `--no-visualizer`: do not start/use ai-visualizer.
 
+Symphonia assistant mode (the person's Symphonia Personal Assistant answers instead of the
+local agent; explicit `JARVIS_ASSISTANT_MODE=symphonia` + `JARVIS_SYMPHONIA_URL`, a login link
+through `JARVIS_SYMPHONIA_LOGIN_LINK_FILE`): how to run Core in that mode, read its state in the
+`assistant` block of `/v1/health` and renew an expired session is in
+[symphonia-assistant-mode.md](symphonia-assistant-mode.md) § 12 bis.
+
 ## PTT behavior
 
 Default key: `F9`.

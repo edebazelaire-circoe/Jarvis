@@ -1,0 +1,1078 @@
+"""Backend cerveau du mode assistant Symphonia (`docs/symphonia-assistant-mode.md` §§ 2, 4-8, 11).
+
+En mode assistant Symphonia, le cerveau principal de Jarvis est l'Assistant personnel (PA) de la personne dans
+Symphonia. Ce module occupe l'emplacement `BrainBackend` de Core à la place de `ControlCenterBrainBackend` ; il ne
+touche à rien d'autre. Le fil (routes, enveloppes, codes de refus) appartient à Symphonia
+(`docs/concepts/maestro-interface.md` là-bas) ; sa face client typée est `jarvis/domain/symphonia_assistant.py`,
+réutilisée ici telle quelle.
+
+Deux objets :
+
+- `SymphoniaConnection` : la connexion de **ce** processus Core, établie au démarrage et pas au premier tour (§ 4).
+  Elle rachète un Launcher Login Link (§ 2), garde le cookie de session **en mémoire**, enregistre une Maestro
+  Session au manifeste vide et la tient vivante par le long-poll `…/actions`. Son état (`connecting`, `ready`,
+  `reconnecting`, `degraded`) et sa raison sont le bloc `assistant` de `/v1/health` (§ 8). La reprise est
+  automatique, au rythme de `RETRY_POLICY` ; jamais un autre cerveau.
+- `SymphoniaPersonalAssistantBrainBackend` : le tour (§ 5). Pas prêt → phrase d'erreur et `FAILED` à classe stable,
+  **aucune réponse locale** ; prêt → `ACCEPTED` qui nomme le PA, envoi idempotent (`client_request_id`), écho de
+  session vérifié, sondage chaque seconde, `COMPLETED` + parole de la réponse. Une annulation de Core demande
+  l'arrêt de CE tour (`turn_id`), borné et protégé, puis relance `CancelledError`.
+
+Propriété : comme `ControlCenterBrainBackend`, l'adaptateur ne possède rien du tour (ni état de travail, ni bus) :
+il décrit par `BrainEventSink` et rend un `BrainTurnResult`. Il ne possède que sa session HTTP et sa connexion,
+fermées par le composition root (`close`).
+
+Secrets : le jeton d'un lien, le cookie et le texte d'un tour n'entrent dans aucun journal ni message d'erreur ;
+`details` d'un refus n'est jamais lu en entier (seulement `details.reason`, par `refusal_from_payload`).
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+import hashlib
+import importlib.metadata
+import os
+from pathlib import Path
+import random
+import re
+import secrets
+import sys
+from typing import Any
+from urllib.parse import quote
+
+import aiohttp
+
+import jarvis
+from jarvis.adapters.control_center_brain import public_answer_kind
+from jarvis.domain.symphonia_assistant import (
+    CLIENT_NAME,
+    CREDENTIAL_CHECK_S,
+    DEFAULT_LEASE_S,
+    DEFAULT_WAIT_S,
+    DEGRADED_MESSAGES,
+    LOGIN_LINK_ENV,
+    LOGIN_LINK_FILE_ENV,
+    MESSAGES_PATH,
+    NOT_READY_FAILURE,
+    PROTOCOL_HEADER,
+    PROTOCOL_VERSION,
+    RECONNECT_WINDOW_S,
+    RETRY_POLICY,
+    SESSIONS_PATH,
+    STOP_PATH,
+    STOP_TIMEOUT_S,
+    TURN_CONNECT_GRACE_S,
+    TURN_POLL_INTERVAL_S,
+    ActionError,
+    ActionRequest,
+    ActionResult,
+    ActionStatus,
+    ActionsPoll,
+    AssistantConnectionStatus,
+    AssistantIdentity,
+    AssistantMode,
+    AssistantModeConfig,
+    ClientIdentity,
+    ConnectionState,
+    DegradedReason,
+    MaestroSession,
+    Platform,
+    Refusal,
+    RefusalReaction,
+    RegistrationResponse,
+    RetryPolicy,
+    SessionCookie,
+    SessionRegistration,
+    TurnDispatch,
+    TurnDispatched,
+    TurnFailure,
+    TurnOutcome,
+    TurnStatus,
+    TurnStop,
+    WireError,
+    backoff_delay,
+    classify_refusal,
+    failure_speech,
+    format_instant,
+    login_link_inbox,
+    login_link_token,
+    parse_session_cookie,
+    redemption_url,
+    refusal_from_payload,
+)
+from jarvis.domain.v2 import (
+    AddressingDecision,
+    BrainEvent,
+    BrainEventKind,
+    BrainRunStatus,
+    BrainTurnInput,
+    BrainTurnResult,
+    BrainTurnSource,
+    BrainWorkingState,
+    SpeechKind,
+    SpeechPriority,
+    SpeechRequest,
+)
+from jarvis.ports.v2 import BrainEventSink
+
+#: Préfixe des événements de journal de ce module (`docs/symphonia-assistant-mode.md` § 11).
+JOURNAL_PREFIX = "core.brain.symphonia."
+#: Délai d'un appel ordinaire (enregistrement, envoi, sondage d'un tour) : au-delà, Symphonia est injoignable.
+REQUEST_TIMEOUT_S = 15.0
+#: Marge du long-poll au-delà de son attente `wait` : aller-retour et latence du serveur.
+POLL_MARGIN_S = 10.0
+#: Fermeture de la Maestro Session à l'arrêt de Core : tentée, bornée, jamais bloquante.
+CLOSE_TIMEOUT_S = 2.0
+#: Un long-poll revenu vide plus vite que ceci est suivi d'une pause : un serveur qui n'attend pas ne fait pas tourner
+#: la boucle à vide.
+MIN_POLL_INTERVAL_S = 1.0
+#: Préfixe de `client.instance_id`, tiré au hasard pour chaque processus Core (le serveur remplace la session d'un
+#: même `instance_id`, jamais celle d'un autre Jarvis).
+INSTANCE_PREFIX = "jvi_"
+#: Distribution dont la version est annoncée à Symphonia (`client.version`).
+DISTRIBUTION = "jarvis-local-v1"
+
+#: Code d'une action refusée tant qu'aucune capacité locale n'est exécutée (manifeste vide jusqu'à la Slice 04,
+#: `docs/legacy/symphonia-actions-unavailable.md`).
+ACTION_UNAVAILABLE_CODE = "maestro_capability_unavailable"
+
+_REDACTIONS = (
+    (re.compile(r"(token=)[^&\s'\"]+"), r"\1<redacted>"),
+    (re.compile(r"(symphonia_session(?:_[0-9]{1,5})?=)[^;\s'\"]+"), r"\1<redacted>"),
+)
+
+
+def _redact(text: str) -> str:
+    """Retirer d'un message d'exception tout jeton de lien ou valeur de cookie (défense en profondeur)."""
+
+    for pattern, replacement in _REDACTIONS:
+        text = pattern.sub(replacement, text)
+    return text
+
+
+def _digest(value: str) -> str:
+    """Empreinte d'un lien déjà présenté : un jeton rachetable n'est jamais gardé en clair au-delà d'un essai."""
+
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _client_platform() -> Platform:
+    if sys.platform == "win32":
+        return Platform.WINDOWS
+    if sys.platform == "darwin":
+        return Platform.MACOS
+    return Platform.LINUX
+
+
+def _client_version() -> str:
+    try:
+        version = importlib.metadata.version(DISTRIBUTION)
+    except importlib.metadata.PackageNotFoundError:
+        # argued: an unpacked product may carry no dist metadata; the module version stands in
+        version = jarvis.__version__
+    return version[:32]
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class _NullSink:
+    """Diagnostic par défaut, tant que Core n'a pas branché le sien (`attach_diagnostics`)."""
+
+    def emit(self, kind: str, message: str, *, level: str = "info", data=None) -> None:  # noqa: ANN001
+        del kind, message, level, data
+
+
+@dataclass(frozen=True, slots=True)
+class SymphoniaTimings:
+    """Rythme de la connexion et du tour. Défauts : ceux du contrat (§ 12) ; les tests les resserrent."""
+
+    poll_wait_s: int = DEFAULT_WAIT_S
+    lease_s: int = DEFAULT_LEASE_S
+    turn_poll_interval_s: float = TURN_POLL_INTERVAL_S
+    connect_grace_s: float = TURN_CONNECT_GRACE_S
+    reconnect_window_s: float = RECONNECT_WINDOW_S
+    stop_timeout_s: float = STOP_TIMEOUT_S
+    request_timeout_s: float = REQUEST_TIMEOUT_S
+    close_timeout_s: float = CLOSE_TIMEOUT_S
+    min_poll_interval_s: float = MIN_POLL_INTERVAL_S
+    #: Facteur appliqué à chaque délai de reprise (`backoff_delay`) : 1 en production.
+    retry_scale: float = 1.0
+
+
+class SymphoniaCallError(Exception):
+    """Un appel à Symphonia qui n'a pas abouti, déjà classé par `classify_refusal`. Message sans secret.
+
+    `transport` : la requête n'a pas reçu de réponse HTTP (connexion refusée, délai) ; `status` : le statut HTTP
+    quand il y en a un ; `code` : le code stable lu (`refusal_from_payload`) ou attribué ici.
+    """
+
+    def __init__(self, operation: str, code: str, *, reaction: RefusalReaction, reason: DegradedReason | None,
+                 status: int | None = None, transport: bool = False, exception_type: str | None = None,
+                 detail_reason: str | None = None) -> None:
+        super().__init__(f"{operation}: {code}" + (f" (HTTP {status})" if status is not None else ""))
+        self.operation = operation
+        self.code = code
+        self.reaction = reaction
+        self.reason = reason
+        self.status = status
+        self.transport = transport
+        self.exception_type = exception_type
+        self.detail_reason = detail_reason
+
+    @classmethod
+    def from_refusal(cls, operation: str, refusal: Refusal) -> SymphoniaCallError:
+        reaction, reason = classify_refusal(refusal)
+        return cls(operation, refusal.code, reaction=reaction, reason=reason, status=refusal.status,
+                   detail_reason=refusal.reason)
+
+    @classmethod
+    def from_transport(cls, operation: str, exc: BaseException) -> SymphoniaCallError:
+        return cls(operation, "symphonia_transport_failed", reaction=RefusalReaction.DEGRADE,
+                   reason=DegradedReason.SYMPHONIA_UNREACHABLE, transport=True, exception_type=type(exc).__name__)
+
+    @classmethod
+    def from_wire(cls, operation: str, exc: WireError, status: int) -> SymphoniaCallError:
+        """Une réponse arrivée mais refusée par le contrat typé (écho absent, enveloppe invalide…)."""
+
+        return cls.from_refusal(operation, Refusal(status, exc.code))
+
+    @classmethod
+    def unreadable(cls, operation: str, status: int) -> SymphoniaCallError:
+        """Un succès HTTP dont le corps n'est pas un objet JSON : Symphonia en erreur (§ 4, « réponse illisible »)."""
+
+        return cls(operation, "symphonia_bad_response", reaction=RefusalReaction.DEGRADE,
+                   reason=DegradedReason.SYMPHONIA_ERROR, status=status)
+
+    def log_data(self) -> dict[str, object]:
+        data: dict[str, object] = {"operation": self.operation, "code": self.code, "status": self.status,
+                                   "reaction": self.reaction.value,
+                                   "reason": None if self.reason is None else self.reason.value}
+        if self.exception_type is not None:
+            data["exception_type"] = self.exception_type
+        if self.detail_reason is not None:
+            data["detail_reason"] = self.detail_reason
+        return data
+
+
+#: Exécuteur d'une action demandée par le PA ; rend son résultat typé. Seam de la Slice 04.
+ActionHandler = Callable[[ActionRequest], Awaitable[ActionResult]]
+
+
+class SymphoniaConnection:
+    """Connexion de Core à Symphonia : lien → cookie → Maestro Session → long-poll, et l'état publié (§ 4).
+
+    Une seule tâche de supervision fait avancer la connexion ; les tours la lisent (`wait_usable`, `call`) et lui
+    signalent ce qu'ils apprennent (`report`, `reregister`). Chaque transition d'état est journalisée une fois
+    (`core.brain.symphonia.connection`). Concurrence : tout tourne sur la boucle de Core ; les champs ne sont écrits
+    qu'entre deux `await`, donc sans verrou, sauf la création de la session HTTP.
+    """
+
+    def __init__(self, config: AssistantModeConfig, *, runtime_root: Path, environ: Mapping[str, str] | None = None,
+                 timings: SymphoniaTimings | None = None, clock: Callable[[], datetime] | None = None,
+                 jitter: Callable[[], float] | None = None, action_handler: ActionHandler | None = None) -> None:
+        if not config.is_symphonia:
+            raise ValueError("SymphoniaConnection needs the Symphonia assistant mode")
+        self.config = config
+        env = os.environ if environ is None else environ
+        # Sources du lien (§ 2) : la variable n'est lue qu'au démarrage ; le fichier et la boîte à chaque besoin.
+        self._env_link: str | None = (env.get(LOGIN_LINK_ENV) or "").strip() or None
+        link_file = (env.get(LOGIN_LINK_FILE_ENV) or "").strip()
+        self._link_file = Path(link_file).expanduser() if link_file else None
+        self._inbox = login_link_inbox(runtime_root)
+        self._timings = timings or SymphoniaTimings()
+        self._clock = clock or _utc_now
+        self._jitter = jitter or (lambda: random.uniform(-1.0, 1.0))
+        self._action_handler = action_handler or self._answer_unavailable
+        self.identity = ClientIdentity(CLIENT_NAME, _client_version(), INSTANCE_PREFIX + secrets.token_hex(8),
+                                       _client_platform())
+        self._diagnostics: Any = _NullSink()
+        self._http: aiohttp.ClientSession | None = None
+        self._http_lock = asyncio.Lock()
+        self._cookie: SessionCookie | None = None
+        self._session: MaestroSession | None = None
+        self._assistant: AssistantIdentity | None = None
+        #: Raison d'attente d'un lien : `auth_required` au départ, `session_expired` si la session a expiré.
+        self._credential_reason = DegradedReason.AUTH_REQUIRED
+        #: Empreintes des liens déjà présentés : un lien n'est jamais racheté deux fois (contrat Symphonia § 3.2).
+        self._presented: set[str] = set()
+        #: Lien lu mais pas encore présenté (rachat coupé par une panne de transport) : réessayé, jamais perdu.
+        self._pending_link: tuple[str, str] | None = None
+        self._state = ConnectionState.CONNECTING
+        self._reason: DegradedReason | None = None
+        self._since = self._clock()
+        self._next_attempt_at: datetime | None = None
+        self._attempts = 0
+        #: Dernière raison connue d'un échec : ce qu'un tour dit s'il arrive pendant `connecting` / `reconnecting`.
+        self._last_reason: DegradedReason | None = None
+        self._reconnect_deadline = 0.0
+        self._hold_until = 0.0
+        self._changed = asyncio.Event()
+        self._wake = asyncio.Event()
+        self._task: asyncio.Task[None] | None = None
+        self._poll_task: asyncio.Task[None] | None = None
+        self._closing = False
+
+    # -- câblage ------------------------------------------------------------------------------------------
+
+    def attach_diagnostics(self, sink) -> None:  # noqa: ANN001 - DiagnosticSink
+        self._diagnostics = sink
+
+    def start(self) -> None:
+        """Lancer la supervision (idempotent). Rend la main aussitôt : l'état se lit dans `status()`."""
+
+        if self._task is not None or self._closing:
+            return
+        self._emit("connection", "connexion à Symphonia en cours", data=self._state_data())
+        self._task = asyncio.create_task(self._supervise(), name="jarvis-symphonia-connection")
+
+    @property
+    def state(self) -> ConnectionState:
+        return self._state
+
+    @property
+    def session(self) -> MaestroSession | None:
+        return self._session
+
+    def status(self) -> AssistantConnectionStatus:
+        """Le bloc `assistant` de `/v1/health` (§ 8). Jamais un chemin, un jeton ni un cookie."""
+
+        degraded = self._state is ConnectionState.DEGRADED
+        assistant = self._assistant
+        return AssistantConnectionStatus(
+            mode=AssistantMode.SYMPHONIA,
+            connection=self._state,
+            reason=self._reason,
+            message=None if self._reason is None else DEGRADED_MESSAGES[self._reason],
+            since=self._since,
+            next_attempt_at=self._next_attempt_at if degraded else None,
+            attempts=self._attempts,
+            symphonia_origin=self.config.symphonia_origin,
+            session_id=None if self._session is None else self._session.session_id,
+            pa_agent_id=None if assistant is None else assistant.agent_id,
+            pa_display_name=None if assistant is None else assistant.display_name,
+        )
+
+    async def wait_usable(self, grace_s: float) -> tuple[MaestroSession, AssistantIdentity] | DegradedReason:
+        """La session prête, ou la raison pour laquelle un tour ne peut pas partir (§ 5.1).
+
+        `ready` : tout de suite. `degraded` : tout de suite, avec sa raison. `connecting` / `reconnecting` : attendre au
+        plus `grace_s` ; au-delà, la dernière raison d'échec connue (`symphonia_unreachable` sans autre indice).
+        """
+
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + grace_s
+        while True:
+            if self._state is ConnectionState.READY and self._session is not None and self._assistant is not None:
+                return self._session, self._assistant
+            if self._state is ConnectionState.DEGRADED and self._reason is not None:
+                return self._reason
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                return self._last_reason or DegradedReason.SYMPHONIA_UNREACHABLE
+            changed = self._changed
+            try:
+                await asyncio.wait_for(changed.wait(), remaining)
+            except TimeoutError:
+                pass  # argued: the loop re-reads the state and returns the reason once the grace is spent
+
+    def report(self, error: SymphoniaCallError) -> None:
+        """Un tour a appris quelque chose de la connexion (session perdue, cookie refusé, PA indisponible…).
+
+        Même réaction que si la supervision l'avait vu ; le long-poll en vol est interrompu pour que la reprise
+        commence tout de suite.
+        """
+
+        if self._closing:
+            return
+        self._fail(error)
+        self._interrupt()
+
+    async def reregister(self, error: SymphoniaCallError,
+                         grace_s: float) -> tuple[MaestroSession, AssistantIdentity] | DegradedReason:
+        """Session refusée par l'envoi d'un tour (`reregister`) : ré-enregistrer, puis attendre au plus `grace_s`."""
+
+        self.report(error)
+        return await self.wait_usable(grace_s)
+
+    async def close(self) -> None:
+        """Arrêt de Core : supervision arrêtée, session fermée (bornée, `…/close`), session HTTP fermée."""
+
+        self._closing = True
+        task, self._task = self._task, None
+        if task is not None:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        session = self._session
+        if session is not None and self._cookie is not None:
+            try:
+                await self.call("POST", f"{SESSIONS_PATH}/{quote(session.session_id, safe='')}/close", json_body={},
+                                timeout_s=self._timings.close_timeout_s, operation="close")
+                self._emit("session_closed", "Maestro Session fermée", data={"session_id": session.session_id})
+            except SymphoniaCallError as error:
+                # argued: the lease lapses on its own within lease_seconds; a failed close is recorded, not retried
+                self._emit("session_close_failed", "fermeture de la Maestro Session impossible : le bail expirera",
+                           level="warning", data={"session_id": session.session_id, **error.log_data()})
+        self._session = None
+        async with self._http_lock:
+            http, self._http = self._http, None
+        if http is not None and not http.closed:
+            await http.close()
+
+    # -- requêtes ------------------------------------------------------------------------------------------
+
+    async def call(self, method: str, path: str, *, operation: str, json_body: object | None = None,
+                   params: Mapping[str, str] | None = None, timeout_s: float | None = None) -> dict[str, Any]:
+        """Une requête authentifiée (contrat Symphonia § 3.3) ; rend le JSON d'un succès, lève `SymphoniaCallError`.
+
+        Cookie posé à la main (aucune jarre), `X-Maestro-Protocol: 1`, pas d'`Origin`, redirections jamais suivies.
+        Une réponse non 2xx ou `ok: false` est un refus lu par `refusal_from_payload`.
+        """
+
+        cookie = self._cookie
+        if cookie is None:
+            raise SymphoniaCallError(operation, "maestro_no_session_cookie", reaction=RefusalReaction.DEGRADE,
+                                     reason=self._credential_reason)
+        headers = {PROTOCOL_HEADER: str(PROTOCOL_VERSION), "Cookie": cookie.header_value()}
+        timeout = aiohttp.ClientTimeout(total=timeout_s or self._timings.request_timeout_s)
+        http = await self._http_session()
+        try:
+            async with http.request(method, self.config.endpoint(path), json=json_body, params=params,
+                                    headers=headers, allow_redirects=False, timeout=timeout) as response:
+                status = response.status
+                try:
+                    payload = await response.json(content_type=None)
+                except ValueError:
+                    payload = None  # argued: an unreadable body is classified below from its HTTP status
+        except asyncio.CancelledError:
+            raise
+        except (aiohttp.ClientError, TimeoutError) as exc:
+            raise SymphoniaCallError.from_transport(operation, exc) from None
+        if 200 <= status < 300 and isinstance(payload, dict) and payload.get("ok") is not False:
+            return payload
+        if 200 <= status < 300 and not isinstance(payload, dict):
+            raise SymphoniaCallError.unreadable(operation, status)
+        raise SymphoniaCallError.from_refusal(operation, refusal_from_payload(status, payload))
+
+    async def _http_session(self) -> aiohttp.ClientSession:
+        async with self._http_lock:
+            if self._http is None or self._http.closed:
+                # `DummyCookieJar` : aucun cookie implicite (une jarre générique refuse ceux d'un hôte IP) ; chaque
+                # requête porte son en-tête `Cookie` explicitement. Délais par requête.
+                self._http = aiohttp.ClientSession(cookie_jar=aiohttp.DummyCookieJar(),
+                                                   timeout=aiohttp.ClientTimeout(total=None))
+            return self._http
+
+    # -- supervision ---------------------------------------------------------------------------------------
+
+    async def _supervise(self) -> None:
+        loop = asyncio.get_running_loop()
+        while True:
+            while (wait := self._hold_until - loop.time()) > 0:
+                await self._pause(wait)
+            try:
+                await self._step()
+            except asyncio.CancelledError:
+                raise
+            except SymphoniaCallError as error:
+                self._fail(error)
+            # argued: the connection must outlive a client defect; captured below, then retried with backoff
+            except Exception as exc:  # noqa: BLE001
+                self._emit("supervisor_failed", "défaut du client Symphonia : nouvel essai avec reprise", level="error",
+                           data={"exception_type": type(exc).__name__, "error": _redact(str(exc))[:300]})
+                self._fail(SymphoniaCallError("supervise", "symphonia_client_defect",
+                                              reaction=RefusalReaction.DEGRADE,
+                                              reason=DegradedReason.SYMPHONIA_ERROR))
+
+    async def _step(self) -> None:
+        """Un pas : un cookie valable, puis une session, puis un long-poll (qui renouvelle le bail)."""
+
+        if self._cookie is not None and self._cookie.expired(self._clock()):
+            self._emit("cookie_expired", "cookie de session Symphonia expiré : un nouveau lien est nécessaire",
+                       level="warning")
+            self._drop_credentials(DegradedReason.SESSION_EXPIRED)
+        if self._cookie is None:
+            found = self._next_link()
+            if found is None:
+                self._await_credentials()
+                return
+            await self._redeem(*found)
+        if self._session is None:
+            await self._register()
+        await self._poll()
+
+    async def _pause(self, seconds: float) -> None:
+        self._wake.clear()
+        try:
+            await asyncio.wait_for(self._wake.wait(), seconds)
+        except TimeoutError:
+            pass  # argued: the pause simply ran its course
+
+    def _hold(self, seconds: float) -> None:
+        self._hold_until = asyncio.get_running_loop().time() + max(0.0, seconds)
+
+    def _interrupt(self) -> None:
+        poll = self._poll_task
+        if poll is not None and not poll.done():
+            poll.cancel()
+        self._wake.set()
+
+    # -- lien de connexion et cookie (§ 2) -------------------------------------------------------------------
+
+    def _next_link(self) -> tuple[str, str] | None:
+        """Le prochain lien à présenter : variable (une fois), fichier, boîte de dépôt (consommée). Lecture locale."""
+
+        if self._pending_link is not None:
+            return self._pending_link
+        if self._env_link is not None:
+            link, self._env_link = self._env_link, None
+            if self._fresh("env", link):
+                return "env", link
+        if self._link_file is not None:
+            text = self._read_link(self._link_file, "file", consume=False)
+            if text is not None and self._fresh("file", text):
+                return "file", text
+        text = self._read_link(self._inbox, "inbox", consume=True)
+        if text is not None and self._fresh("inbox", text):
+            return "inbox", text
+        return None
+
+    def _read_link(self, path: Path, source: str, *, consume: bool) -> str | None:
+        try:
+            text: str | None = path.read_text(encoding="utf-8").strip() or None
+        except FileNotFoundError:
+            return None  # argued: no link deposited is the normal state between two renewals
+        except (OSError, UnicodeDecodeError) as exc:
+            self._emit("login_link_unreadable", "lien de connexion Symphonia illisible", level="warning",
+                       data={"source": source, "exception_type": type(exc).__name__})
+            text = None
+        if consume:
+            # La boîte est consommée qu'elle ait servi ou non (§ 2) : un lien n'y reste jamais.
+            try:
+                path.unlink(missing_ok=True)
+            except OSError as exc:
+                self._emit("login_link_unconsumed", "boîte de dépôt du lien impossible à vider", level="error",
+                           data={"source": source, "exception_type": type(exc).__name__})
+        return text
+
+    def _fresh(self, source: str, text: str) -> bool:
+        """Un lien jamais présenté. Un lien mal formé est signalé une fois, puis ignoré tant qu'il ne change pas."""
+
+        try:
+            token = login_link_token(text)
+        except WireError as exc:
+            digest = _digest(text)
+            if digest not in self._presented:
+                self._presented.add(digest)
+                self._emit("login_link_refused", "lien de connexion Symphonia mal formé : ignoré", level="warning",
+                           data={"source": source, "code": exc.code})
+            return False
+        return _digest(token) not in self._presented
+
+    async def _redeem(self, source: str, link: str) -> None:
+        """Racheter le lien sur l'origine CONFIGURÉE, sans suivre la redirection, et garder le cookie reçu."""
+
+        token = login_link_token(link)
+        url = redemption_url(self.config, link)
+        http = await self._http_session()
+        try:
+            async with http.get(url, headers={PROTOCOL_HEADER: str(PROTOCOL_VERSION)}, allow_redirects=False,
+                                timeout=aiohttp.ClientTimeout(total=self._timings.request_timeout_s)) as response:
+                status = response.status
+                set_cookies = response.headers.getall("Set-Cookie", [])
+                payload = None
+                if status >= 400:
+                    try:
+                        payload = await response.json(content_type=None)
+                    except ValueError:
+                        payload = None  # argued: the refusal is then read from its HTTP status alone
+        except asyncio.CancelledError:
+            raise
+        except (aiohttp.ClientError, TimeoutError) as exc:
+            # Sans réponse, le lien n'a peut-être pas été consommé : il est gardé pour le prochain essai. `from None` :
+            # l'exception d'aiohttp peut porter l'URL, donc le jeton.
+            self._pending_link = (source, link)
+            raise SymphoniaCallError.from_transport("redeem", exc) from None
+        # Le serveur a répondu : ce lien est présenté, il ne le sera plus jamais.
+        self._pending_link = None
+        self._presented.add(_digest(token))
+        if status >= 400:
+            raise SymphoniaCallError.from_refusal("redeem", refusal_from_payload(status, payload))
+        cookie: SessionCookie | None = None
+        try:
+            if not 300 <= status < 400:
+                raise WireError(f"the login link redemption answered HTTP {status}, not a redirect")
+            for header in set_cookies:
+                if header.strip().startswith("symphonia_session"):
+                    cookie = parse_session_cookie(header, now=self._clock())
+                    break
+            if cookie is None:
+                raise WireError("the login link redemption set no session cookie")
+        except WireError as exc:
+            raise SymphoniaCallError.from_wire("redeem", exc, status) from None
+        self._cookie = cookie
+        self._session = None
+        self._emit("login_link_redeemed", "lien de connexion Symphonia racheté : session ouverte",
+                   data={"source": source, "cookie_expires_at": format_instant(cookie.expires_at)})
+
+    def _drop_credentials(self, reason: DegradedReason) -> None:
+        self._cookie = None
+        self._session = None
+        self._credential_reason = reason
+        if self._state is ConnectionState.READY:
+            # Jamais `ready` sans session : la dégradation est publiée avant toute attente.
+            self._set_state(ConnectionState.DEGRADED, reason)
+        self._emit("credentials_dropped", "session Symphonia abandonnée : un nouveau lien est nécessaire",
+                   level="warning", data={"reason": reason.value})
+
+    def _await_credentials(self) -> None:
+        """Aucun lien neuf : `degraded` pour la raison d'attente, relecture locale dans `CREDENTIAL_CHECK_S`."""
+
+        delay = CREDENTIAL_CHECK_S * self._timings.retry_scale
+        self._last_reason = self._credential_reason
+        self._set_state(ConnectionState.DEGRADED, self._credential_reason)
+        self._next_attempt_at = self._clock() + timedelta(seconds=delay)
+        self._hold(delay)
+
+    # -- session Maestro (§ 4 ; contrat Symphonia § 5) ------------------------------------------------------
+
+    async def _register(self) -> None:
+        registration = SessionRegistration(self.identity, self._timings.lease_s, ())
+        payload = await self.call("POST", SESSIONS_PATH, json_body=registration.to_payload(), operation="register")
+        try:
+            response = RegistrationResponse.from_payload(payload)
+        except WireError as exc:
+            raise SymphoniaCallError.from_wire("register", exc, 201) from None
+        self._session, self._assistant = response.session, response.assistant
+        self._emit("session_registered", "Maestro Session enregistrée",
+                   data={"session_id": response.session.session_id,
+                         "replaced_session_id": response.session.replaced_session_id,
+                         "pa_agent_id": response.assistant.agent_id,
+                         "maestro_module": response.assistant.maestro_module,
+                         "capabilities": len(response.session.capabilities),
+                         "refused_capabilities": [item.code for item in response.session.refused_capabilities]})
+        self._set_state(ConnectionState.READY)
+
+    async def _poll(self) -> None:
+        """Le long-poll, dans une tâche fille qu'un tour peut interrompre (`report`) sans arrêter la supervision."""
+
+        session = self._session
+        if session is None:
+            return
+        task = asyncio.create_task(self._poll_once(session), name="jarvis-symphonia-actions-poll")
+        self._poll_task = task
+        try:
+            await asyncio.wait({task})
+        finally:
+            self._poll_task = None
+            if not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+        if task.cancelled():
+            return  # interrompu par un tour : la boucle relit l'état
+        task.result()
+
+    async def _poll_once(self, session: MaestroSession) -> None:
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        wait = self._timings.poll_wait_s
+        payload = await self.call("GET", f"{SESSIONS_PATH}/{quote(session.session_id, safe='')}/actions",
+                                  params={"wait": str(wait)}, timeout_s=wait + POLL_MARGIN_S, operation="poll")
+        try:
+            poll = ActionsPoll.from_payload(payload)
+        except WireError as exc:
+            raise SymphoniaCallError.from_wire("poll", exc, 200) from None
+        for action in poll.actions:
+            await self._settle_action(session, action)
+        if not poll.actions and loop.time() - started < self._timings.min_poll_interval_s:
+            self._hold(self._timings.min_poll_interval_s)
+
+    async def _settle_action(self, session: MaestroSession, action: ActionRequest) -> None:
+        if action.expired(self._clock()):
+            # Le serveur l'a déjà soldée `timeout` : elle n'est jamais commencée (contrat Symphonia § 8.1).
+            self._emit("action_expired", "action Maestro reçue après son échéance : ignorée", level="warning",
+                       data={"action_id": action.action_id, "capability": action.capability})
+            return
+        result = await self._action_handler(action)
+        path = (f"{SESSIONS_PATH}/{quote(session.session_id, safe='')}/actions/"
+                f"{quote(action.action_id, safe='')}/result")
+        try:
+            await self.call("POST", path, json_body=result.to_payload(), operation="action_result")
+        except SymphoniaCallError as error:
+            if error.reaction is not RefusalReaction.IGNORE:
+                raise
+            self._emit("action_result_ignored", "résultat d'action refusé par Symphonia : oublié", level="warning",
+                       data={"action_id": action.action_id, **error.log_data()})
+            return
+        self._emit("action_settled", "action Maestro soldée",
+                   data={"action_id": action.action_id, "capability": action.capability,
+                         "status": result.status.value})
+
+    async def _answer_unavailable(self, action: ActionRequest) -> ActionResult:
+        """Jusqu'à la Slice 04, aucune capacité locale ne s'exécute : toute action est soldée `unavailable`.
+
+        Temporaire (`docs/legacy/symphonia-actions-unavailable.md`) : retiré quand la Slice 04 branche son
+        exécuteur (`action_handler`) et déclare un manifeste non vide.
+        """
+
+        self._emit("action_unavailable", "action Maestro refusée : aucune capacité locale dans cette version",
+                   level="warning", data={"action_id": action.action_id, "capability": action.capability})
+        return ActionResult(ActionStatus.UNAVAILABLE, error=ActionError(
+            ACTION_UNAVAILABLE_CODE, "Jarvis n'exécute encore aucune capacité locale."))
+
+    # -- état ---------------------------------------------------------------------------------------------
+
+    def _fail(self, error: SymphoniaCallError) -> None:
+        """Réagir à un échec (§ 4) : `reconnecting` pour une perte passagère depuis `ready`, sinon `degraded`."""
+
+        loop_now = asyncio.get_running_loop().time()
+        self._attempts += 1
+        self._emit("call_failed", f"appel Symphonia en échec ({error.operation})", level="warning",
+                   data={**error.log_data(), "attempts": self._attempts})
+        reason: DegradedReason | None
+        if error.reaction is RefusalReaction.REREGISTER:
+            if self._session is not None:
+                self._emit("session_lost", "Maestro Session inconnue ou expirée côté serveur : ré-enregistrement",
+                           level="warning", data={"session_id": self._session.session_id, "code": error.code})
+            reason = None
+        else:
+            reason = error.reason or DegradedReason.SYMPHONIA_ERROR
+            if reason in (DegradedReason.AUTH_REQUIRED, DegradedReason.SESSION_EXPIRED):
+                self._drop_credentials(reason)
+        self._session = None
+        if reason is not None:
+            self._last_reason = reason
+        if reason in (None, DegradedReason.SYMPHONIA_UNREACHABLE):
+            if self._state is ConnectionState.READY:
+                self._reconnect_deadline = loop_now + self._timings.reconnect_window_s
+                self._set_state(ConnectionState.RECONNECTING)
+                self._hold(0.0)
+                return
+            remaining = self._reconnect_deadline - loop_now
+            if self._state is ConnectionState.RECONNECTING and remaining > 0:
+                step = backoff_delay(max(1, self._attempts - 1), RetryPolicy.BACKOFF, jitter=self._jitter())
+                self._hold(min(step * self._timings.retry_scale, remaining))
+                return
+            reason = reason or self._last_reason or DegradedReason.SYMPHONIA_ERROR
+        delay = backoff_delay(self._attempts, RETRY_POLICY[reason], jitter=self._jitter()) * self._timings.retry_scale
+        self._set_state(ConnectionState.DEGRADED, reason)
+        self._next_attempt_at = self._clock() + timedelta(seconds=delay)
+        self._hold(delay)
+
+    def _set_state(self, state: ConnectionState, reason: DegradedReason | None = None) -> None:
+        if (state, reason) == (self._state, self._reason):
+            return
+        self._state, self._reason = state, reason
+        self._since = self._clock()
+        if state is not ConnectionState.DEGRADED:
+            self._next_attempt_at = None
+        if state is ConnectionState.READY:
+            self._attempts = 0
+        level = {ConnectionState.DEGRADED: "error", ConnectionState.RECONNECTING: "warning"}.get(state, "info")
+        message = {
+            ConnectionState.CONNECTING: "connexion à Symphonia en cours",
+            ConnectionState.READY: "connexion à Symphonia prête : Maestro Session vivante, PA résolu",
+            ConnectionState.RECONNECTING: "connexion à Symphonia interrompue : ré-enregistrement",
+            ConnectionState.DEGRADED: f"connexion à Symphonia dégradée ({None if reason is None else reason.value})",
+        }[state]
+        self._emit("connection", message, level=level, data=self._state_data())
+        self._changed.set()
+        self._changed = asyncio.Event()
+
+    def _state_data(self) -> dict[str, object]:
+        return {"connection": self._state.value, "reason": None if self._reason is None else self._reason.value,
+                "attempts": self._attempts, "origin": self.config.symphonia_origin,
+                "session_id": None if self._session is None else self._session.session_id}
+
+    def _emit(self, kind: str, message: str, *, level: str = "info", data: dict[str, object] | None = None) -> None:
+        self._diagnostics.emit(JOURNAL_PREFIX + kind, message, level=level, data=data or {})
+
+
+class _TurnFailed(Exception):
+    """Issue d'échec d'un tour, avec sa classe stable (`TurnFailure`) et le code qui l'a causée (diagnostic)."""
+
+    def __init__(self, failure: TurnFailure, code: str) -> None:
+        super().__init__(f"{failure.value}: {code}")
+        self.failure = failure
+        self.code = code
+
+
+class SymphoniaPersonalAssistantBrainBackend:
+    """`BrainBackend` qui confie le tour au PA de la personne dans Symphonia (§ 5).
+
+    Capacités optionnelles de Core (§ 7) : fournit `attach_diagnostics`, `base_url`, `close`, et les deux du mode
+    assistant (`start_connection`, `assistant_status`) ; n'a ni `board_host`, ni `next_notices`, ni
+    `observe_interaction_mode`, ni `run_turn_with_context` — Core les sonde et s'en passe.
+    """
+
+    #: Délai d'un tour (`JARVIS_BRAIN_TIMEOUT_S`, comme aujourd'hui).
+    DEFAULT_TIMEOUT_S = 600.0
+
+    def __init__(self, *, config: AssistantModeConfig, runtime_root: Path, environ: Mapping[str, str] | None = None,
+                 timeout_s: float = DEFAULT_TIMEOUT_S, timings: SymphoniaTimings | None = None,
+                 clock: Callable[[], datetime] | None = None, jitter: Callable[[], float] | None = None) -> None:
+        self.base_url = str(config.symphonia_origin)
+        self.timeout_s = float(timeout_s)
+        self._timings = timings or SymphoniaTimings()
+        self.connection = SymphoniaConnection(config, runtime_root=runtime_root, environ=environ,
+                                              timings=self._timings, clock=clock, jitter=jitter)
+        self._diagnostics: Any = _NullSink()
+        #: Demandes d'arrêt lancées par une annulation, attendues (bornées) à la fermeture.
+        self._stoppers: set[asyncio.Task[None]] = set()
+
+    # -- capacités optionnelles de Core -------------------------------------------------------------------
+
+    def attach_diagnostics(self, sink) -> None:  # noqa: ANN001 - DiagnosticSink
+        """Recevoir le journal de Core (capacité optionnelle sondée par `v2_app`)."""
+
+        self._diagnostics = sink
+        self.connection.attach_diagnostics(sink)
+
+    async def start_connection(self) -> None:
+        """Établir la connexion au démarrage de Core, avant le premier tour (§ 4). Rend la main aussitôt."""
+
+        self.connection.start()
+
+    def assistant_status(self) -> dict[str, object]:
+        """Le bloc `assistant` de `/v1/health` (§ 8). Ne lève jamais : `/v1/health` doit toujours répondre."""
+
+        try:
+            return self.connection.status().to_payload()
+        except WireError as exc:
+            # Jamais attendu : l'état est cohérent par construction. Publié dégradé plutôt que `/v1/health` cassé.
+            self._diagnostics.emit(JOURNAL_PREFIX + "status_invalid", "état de connexion incohérent", level="error",
+                                   data={"code": exc.code, "error": str(exc)[:300]})
+            return {"mode": AssistantMode.SYMPHONIA.value, "connection": ConnectionState.DEGRADED.value,
+                    "reason": DegradedReason.SYMPHONIA_ERROR.value,
+                    "message": DEGRADED_MESSAGES[DegradedReason.SYMPHONIA_ERROR], "since": None,
+                    "next_attempt_at": None, "attempts": 0, "symphonia_origin": self.base_url, "session_id": None,
+                    "pa": None, "protocol_version": PROTOCOL_VERSION}
+
+    async def close(self) -> None:
+        """Fermer : demandes d'arrêt en vol (bornées), Maestro Session, session HTTP. Appelé par le composition root."""
+
+        if self._stoppers:
+            await asyncio.gather(*tuple(self._stoppers), return_exceptions=True)
+        await self.connection.close()
+
+    # -- le tour ------------------------------------------------------------------------------------------
+
+    async def run_turn(self, turn: BrainTurnInput, state: BrainWorkingState, emit: BrainEventSink) -> BrainTurnResult:
+        """Un tour complet chez le PA (§ 5) ; l'état de travail de Core ne part pas en V1 (§ 7)."""
+
+        del state
+        work_id = f"brain-turn:{turn.correlation_id}"
+        ids = {"conversation_id": turn.conversation_id, "correlation_id": turn.correlation_id}
+        if turn.source is BrainTurnSource.SYSTEM:
+            # Tour ouvert par Core lui-même (réveil de travail de fond, rappel d'agenda) : son texte est une consigne
+            # interne, jamais une parole de la personne. Le transmettre l'écrirait comme un message de la personne
+            # dans la conversation Home du PA. Non transmis en V1 (décision d'implémentation, § 5.8).
+            self._emit("system_turn_dropped", "tour ouvert par Core non transmis au PA (V1)", data=ids)
+            return BrainTurnResult(correlation_id=turn.correlation_id, status=BrainRunStatus.COMPLETED)
+        if turn.addressing is AddressingDecision.UNCERTAIN:
+            # § 5.6 : Symphonia n'a pas de convention « pas pour moi » ; le PA répondrait à une phrase captée à côté.
+            self._emit("uncertain_dropped", "tour d'adressage incertain non transmis au PA (V1)", data=ids)
+            return BrainTurnResult(correlation_id=turn.correlation_id, status=BrainRunStatus.COMPLETED)
+        self.connection.start()
+        usable = await self.connection.wait_usable(self._timings.connect_grace_s)
+        if isinstance(usable, DegradedReason):
+            # § 5.1 : aucune réponse locale. La phrase dit pourquoi, la classe stable le classe.
+            failure = NOT_READY_FAILURE[usable]
+            return await self._settle_failure(turn, work_id, failure, usable.value, emit)
+        session, assistant = usable
+        await emit.emit(BrainEvent(kind=BrainEventKind.ACCEPTED, conversation_id=turn.conversation_id,
+                                   correlation_id=turn.correlation_id, work_id=work_id,
+                                   public_summary=f"Demande transmise à {assistant.display_name}."))
+        if turn.attachments:
+            self._emit("attachments_dropped", "pièces jointes non transmises au PA (V1)", level="warning",
+                       data={**ids, "count": len(turn.attachments)})
+        dispatched: TurnDispatched | None = None
+        try:
+            dispatched = await self._dispatch(turn, session)
+            self._emit("turn_dispatched", "tour transmis au PA",
+                       data={**ids, "turn_id": dispatched.turn_id, "replayed": dispatched.replayed,
+                             "session_id": dispatched.maestro_session_id, "pa_agent_id": assistant.agent_id})
+            answer = await self._follow(turn, dispatched)
+        except asyncio.CancelledError:
+            await self._stop_after_cancel(turn, dispatched)
+            raise
+        except _TurnFailed as failed:
+            return await self._settle_failure(turn, work_id, failed.failure, failed.code, emit,
+                                              turn_id=None if dispatched is None else dispatched.turn_id)
+        self._emit("turn_completed", "réponse du PA reçue",
+                   data={**ids, "turn_id": dispatched.turn_id, "answer_chars": len(answer)})
+        return await self._settle_success(turn, work_id, answer, emit)
+
+    async def _dispatch(self, turn: BrainTurnInput, session: MaestroSession) -> TurnDispatched:
+        """`POST …/messages` (§ 5.2) : un rejeu après panne de transport, un après ré-enregistrement, écho exigé."""
+
+        retried_transport = retried_session = False
+        while True:
+            try:
+                body = TurnDispatch.for_turn(turn.text, turn.correlation_id, session.session_id)
+            except WireError as exc:
+                raise _TurnFailed(TurnFailure.TURN_REFUSED, exc.code) from None
+            try:
+                payload = await self.connection.call("POST", MESSAGES_PATH, json_body=body.to_payload(),
+                                                     operation="dispatch")
+                try:
+                    return TurnDispatched.from_payload(payload, expected_session_id=session.session_id)
+                except WireError as exc:
+                    raise SymphoniaCallError.from_wire("dispatch", exc, 200) from None
+            except SymphoniaCallError as error:
+                if error.transport and not retried_transport:
+                    # Même `client_request_id` : le serveur rejoue, il ne lance jamais deux tours.
+                    retried_transport = True
+                    self._emit("dispatch_retry", "envoi du tour sans réponse : un nouvel essai, même clé",
+                               level="warning", data={"correlation_id": turn.correlation_id, **error.log_data()})
+                    continue
+                if error.reaction is RefusalReaction.REREGISTER and not retried_session:
+                    retried_session = True
+                    usable = await self.connection.reregister(error, self._timings.connect_grace_s)
+                    if isinstance(usable, DegradedReason):
+                        raise _TurnFailed(NOT_READY_FAILURE[usable], error.code) from None
+                    session = usable[0]
+                    continue
+                raise _TurnFailed(self._failure_of(error), error.code) from None
+
+    async def _follow(self, turn: BrainTurnInput, dispatched: TurnDispatched) -> str:
+        """Sonder l'issue chaque `turn_poll_interval_s` (§ 5.3) jusqu'au délai du tour (§ 5.4)."""
+
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.timeout_s
+        unreachable_since: float | None = None
+        path = f"{MESSAGES_PATH}/{quote(dispatched.turn_id, safe='')}"
+        while True:
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                await self._request_stop(turn, dispatched, cause="timeout")
+                raise _TurnFailed(TurnFailure.TURN_TIMEOUT, "turn_timeout")
+            await asyncio.sleep(min(self._timings.turn_poll_interval_s, remaining))
+            if loop.time() >= deadline:
+                continue
+            try:
+                # Borné par ce qui reste du délai du tour : un sondage bloqué ne le prolonge pas.
+                payload = await self.connection.call(
+                    "GET", path, operation="turn_poll",
+                    timeout_s=max(1.0, min(self._timings.request_timeout_s, deadline - loop.time())))
+                try:
+                    outcome = TurnOutcome.from_payload(payload)
+                except WireError as exc:
+                    raise SymphoniaCallError.from_wire("turn_poll", exc, 200) from None
+            except SymphoniaCallError as error:
+                if error.transport or error.reason is DegradedReason.SYMPHONIA_UNREACHABLE:
+                    # Coupure passagère : le tour continue chez Symphonia ; abandon au-delà de la fenêtre de reprise.
+                    unreachable_since = unreachable_since if unreachable_since is not None else loop.time()
+                    if loop.time() - unreachable_since < self._timings.reconnect_window_s:
+                        continue
+                raise _TurnFailed(self._failure_of(error), error.code) from None
+            unreachable_since = None
+            if outcome.status is TurnStatus.PENDING:
+                continue
+            if outcome.status is TurnStatus.DONE:
+                return (outcome.answer or "").strip()
+            failure = outcome.failure or TurnFailure.TURN_FAILED
+            # Le code du serveur va au journal, jamais dans la parole (§ 5.3).
+            self._emit("turn_failed_remote", "le tour a échoué chez Symphonia", level="warning",
+                       data={"conversation_id": turn.conversation_id, "correlation_id": turn.correlation_id,
+                             "turn_id": dispatched.turn_id, "code": outcome.error_code,
+                             "error": _redact(outcome.error_message or "")[:300]})
+            raise _TurnFailed(failure, str(outcome.error_code))
+
+    def _failure_of(self, error: SymphoniaCallError) -> TurnFailure:
+        """Classe stable d'un tour pour un appel en échec ; la connexion apprend ce qui la concerne (`report`)."""
+
+        if error.transport:
+            return TurnFailure.NOT_READY_UNREACHABLE
+        if error.reaction is RefusalReaction.TURN_LOST:
+            return TurnFailure.TURN_LOST
+        turn_level = (error.reason is DegradedReason.SYMPHONIA_ERROR and error.status is not None
+                      and 400 <= error.status < 500)
+        if error.reaction is RefusalReaction.DEGRADE and error.reason is not None and not turn_level:
+            self.connection.report(error)
+            return NOT_READY_FAILURE[error.reason]
+        # Un refus propre à CE tour (4xx hors table, ré-enregistrement déjà tenté) : la connexion n'est pas en cause.
+        return TurnFailure.TURN_REFUSED
+
+    async def _request_stop(self, turn: BrainTurnInput, dispatched: TurnDispatched, *, cause: str) -> None:
+        """`POST …/stop` pour CE tour (`turn_id` : jamais un tour tapé sur la page Home), borné ; ne lève pas."""
+
+        data = {"conversation_id": turn.conversation_id, "correlation_id": turn.correlation_id,
+                "turn_id": dispatched.turn_id, "cause": cause}
+        try:
+            payload = await self.connection.call(
+                "POST", STOP_PATH, json_body=TurnStop(dispatched.conversation_id, dispatched.turn_id).to_payload(),
+                timeout_s=self._timings.stop_timeout_s, operation="stop")
+        except SymphoniaCallError as error:
+            self._emit("turn_stop_failed", "arrêt du tour chez Symphonia impossible", level="warning",
+                       data={**data, **error.log_data()})
+            return
+        stop = payload.get("turn_stop") if isinstance(payload.get("turn_stop"), dict) else {}
+        self._emit("turn_stop_requested", "arrêt du tour demandé à Symphonia",
+                   data={**data, "outcome": stop.get("outcome") if isinstance(stop.get("outcome"), str) else None})
+
+    async def _stop_after_cancel(self, turn: BrainTurnInput, dispatched: TurnDispatched | None) -> None:
+        """Annulation par Core (§ 5.5) : arrêt borné et protégé de l'annulation, puis l'appelant relance."""
+
+        ids = {"conversation_id": turn.conversation_id, "correlation_id": turn.correlation_id}
+        if dispatched is None:
+            # Sans `turn_id`, un arrêt pourrait viser un tour de la page Home : aucun n'est demandé.
+            self._emit("turn_cancelled", "tour annulé avant sa transmission confirmée : aucun arrêt demandé",
+                       level="warning", data=ids)
+            return
+        self._emit("turn_cancelled", "tour annulé par Core : arrêt demandé à Symphonia",
+                   data={**ids, "turn_id": dispatched.turn_id})
+        stopper = asyncio.create_task(self._request_stop(turn, dispatched, cause="cancelled"),
+                                      name="jarvis-symphonia-turn-stop")
+        self._stoppers.add(stopper)
+        stopper.add_done_callback(self._stoppers.discard)
+        try:
+            await asyncio.shield(stopper)
+        except asyncio.CancelledError:
+            pass  # argued: a second cancellation leaves the bounded stop running; close() awaits it
+
+    async def _settle_success(self, turn: BrainTurnInput, work_id: str, answer: str,
+                              emit: BrainEventSink) -> BrainTurnResult:
+        await emit.emit(BrainEvent(kind=BrainEventKind.COMPLETED, conversation_id=turn.conversation_id,
+                                   correlation_id=turn.correlation_id, work_id=work_id, public_summary=answer))
+        if answer:
+            await emit.emit(BrainEvent(
+                kind=BrainEventKind.SPEECH, conversation_id=turn.conversation_id, correlation_id=turn.correlation_id,
+                work_id=work_id,
+                speech=SpeechRequest(conversation_id=turn.conversation_id, text=answer, kind=public_answer_kind(answer),
+                                     priority=SpeechPriority.HIGH, correlation_id=turn.correlation_id,
+                                     work_id=work_id, supersedes_key=work_id)))
+        return BrainTurnResult(correlation_id=turn.correlation_id, status=BrainRunStatus.COMPLETED,
+                               public_summary=answer)
+
+    async def _settle_failure(self, turn: BrainTurnInput, work_id: str, failure: TurnFailure, code: str,
+                              emit: BrainEventSink, *, turn_id: str | None = None) -> BrainTurnResult:
+        """Parole d'erreur puis `FAILED` à classe stable : la personne entend pourquoi, rien ne répond à la place."""
+
+        speech = failure_speech(failure)
+        self._emit("turn_failed", "tour non servi par le PA", level="warning",
+                   data={"conversation_id": turn.conversation_id, "correlation_id": turn.correlation_id,
+                         "turn_id": turn_id, "error_class": failure.value, "code": code})
+        await emit.emit(BrainEvent(
+            kind=BrainEventKind.SPEECH, conversation_id=turn.conversation_id, correlation_id=turn.correlation_id,
+            work_id=work_id,
+            speech=SpeechRequest(conversation_id=turn.conversation_id, text=speech, kind=SpeechKind.ERROR,
+                                 priority=SpeechPriority.HIGH, correlation_id=turn.correlation_id, work_id=work_id,
+                                 supersedes_key=work_id)))
+        await emit.emit(BrainEvent(kind=BrainEventKind.FAILED, conversation_id=turn.conversation_id,
+                                   correlation_id=turn.correlation_id, work_id=work_id, public_summary=speech,
+                                   error=failure.value))
+        return BrainTurnResult(correlation_id=turn.correlation_id, status=BrainRunStatus.FAILED, error=failure.value)
+
+    def _emit(self, kind: str, message: str, *, level: str = "info", data: dict[str, object] | None = None) -> None:
+        self._diagnostics.emit(JOURNAL_PREFIX + kind, message, level=level, data=data or {})
+
+
+__all__ = [
+    "ACTION_UNAVAILABLE_CODE", "JOURNAL_PREFIX", "SymphoniaCallError", "SymphoniaConnection",
+    "SymphoniaPersonalAssistantBrainBackend", "SymphoniaTimings",
+]

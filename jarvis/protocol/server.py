@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import asdict
 import hmac
 import re
@@ -11,6 +11,7 @@ from aiohttp import web
 from jarvis.core.v2_app import JarvisCoreApplication
 from jarvis.domain.scene import SceneActor, SceneCommand
 from jarvis.domain.scene_purge import ScenePurgeCode, ScenePurgeError
+from jarvis.domain.symphonia_assistant import AssistantConnectionStatus, AssistantMode
 from jarvis.domain.conversation_event_ingest import (
     MAX_CONVERSATION_EVENT_BATCH_BODY_BYTES, decode_conversation_event_batch, encode_append_results,
 )
@@ -126,10 +127,14 @@ def _live_enum(enum_type, value: object, field: str):
 
 class LocalProtocolServer:
     def __init__(self, core: JarvisCoreApplication, *, host: str, port: int, token: str,
-                 installation: Mapping[str, object] | None = None) -> None:
+                 installation: Mapping[str, object] | None = None,
+                 assistant_status: Callable[[], Mapping[str, object]] | None = None) -> None:
         self.core = core
         #: Mode et provenance des racines (`jarvis.data_root.installation_diagnostics`), sans chemin absolu.
         self.installation = dict(installation) if installation is not None else None
+        #: Bloc `assistant` de `/v1/health` (docs/symphonia-assistant-mode.md § 8) : lu du backend cerveau en mode
+        #: assistant Symphonia (`assistant_status()`, ne lève jamais) ; `{"mode": "local"}` sans lui.
+        self._assistant_status = assistant_status
         self.host = validate_loopback_host(host)
         self.port = port
         if len(token) < 32:
@@ -377,6 +382,10 @@ class LocalProtocolServer:
                                       "store": {"unreadable_rows": store.unreadable_rows,
                                                 "diagnostic_failures": store.diagnostic_failures},
                                       "query_failures": self.core.conversation_event_queries.failures},
+                                  # Mode assistant (Slice 02 jarvis-symphonia-pa-integration) : relayé tel quel par
+                                  # `/api/status` et `launcher.json`. Il ne change pas `ready` : Core sert même dégradé.
+                                  "assistant": (dict(self._assistant_status()) if self._assistant_status is not None
+                                                else AssistantConnectionStatus(AssistantMode.LOCAL).to_payload()),
                                   # Produit installé ou checkout, provenance des racines (Slice 02 presentation-edition).
                                   **({"installation": self.installation} if self.installation is not None else {})})
 

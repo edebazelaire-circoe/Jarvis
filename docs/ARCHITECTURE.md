@@ -577,7 +577,11 @@ red `degraded` state with a stable reason, published as the `assistant` block of
 `/v1/health`. Client contract, connection states, containment of every other local
 answering path and the Desktop launch/focus contract:
 [symphonia-assistant-mode.md](symphonia-assistant-mode.md); typed contract
-`jarvis/domain/symphonia_assistant.py`.
+`jarvis/domain/symphonia_assistant.py`. The adapter is
+`jarvis/adapters/symphonia_brain.py` (`SymphoniaPersonalAssistantBrainBackend`, selected by
+`_brain_backend_from_env` through `resolve_assistant_mode`): its `SymphoniaConnection` is
+started with Core (`start_connection`), keeps the session cookie in memory and the Maestro
+Session alive by long-poll, and feeds `/v1/health` (`assistant_status`).
 
 Each brain turn carries an optional `context` field on that route: the surface's
 addressing verdict (`addressed` / `uncertain`), the public working state, as

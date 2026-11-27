@@ -465,13 +465,31 @@ def _brain_backend_from_env():
     `jarvis/core` : c'est ici, au composition root, qu'il est assemblé puis
     passé en paramètre, exactement comme l'agenda et Drive.
 
-    Il vise la route agent-agnostique `POST /api/agent/ask` : le choix
-    Claude/Codex reste une affaire du Control Center. Si celui-ci n'est pas
-    lancé, le backend rend un échec prononçable plutôt qu'une exception.
+    Le mode est lu par le résolveur unique (`resolve_assistant_mode`,
+    `docs/symphonia-assistant-mode.md` § 1) ; l'option `--mode` du lanceur pose
+    les mêmes variables. Rien de posé = mode local : le backend vise la route
+    agent-agnostique `POST /api/agent/ask`, le choix Claude/Codex reste une
+    affaire du Control Center, et un Control Center absent donne un échec
+    prononçable plutôt qu'une exception.
+
+    Mode assistant Symphonia : le PA de la personne occupe l'emplacement
+    (`SymphoniaPersonalAssistantBrainBackend`). Une configuration refusée lève
+    `AssistantModeError` (Core ne démarre pas, sortie 2) : jamais de retour
+    silencieux au cerveau local.
     """
-    from jarvis.adapters.control_center_brain import ControlCenterBrainBackend
+    from jarvis.domain.symphonia_assistant import resolve_assistant_mode
 
     timeout = os.getenv("JARVIS_BRAIN_TIMEOUT_S") or os.getenv("JARVIS_CLAUDE_TIMEOUT_S") or "600"
+    mode = resolve_assistant_mode(environ=os.environ)
+    if mode.is_symphonia:
+        from jarvis.adapters.symphonia_brain import SymphoniaPersonalAssistantBrainBackend
+        from jarvis.data_root import resolve_runtime_root
+
+        # Boîte de dépôt du lien (`<racine runtime>/symphonia-login-link`) : même racine que `V2Settings.load()`.
+        return SymphoniaPersonalAssistantBrainBackend(config=mode, runtime_root=resolve_runtime_root(),
+                                                      environ=os.environ, timeout_s=float(timeout))
+    from jarvis.adapters.control_center_brain import ControlCenterBrainBackend
+
     return ControlCenterBrainBackend(base_url=_control_center_url(), timeout_s=float(timeout))
 
 
@@ -913,6 +931,9 @@ async def _run_core_v2() -> int:
     from jarvis.data_root import installation_diagnostics
     settings = _adopt_legacy_data_root(V2Settings.load())
     product_edition = process_edition()
+    # Cerveau principal (mode local ou assistant Symphonia) : résolu avant tout effet de bord, pour qu'un mode refusé
+    # (`AssistantModeError`, sortie 2) n'écrive ni jeton ni journal de démarrage.
+    brain_backend = _brain_backend_from_env()
     # Racines de ce démarrage, sans chemin absolu (docs/local-data.md › Diagnostics) : journal et `/v1/health`.
     installation = installation_diagnostics(settings.data_root, settings.runtime_root)
     # Runtimes privés du paquet (docs/windows-packaging.md) : présence et versions, sans hachage ni chemin absolu.
@@ -950,7 +971,6 @@ async def _run_core_v2() -> int:
         workers["memory_maintenance"] = MemoryMaintenanceWorker(settings.data_root / "memory", memory.store, consolidation)
     # Le journal runtime sert de puits de diagnostic à Core : sans lui, l'éviction
     # d'un abonné saturé du bus resterait invisible en production (Décision 25).
-    brain_backend = _brain_backend_from_env()
     openai_key = creds.secret_for(_control_settings(settings.runtime_root), "openai")
     live_closer = (OpenAILiveSidebandCloser(aiohttp_live_sideband_connector(openai_key))
                    if openai_key else None)
@@ -964,17 +984,28 @@ async def _run_core_v2() -> int:
     # Plugins MCP (Slice 03) : connecteur injecté, import gardé (extra `mcp` absent ⇒ None).
     mcp_loopback = _mcp_allow_loopback_http()
     core = JarvisCoreApplication(data_root=settings.data_root, timezone=settings.timezone, calendar_backend=_calendar_backend_from_env(), drive_backend=_drive_backend_from_env(), brain_backend=brain_backend, notification_delivery=delivery, workers=workers, diagnostics=RuntimeJournal(settings.runtime_root), live_sideband_closer=live_closer, live_provider_max_session_s=PROVIDER_MAX_SESSION_SECONDS, scene_restart_grace_s=scene_grace_s, file_change_notifier_factory=FileChangeNotifier, scene_capture_store=FileSceneCaptureStore(settings.runtime_root / SCENE_CAPTURE_DIR), sealer=default_sealer(), connector=_mcp_connector(mcp_loopback, RuntimeJournal(settings.runtime_root)), mcp_allow_loopback_http=mcp_loopback, memory=memory, local_capability_runner=_local_capability_runner(), local_capability_store=_local_capability_store(settings.data_root), remotion=_remotion_factory(), remotion_studio_runner=_remotion_studio_runner(settings.data_root), remotion_studio_idle_s=_remotion_studio_idle_s(), remotion_render_runner=_remotion_render_runner(settings.data_root), upstream_fetcher=_upstream_fetcher(), upstream_engine=_upstream_engine(), remotion_import_owners=lambda: _remotion_import_owners(settings.runtime_root), agenda_settings=lambda: load_agenda_settings(_control_settings(settings.runtime_root)), **_audio_recording_from_env(settings.runtime_root), **_brain_availability_from_env(), product_edition=product_edition, connectors_needing_authorization=frozenset(_GOOGLE_AUTHORIZATION_REQUIRED))
+    # Mode assistant Symphonia (docs/symphonia-assistant-mode.md §§ 4, 8) : deux capacités optionnelles du backend,
+    # sondées comme `next_notices`. La connexion s'établit au démarrage de Core ; son état est le bloc `assistant`
+    # de `/v1/health`. Le backend du Control Center n'en a aucune : `/v1/health` y dit `{"mode": "local"}`.
+    assistant_status = getattr(brain_backend, "assistant_status", None)
+    assistant_status = assistant_status if callable(assistant_status) else None
+    start_brain_connection = getattr(brain_backend, "start_connection", None)
     server = LocalProtocolServer(core, host=settings.core_host, port=settings.core_port, token=token,
-                                 installation=installation)
+                                 installation=installation, assistant_status=assistant_status)
     # Tool Brain (handoff jarvis-tool-brain-ui-orchestrator, Slice 5) : `JARVIS_TOOL_BRAIN=shadow` l'observe et
     # l'enregistre sans rien exécuter ; `off` (défaut) ne construit rien. Le cerveau principal n'est pas touché.
     from jarvis.runtime.tool_brain_wiring import build_tool_brain
     tool_brain = build_tool_brain(core, control_settings=lambda: _control_settings(settings.runtime_root), cwd=ROOT,
                                   runtime_root=settings.runtime_root, diagnostics=RuntimeJournal(settings.runtime_root))
     _announce_calendar_backend(core, settings.runtime_root)
-    RuntimeJournal(settings.runtime_root).emit("brain.backend", "Cerveau relié à l'agent du Control Center", data={"url": brain_backend.base_url})
+    RuntimeJournal(settings.runtime_root).emit(
+        "brain.backend", "Cerveau relié à l'agent du Control Center" if assistant_status is None
+        else "Cerveau relié à l'Assistant personnel de Symphonia", data={"url": brain_backend.base_url})
     try:
-        await core.start(); await server.start()
+        await core.start()
+        if callable(start_brain_connection):
+            await start_brain_connection()
+        await server.start()
         if tool_brain is not None:
             tool_brain[0].start(); tool_brain[1].start()
         print(f"Jarvis Core v0.2 ready on http://{settings.core_host}:{settings.core_port}")
