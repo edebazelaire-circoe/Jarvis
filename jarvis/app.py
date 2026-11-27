@@ -969,6 +969,10 @@ async def _run_core_v2() -> int:
     # Cerveau principal (mode local ou assistant Symphonia) : résolu avant tout effet de bord, pour qu'un mode refusé
     # (`AssistantModeError`, sortie 2) n'écrive ni jeton ni journal de démarrage.
     brain_backend = _brain_backend_from_env()
+    # Même résolveur, même environnement que `_brain_backend_from_env` : le serveur de Core refuse la route Back Brain
+    # en mode assistant (docs/symphonia-assistant-mode.md § 3).
+    from jarvis.domain.symphonia_assistant import resolve_assistant_mode
+    assistant_mode = resolve_assistant_mode(environ=os.environ)
     # Racines de ce démarrage, sans chemin absolu (docs/local-data.md › Diagnostics) : journal et `/v1/health`.
     installation = installation_diagnostics(settings.data_root, settings.runtime_root)
     # Runtimes privés du paquet (docs/windows-packaging.md) : présence et versions, sans hachage ni chemin absolu.
@@ -1026,7 +1030,8 @@ async def _run_core_v2() -> int:
     assistant_status = assistant_status if callable(assistant_status) else None
     start_brain_connection = getattr(brain_backend, "start_connection", None)
     server = LocalProtocolServer(core, host=settings.core_host, port=settings.core_port, token=token,
-                                 installation=installation, assistant_status=assistant_status)
+                                 installation=installation, assistant_status=assistant_status,
+                                 assistant_mode=assistant_mode)
     # Tool Brain (handoff jarvis-tool-brain-ui-orchestrator, Slice 5) : `JARVIS_TOOL_BRAIN=shadow` l'observe et
     # l'enregistre sans rien exécuter ; `off` (défaut) ne construit rien. Le cerveau principal n'est pas touché.
     from jarvis.runtime.tool_brain_wiring import build_tool_brain

@@ -948,3 +948,15 @@ async def test_run_core_v2_starts_the_connection_after_core_and_publishes_its_st
     assert await app._run_core_v2() == 0
     assert calls == ["core.start", "server.start", "core.stop", "backend.close"]
     assert servers[1]["assistant_status"] is None
+    # Le serveur reçoit le mode du résolveur unique (celui de `_brain_backend_from_env`) : il refuse la route Back
+    # Brain en mode assistant (§ 3). Ici l'environnement est local.
+    assert servers[1]["assistant_mode"].is_symphonia is False
+
+    calls.clear()
+    monkeypatch.setenv("JARVIS_ASSISTANT_MODE", "symphonia")
+    monkeypatch.setenv("JARVIS_SYMPHONIA_URL", "http://127.0.0.1:8000")
+    monkeypatch.setattr(app, "_brain_backend_from_env", lambda: SimpleNamespace(
+        base_url="http://127.0.0.1:8000", start_connection=start_connection, assistant_status=status, close=close))
+    assert await app._run_core_v2() == 0
+    assert servers[2]["assistant_mode"].is_symphonia and servers[2]["assistant_mode"].symphonia_origin == \
+        "http://127.0.0.1:8000"

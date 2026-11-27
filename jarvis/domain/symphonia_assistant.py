@@ -59,6 +59,9 @@ LOGIN_LINK_FILE_ENV = "JARVIS_SYMPHONIA_LOGIN_LINK_FILE"
 LOGIN_LINK_INBOX = "symphonia-login-link"
 CLI_MODE_LOCAL = "local"
 CLI_MODE_SYMPHONIA = "symphonia-assistant"
+#: Refus stable de tout chemin qui ferait répondre un cerveau local en mode assistant (« un seul cerveau répond », client
+#: § 3) : routes de l'agent du Control Center et route Back Brain de Core. Un seul code pour un seul invariant.
+LOCAL_BRAIN_REFUSED = "assistant_mode_local_brain_refused"
 
 # ---------------------------------------------------------------------- bornes (contrat Symphonia §§ 5-8)
 
@@ -1259,7 +1262,7 @@ __all__ = [
     "AssistantConnectionStatus", "AssistantIdentity", "AssistantMode", "AssistantModeConfig", "AssistantModeError",
     "BACKOFF_STEPS_S", "CLIENT_NAME", "CLI_MODE_LOCAL", "CLI_MODE_SYMPHONIA", "CapabilityDescriptor", "ClientIdentity",
     "ConnectionState", "DEGRADED_MESSAGES", "DegradedReason", "INTERFACE", "LOGIN_LINK_ENV", "LOGIN_LINK_FILE_ENV",
-    "LOGIN_LINK_INBOX", "MaestroSession", "NOT_READY_FAILURE", "PROTOCOL_HEADER", "PROTOCOL_VERSION", "Platform",
+    "LOCAL_BRAIN_REFUSED", "LOGIN_LINK_INBOX", "MaestroSession", "NOT_READY_FAILURE", "PROTOCOL_HEADER", "PROTOCOL_VERSION", "Platform",
     "RETRY_POLICY", "Refusal", "RefusalReaction", "RefusedCapability", "RegistrationResponse", "RetryPolicy",
     "SYMPHONIA_URL_ENV", "SessionCookie", "SessionRegistration", "SideEffect", "TURN_FAILURE_SPEECH",
     "TurnDispatch", "TurnDispatched", "TurnFailure", "TurnOutcome", "TurnStatus", "TurnStop", "WireError",

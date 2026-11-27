@@ -11,7 +11,9 @@ from aiohttp import web
 from jarvis.core.v2_app import JarvisCoreApplication
 from jarvis.domain.scene import SceneActor, SceneCommand
 from jarvis.domain.scene_purge import ScenePurgeCode, ScenePurgeError
-from jarvis.domain.symphonia_assistant import AssistantConnectionStatus, AssistantMode
+from jarvis.domain.symphonia_assistant import (
+    LOCAL_BRAIN_REFUSED, AssistantConnectionStatus, AssistantMode, AssistantModeConfig,
+)
 from jarvis.domain.conversation_event_ingest import (
     MAX_CONVERSATION_EVENT_BATCH_BODY_BYTES, decode_conversation_event_batch, encode_append_results,
 )
@@ -128,13 +130,18 @@ def _live_enum(enum_type, value: object, field: str):
 class LocalProtocolServer:
     def __init__(self, core: JarvisCoreApplication, *, host: str, port: int, token: str,
                  installation: Mapping[str, object] | None = None,
-                 assistant_status: Callable[[], Mapping[str, object]] | None = None) -> None:
+                 assistant_status: Callable[[], Mapping[str, object]] | None = None,
+                 assistant_mode: AssistantModeConfig | None = None) -> None:
         self.core = core
         #: Mode et provenance des racines (`jarvis.data_root.installation_diagnostics`), sans chemin absolu.
         self.installation = dict(installation) if installation is not None else None
         #: Bloc `assistant` de `/v1/health` (docs/symphonia-assistant-mode.md § 8) : lu du backend cerveau en mode
         #: assistant Symphonia (`assistant_status()`, ne lève jamais) ; `{"mode": "local"}` sans lui.
         self._assistant_status = assistant_status
+        #: Mode de ce Core, résolu par le composition root avec le résolveur unique (`resolve_assistant_mode`, celui
+        #: de `_brain_backend_from_env`). En mode assistant Symphonia, la route Back Brain (agent local) est refusée :
+        #: « un seul cerveau répond » tient dans Core, pas seulement par l'absence d'émetteur (client § 3).
+        self._assistant_mode = assistant_mode if assistant_mode is not None else AssistantModeConfig()
         self.host = validate_loopback_host(host)
         self.port = port
         if len(token) < 32:
@@ -451,6 +458,8 @@ class LocalProtocolServer:
 
     async def submit_back_brain_task(self, request):
         from jarvis.domain.back_brain import BackBrainSubmitRequest
+        if self._assistant_mode.is_symphonia:
+            return self._back_brain_refused_in_assistant_mode(request)
         if not self.core.health.ready:
             return web.json_response({"error": {"code": "core_unavailable"}}, status=503)
         value = BackBrainSubmitRequest.from_payload(await self._back_brain_body(request))
@@ -458,6 +467,23 @@ class LocalProtocolServer:
             raise ValueError("conversation identity mismatch")
         result = await self.core.back_brain.submit(value)
         return web.json_response(result.to_payload())
+
+    def _back_brain_refused_in_assistant_mode(self, request) -> web.Response:
+        """Mode assistant Symphonia : aucune tâche Back Brain (Claude/Codex local) n'est créée, rien n'est lu du corps.
+
+        Lister, lire et annuler restent permis (lecture, ou arrêt d'un travail d'avant le mode) : seule la création
+        ferait répondre un cerveau local. Refus journalisé (`core.back_brain.assistant_mode_refused`, `warning`).
+        """
+
+        conversation_id = request.match_info["conversation_id"]
+        diagnostics = getattr(self.core, "_diagnostics", None)
+        if diagnostics is not None:
+            diagnostics.emit("core.back_brain.assistant_mode_refused",
+                             "Tâche Back Brain refusée : en mode assistant Symphonia, seul le PA répond",
+                             level="warning", data={"code": LOCAL_BRAIN_REFUSED, "conversation_id": conversation_id})
+        message = (f"Mode assistant Symphonia : seul l'Assistant personnel de Symphonia "
+                   f"({self._assistant_mode.symphonia_origin}) répond ; aucune tâche Back Brain locale n'est créée.")
+        return web.json_response({"error": {"code": LOCAL_BRAIN_REFUSED, "message": message}}, status=409)
 
     async def list_back_brain_tasks(self, request):
         if set(request.query) - {"limit"} or len(request.query.getall("limit", [])) > 1:

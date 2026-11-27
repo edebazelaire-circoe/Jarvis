@@ -22,10 +22,10 @@ from copy import deepcopy
 import os
 from typing import Any
 
-from jarvis.domain.symphonia_assistant import AssistantModeConfig, resolve_assistant_mode
+from jarvis.domain.symphonia_assistant import LOCAL_BRAIN_REFUSED, AssistantModeConfig, resolve_assistant_mode
 
-#: Refus stable d'une route qui ferait répondre l'agent local du Control Center (§ 3).
-LOCAL_BRAIN_REFUSED = "assistant_mode_local_brain_refused"
+# `LOCAL_BRAIN_REFUSED` (refus d'une route qui ferait répondre un cerveau local, § 3) vit dans le contrat typé : Core
+# (route Back Brain, `jarvis.protocol.server`) le renvoie aussi, et le protocole n'importe pas `jarvis.runtime`.
 #: Refus stable d'un changement de réglage qui contredit le mode (`POST /api/settings`).
 SETTING_LOCKED = "assistant_mode_setting_locked"
 #: Pile vocale sans contrôles de sortie sémantiques (Gemini Live) : la Voix refuse de démarrer.
