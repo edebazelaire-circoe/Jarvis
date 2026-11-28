@@ -1116,6 +1116,10 @@ async def test_une_clarification_est_dite_sur_une_commande_visuelle_bout_en_bout
 SPEECH_KIND_SITES = {
     "jarvis/adapters/control_center_brain.py": ["public_answer_kind(answer)", "SpeechKind.ERROR"],
     "jarvis/adapters/openai_realtime_frontend.py": ["<default>"],
+    # Mode assistant Symphonia (docs/symphonia-assistant-mode.md § 5) : la réponse du PA est parlée avec la nature
+    # que Core lit dans son contenu (`public_answer_kind`), l'échec avec le littéral `ERROR` : les deux mêmes formes
+    # que le Brain du Control Center.
+    "jarvis/adapters/symphonia_brain.py": ["public_answer_kind(answer)", "SpeechKind.ERROR"],
     # Tâche jarvis-voice-stale-speech-presentation, Slice 03 : le relais spontané
     # (`announce_notice`) choisit sa nature parmi trois littéraux de relais ;
     # `error` et `question` sont refusés par le contrat (`NOTICE_KINDS`).
