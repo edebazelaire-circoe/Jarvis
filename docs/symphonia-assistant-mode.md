@@ -13,8 +13,24 @@ locaux. Seul l'emplacement `BrainBackend` de Core change d'occupant, et seulemen
 | **Origine** | handoff `jarvis-symphonia-pa-integration-v1` (Symphonia), Slice 01 ; décisions PM-D1..PM-D6 |
 | **Statut** | contrat + types + fixtures (01). **Construit (Slice 02)** : le backend et la connexion de Core (`jarvis/adapters/symphonia_brain.py`), la sélection dans `_brain_backend_from_env`, le bloc `assistant` de `/v1/health` — §§ 2, 4-8 et 11, marqués **[construit]**. **Construit (Slice 04)** : les capacités locales (§ 10 : liste blanche `memory_search`, exécution par `CoreToolRouter`, une tâche par action) et leur journal (§ 11), éprouvés contre un vrai Displayer. **Construit (Slice 05)** : ligne de commande (§ 1), containment (§ 3, `jarvis/runtime/assistant_containment.py`), relais `/api/status` et interface (§ 8, `jarvis/runtime/assistant_status.py`, `control_center_assistant.js`), lanceur Desktop (§ 9), exploitation (§ 14). **Slice 06** : route Back Brain de Core refusée (§ 3), PA relu après un changement sur la page Home (§ 4) ; **[éprouvé] de bout en bout** (2026-11-27, vrai Displayer, Jarvis lancé par `launch`, modèle du PA scripté côté serveur) : tour écrit et tour vocal (§ 5), identité du PA (§ 4), capacité locale (§ 10), panne et reprise (§ 4), état publié (§ 8), lancement, focus, arrêt (§ 9), mode local inchangé (§ 1). Le tour avec un VRAI modèle reste dû (compte fournisseur à décider par l'Humain). |
 
-Vocabulaire : **Maestro** est le futur nom du produit et le nom de l'interface côté Symphonia ; le code et le dépôt
-restent **Jarvis** en V1 (`client.name = "jarvis"`). Le mot de réveil « Hey Jarvis » reste.
+Vocabulaire : **Maestro** est le nom du produit (décision PM-D8 du 2026-11-28) et le nom de l'interface côté
+Symphonia ; **Jarvis** reste le nom de code du dépôt et du client (`client.name = "jarvis"`).
+
+**Règle du nom (PM-D8)** — dans tous les modes, mode local compris :
+
+- **change** : tout texte qu'une personne voit ou entend nomme le produit « Maestro » — titre de la page, en-tête et
+  marque des Réglages (« MAESTRO » là où la marque est en capitales par son littéral), roue, puces et bandeaux,
+  fenêtre de préparation et « Quitter Maestro », messages et erreurs du Control Center, notifications et boîtes de
+  message du lanceur, textes de l'installeur (nom affiché, pas le chemin), transcription lisible, messages d'erreur
+  qu'une capacité locale renvoie au PA (§ 10) ;
+- **reste** : le paquet Python `jarvis` et `python -m jarvis …`, les options de ligne de commande, les variables
+  `JARVIS_*`, les noms de fichiers et de dossiers (`Documents\Jarvis`, `%LOCALAPPDATA%\CIRCOE\Jarvis`,
+  `Jarvis.app`, le raccourci `JARVIS.lnk`), les champs d'état du lanceur, le préfixe `jarvis-launch:` et la ligne
+  `Jarvis: …` de la ligne de commande (§ 1), les codes du journal, les chemins d'API, l'en-tête `X-Jarvis-Error-Code`,
+  le nom de code du fil `client.name = "jarvis"`, et le mot de réveil « Hey Jarvis » avec son libellé et les phrases
+  qui disent de le prononcer ;
+- **hors périmètre** : le persona du cerveau local (« Tu es JARVIS… ») et les consignes que lisent ses modèles et
+  sous-agents ; les versions publiées et immuables (prefabs de base `jarvis.*` v1, scénarios officiels du Test Lab).
 
 ## 1. Choisir le mode (PM-D6)
 
@@ -315,9 +331,10 @@ Construit (Slice 05) ; **[éprouvé, Slice 06]** `ready` (nom du PA dans les bul
   | `connecting` / `reconnecting` | ambre, calme : « CONNEXION À SYMPHONIA » / « RECONNEXION À SYMPHONIA », ce qui se passe, depuis combien de temps |
   | `ready`, mode local, Core injoignable | aucune puce |
 
-  Le nom du PA (`pa.display_name`) remplace « Jarvis » là où la page nommait déjà l'assistant : bulles du Chat et
-  ligne « Agent » du sous-menu JARVIS de la roue (« Agent : Alfred · prêt », « inaccessible · mode dégradé »). Le code,
-  le titre de la page et le mot de réveil restent Jarvis (D07). Texte jamais tronqué (repli sur plusieurs lignes).
+  Le nom du PA (`pa.display_name`) remplace « Maestro » là où la page nommait déjà l'assistant : bulles du Chat et
+  ligne « Agent » du sous-menu Maestro de la roue (« Agent : Alfred · prêt », « inaccessible · mode dégradé ») ; sans
+  nom de PA (avant le premier battement, mode local), la page dit « Maestro » (PM-D8). Le code reste `jarvis` et le
+  mot de réveil « Hey Jarvis ». Texte jamais tronqué (repli sur plusieurs lignes).
 
 ## 9. Lancement, focus, amorçage — Desktop
 
@@ -327,7 +344,7 @@ Point d'entrée : **`launch`** (`jarvis/runtime/product_launcher.py`), le seul q
 (`reopen_running`). **Construit (Slice 05)** ; preuve : `tests/unit/test_product_launcher_assistant.py`. **[éprouvé,
 Slice 06]** depuis le checkout de développement (Linux) : premier lancement `running` + `ready` en 16 s ; second
 lancement, même mode et même origine, sortie **0** en 0,5 s (lien déposé, page non rouverte : `JARVIS_OPEN_BROWSER=0`) ;
-« Quitter JARVIS » (`POST /api/product/quit`) sortie **0**, `launcher.json`, `--state-file`, jeton de Core et boîte de
+« Quitter Maestro » (`POST /api/product/quit`) sortie **0**, `launcher.json`, `--state-file`, jeton de Core et boîte de
 dépôt effacés, Maestro Session fermée côté serveur ; mode local depuis un checkout : sortie **1** `not_installed_product`
 (inchangé).
 
@@ -405,7 +422,7 @@ Précisions de la construction (Slice 05) :
 
 | Code | Sens |
 | --- | --- |
-| 0 | instance déjà ouverte dans le même mode (page rouverte) ; ou arrêt propre après « Quitter JARVIS » |
+| 0 | instance déjà ouverte dans le même mode (page rouverte) ; ou arrêt propre après « Quitter Maestro » |
 | 1 | échec du lancement (enfant impossible, Core pas prêt dans le délai…) |
 | 2 | configuration refusée (mode, URL, admission) |
 | 3 | `ports_in_use` |
@@ -426,6 +443,9 @@ effacé à l'arrêt. `schema: "jarvis.launcher-state"`, **`schema_version: 2`** 
 | `phase` | `starting` (avant Core et Control Center prêts) \| `running` \| `stopping` |
 | `assistant` | le bloc du § 8, relu de Core `/v1/health` par la boucle de veille (au plus toutes les 2 s) ; `{"mode": "local"}` d'emblée en mode local ; `null` en mode assistant tant que Core n'a pas répondu ; un corps illisible garde le dernier bloc publié |
 | `assistant_mode` | **ajout de la construction** : `{"mode": "local" \| "symphonia", "symphonia_origin": <origine> \| null}`, le mode **configuré** du lanceur (ce que ses enfants ont reçu) ; lu par une seconde invocation (§ 9.2 point 4) même avant que Core ait publié son bloc |
+
+`ui_url` (`http://127.0.0.1:<port de l'interface>/`, déjà en version 1) est l'adresse du Control Center : Desktop la
+charge dans sa propre fenêtre (Electron) et n'ouvre jamais de navigateur (`JARVIS_OPEN_BROWSER=0`, PM-D8).
 
 `launcher.json` est publié dès `phase: starting` (avant Core). Un `--state-file` dont la **première** écriture échoue
 arrête le lancement (**1** `state_file_unwritable` : Desktop n'aurait aucun moyen de savoir que Jarvis tourne) ; une

@@ -36,7 +36,7 @@ d'onglet « Brains » : un cerveau se configure dans sa fenêtre flottante.
 
 Depuis la Slice 07 de refonte-ui-settings, la catégorie s'ouvre **en page pleine** (`page` au registre,
 [`settings-shell.md`](settings-shell.md) § 1 bis), comme la maquette 02 : × en haut à gauche, fil d'Ariane
-« JARVIS › Paramètres », grand titre, phrase, puis les deux onglets en onglets de page (`.set-tab`, pictogramme +
+« Maestro › Paramètres », grand titre, phrase, puis les deux onglets en onglets de page (`.set-tab`, pictogramme +
 libellé), sans rail des catégories. Pas d'avatar en haut à droite : aucune donnée de profil réelle ici.
 
 | Section | Contenu | Enregistrement |

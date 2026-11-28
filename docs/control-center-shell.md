@@ -61,7 +61,7 @@ wheel/dossier refactor), so neither skin styles it.
 | --- | --- | --- |
 | `top-left` | `.dock` (global launcher, Slice 08: one row of 34 px buttons — four since the wheel/dossier refactor Slice 04 folded Réglages into « Plus d’outils » —, the « Plus d’outils » popover under it, left-aligned; moved here from the top-right on 2026-10-29; see [Global launcher](#global-launcher-dock)) | page |
 | `top-right` | since 2026-10-29 the GPT-Live chip `.live-banner`, only while a session is open (in Symphonia assistant mode the same place holds the Symphonia connection chip `#assistantBanner` while connecting, reconnecting or degraded — never both: the voice opens no Live session in that mode), and under it the recording indicators `#recIndicators` (red `REC` for the screen, audio cue), only while Core lists an open capture — see [capture.md](capture.md) › *Interface*; both stop left of the open right bands (`--shell-rails-open-w`) and of an open side panel; empty at rest | `control_center_capture_wheel.js`, page |
-| `left-edge` | `#toolWheel` anchor and orbital tool wheel (Slice 02; live by default since Slice 04; five categories since the wheel/dossier refactor Slice 03: JARVIS, Sélection, Dossier, Capture, Paramètres); `#barehandsHud`, `#barehandsPalette` hosts stay declared but hidden while the wheel is visible (Slice 03) | their modules |
+| `left-edge` | `#toolWheel` anchor and orbital tool wheel (Slice 02; live by default since Slice 04; five categories since the wheel/dossier refactor Slice 03: Maestro (code slot `jarvis`, PM-D8), Sélection, Dossier, Capture, Paramètres); `#barehandsHud`, `#barehandsPalette` hosts stay declared but hidden while the wheel is visible (Slice 03) | their modules |
 | `left-low` | `#screenshotPreview` (Slice 05): preview of the last successful screenshot, right of the wheel anchor, its bottom 172 px above the page bottom so it clears the bottom-left context zone (Board card and scene notes stacked up to 162 px) | `control_center_screenshot_preview.js` |
 | `bottom-left` | Board card `#boardsHud` (its panel `#boardsPanel` opens above it, see [Board card](#board-card-boardshud)), `.sc-status` notes of the scene | `control_center_boards.js`, scene |
 | `bottom-centre` | status centre `#statusCentre` (Slice 06): `#bgPills` (the recording indicators moved top-left in the wheel/dossier refactor Slice 04), see [Status centre](#status-centre-statuscentre); `#boardDropTray` above it | page, `control_center_board_drop.js` |
@@ -258,7 +258,7 @@ override native dialog inertness.
 | 55 | `#dossierView` | `control_center.html` | `.dsr` | full-screen Dossier of the Board (wheel/dossier refactor Slice 07): one full-screen view among the others; below `.overlay`, toasts and the page confirmation; Variantes (9000) covers it, so it never opens while the Studio is shown ([Dossier](#dossier-full-screen-view-dossierview)) |
 | 58 | `#boardsPanel` | `control_center.html` | `#boardsPanel` | Board chooser: a full-screen blurred veil over the whole page (Board picker redesign, 2026-10-19), opened from the bottom-left Board card; above the status centre (40) and the full-screen views (55) it never opens with, below `.overlay`, the toasts that report its actions and the page confirmation (archive, new session). Exclusive with the open wheel (37) since wheel/dossier Slice 03 |
 | 60 | `.overlay` | `control_center.html` | `.overlay` | settings and modal overlays; the screenshot lightbox `#screenshotLightbox` and annotation editor `#screenshotAnnotate` (Slice 05) take the class, no rank of their own |
-| 62 | `#jvReadiness` | `control_center_product_readiness.js` | `#${HOST_ID}` | « Préparation de JARVIS » (presentation-edition-v1 Slice 07, [product-install.md](product-install.md)): first-run and repair window of the product edition, over the settings overlay it can be opened from, below the toasts that report its actions and the page confirmation |
+| 62 | `#jvReadiness` | `control_center_product_readiness.js` | `#${HOST_ID}` | « Préparation de Maestro » (presentation-edition-v1 Slice 07, [product-install.md](product-install.md)): first-run and repair window of the product edition, over the settings overlay it can be opened from, below the toasts that report its actions and the page confirmation |
 | 63 | `#jvSupport` | `control_center_support_report.js` | `#${HOST_ID}` | « Signaler un problème » (presentation-edition-v1-2 Slice 07, [support-report.md](support-report.md)): problem-report dialog, opened from the errors view and from the readiness window footer (which it replaces), so above both; below the toasts and the page confirmation |
 | 70 | `.toasts` | `control_center.html` | `.toasts` | toasts |
 | 75 | `.bgpop` | `control_center.html` | `.bgpop` | background pill popover |
@@ -577,7 +577,7 @@ moved to the **top-left** zone in Slice 04 of the same refactor
 *Interface*): the row now holds the background pills only. When a status
 beat fails, the pills keep their last counts but say they are unconfirmed
 (`#bgPills[data-unconfirmed]`: dashed, dimmed, each accessible name ends with
-« compte non confirmé : Jarvis ne répond pas »), until the next beat that
+« compte non confirmé : Maestro ne répond pas »), until the next beat that
 succeeds (Slice 08, `test_status_centre_browser.py::test_a_lost_status_says_the_pill_counts_are_unconfirmed`).
 
 **Place.** `#statusCentre` (`.status-centre`) is a **layout only**: one row,
@@ -782,7 +782,7 @@ on its own host.
    highlighted category (`#toolWheelLabel`: its name, then the state its
    action projects, e.g. « SÉLECTION / Souris »);
 2. the **category band**, from the core to the rim: exactly five categories in
-   this locked order — **JARVIS, Sélection, Dossier, Capture, Paramètres**
+   this locked order — **Maestro, Sélection, Dossier, Capture, Paramètres**
    (`JarvisToolWheel.SLOTS`, ids `jarvis`, `selection`, `dossier`, `capture`,
    `settings`). No filler and none of `boards`, `fichiers`, `recherche`,
    `outils`, `vidéo`, `screenshot`, `audio` at this level. They share 170°
@@ -808,7 +808,7 @@ long list tightens to 40 px, nine rows fit) are stacked around the height of
 the parent sector and kept within the wheel's height, each row's left edge
 following the arc; the inner edge facing the parent sector is lit
 (`.tw-sub-link`), so the panel reads as attached to its sector. A small
-uppercase heading names the tree (`SLOTS[].heading`: « État de Jarvis »,
+uppercase heading names the tree (`SLOTS[].heading`: « État de Maestro »,
 « Sélection », « Dossier du Board », « Capture », « Paramètres »; at the
 second level, the parent entry's label). Activating another category
 **replaces** the open submenu (the module mounts exactly one `.tw-sub`, and
@@ -834,7 +834,7 @@ category does comes from its registrant.
 
 | Category | Registrant | Tree today |
 | --- | --- | --- |
-| JARVIS | `control_center_jarvis_wheel.js` (Slice 04) | status rows Voix, touche d'éveil, Agent; actions Sous-agents, Réglages de la voix — see *JARVIS and Paramètres* below |
+| Maestro (slot `jarvis`) | `control_center_jarvis_wheel.js` (Slice 04) | status rows Voix, touche d'éveil, Agent; actions Sous-agents, Réglages de la voix — see *JARVIS and Paramètres* below |
 | Sélection | `control_center_input_arbitration.js` (method rows) + `JarvisScene.selectionMenu` (Slice 06, action rows) | Souris / Bare Hands (then Bare Hands › tools, Veille, Aide, Diagnostic, Calibration); then the selection: a count, Ranger dans le Dossier, Masquer, Masqués (N) ›, Changer la forme ›, Retirer du Board… — or « Aucun objet sélectionné » and the hidden row — see *Selection actions* below |
 | Dossier | `control_center_dossier.js` (Slice 07) | **no tree**: a click opens the displayed Board's Dossier directly (same path as « Ouvrir le Dossier », `dossier.wheel_open`); refused with a toast and its reason when the Board is unknown (status lost) or Variantes covers the screen — see [Dossier full-screen view](#dossier-full-screen-view-dossierview) |
 | Capture | `control_center_capture_wheel.js` | Capture d'écran, Enregistrer l'écran, Enregistrer l'audio, each with its second level (stop list, then Core's real targets); live while open (`refresh`) — [capture.md](capture.md) › *Interface* |
@@ -1281,7 +1281,7 @@ agent capability manifest is unchanged. Contract, deep link `#settings/<target>`
 | Réglages › Plugins & MCP › Plugins MCP | developer section | hidden; the category reads « Connexions » (Fournisseurs stays) |
 | Rail card menu « Remotion Studio… » and the engine name « Remotion » on cards | developer | hidden (a Slidecar presentation still says « Slidecar ») |
 | Variantes: « Remotion Studio », its state line (master line, « Cette scène seule dans Remotion Studio », publish / revert); the editor's source line (Slice 09, I-006) | developer | hidden; « Modifier » and « Exporter la vidéo » stay |
-| Board card, Board panel, wheel (JARVIS, Sélection, Dossier, Capture, Paramètres), chat, rail, status centre, Variantes | product | shown |
+| Board card, Board panel, wheel (Maestro, Sélection, Dossier, Capture, Paramètres), chat, rail, status centre, Variantes | product | shown |
 
 A Settings target that the edition hides (`openSettingsTab('prompts')`, an internal link) opens the first shown
 category, never an empty page (journal `edition.settings_target_hidden`); `ui_tab_next` / `ui_tab_prev` cycle the shown
@@ -1289,10 +1289,10 @@ categories only.
 
 **Board creation** ([boards.md](boards.md) › *Product edition*). The kind screen keeps three orbs: the available kind
 is a normal radio; an unavailable kind is `aria-disabled`, dimmed with a dashed ring, tagged « Bientôt disponible »
-(neutral, not a warning) and described « Réunion : bientôt disponible. Cette édition de Jarvis crée des Boards
+(neutral, not a warning) and described « Réunion : bientôt disponible. Cette édition de Maestro crée des Boards
 Présentation. »; choosing it says that sentence and sends **no request**. A line under the orbs says « Cette édition
 crée des Boards Présentation. Assistant et Réunion arrivent bientôt. ». While Core has not answered, every orb is
-`aria-disabled` and the line counts the seconds (« Lecture des types de Board auprès de Jarvis… 3 s »); a failed read
+`aria-disabled` and the line counts the seconds (« Lecture des types de Board auprès de Maestro… 3 s »); a failed read
 says its real cause and offers « Réessayer ». The edition's line always wins over the answer to a click: choosing a
 kind that is not read yet re-says the cause (or the wait) and never replaces it with a wait, and the sentence of an
 unavailable kind lasts only until the edition's state changes (a new read, a recovery, « Réessayer »). While the read

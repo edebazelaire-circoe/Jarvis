@@ -2454,7 +2454,7 @@ ne prouve pas est à regarder une fois, sur un vrai poste, dans une instance iso
 5. **Arrêt brutal** : pendant un détour, tuer Core (`taskkill` de CE processus seulement, jamais le Jarvis vivant), le relancer : au démarrage, la ligne
    `core.presentation_studio.playback_reclaimed` dit combien d'objets ont été repris et la scène n'a plus ni fenêtre de stage ni fenêtre annexe ; le fichier
    `state/presentation-studio-stage-ledger.json` a disparu.
-6. **Mode** : « Jarvis présente » passe le mode en SIMPLE pendant la lecture et le rétablit à l'arrêt (le mode du type du Board) ; basculer de Board pendant
+6. **Mode** : « Maestro présente » passe le mode en SIMPLE pendant la lecture et le rétablit à l'arrêt (le mode du type du Board) ; basculer de Board pendant
    la lecture l'arrête (« le mode a changé avec le Board actif ») sans le remettre de force ; le type du Board n'a pas bougé.
 7. **Cues** (pile vocale OpenAI seulement, sinon l'écoute d'ambiance est sourde) : dire la phrase de la cue suivante déclenche l'élément, le dire deux fois
    ne le déclenche qu'une fois (suiveur : Slice 13). Noter la pile utilisée. Recette complète : *Suivi des cues à la voix* ci-dessous.
@@ -2532,7 +2532,7 @@ Vérification humaine (une fois, instance isolée : ports et `JARVIS_DATA_ROOT` 
 
 ### Scène Remotion conduite par la partition (Remotion Slice 12) : vérification humaine
 
-> **Bande retirée (native-studio-playback-fix Slice 09).** La bande flottante « Vous présentez » / « Jarvis présente » n'existe plus : ce que
+> **Bande retirée (native-studio-playback-fix Slice 09).** La bande flottante « Vous présentez » / « Maestro présente » n'existe plus : ce que
 > les étapes ci-dessous lisent ou pressent « dans la bande » se lit dans la **bande du présentateur, sous l'image de Variantes**, et se commande
 > par le transport de Variantes (« Lire » / « Pause », « Suivant », « Arrêter ») et ses touches. Une lecture se joue dans Variantes :
 > *Une présentation dans Variantes* ci-dessus. Le reste de la recette (ce qu'il faut entendre et voir) est inchangé.
@@ -2543,7 +2543,7 @@ faux rapport de position) :
 `python scripts/remotion_player_harness.py --runtime-dir <racine>/local_capabilities/remotion/runtime --evidence <dossier> --test tests/unit/test_remotion_timeline_realpage_browser.py --slice 12 --report real-timeline.json`.
 Jamais sur le Jarvis vivant. À regarder une fois sur un vrai poste (ancres posées avec `at_ms` sur la scène) :
 
-1. **Suivre la parole** : lancer « Jarvis présente » sur une présentation dont une scène Remotion a des ancres ; à chaque ancre révélée l'animation repart de
+1. **Suivre la parole** : lancer « Maestro présente » sur une présentation dont une scène Remotion a des ancres ; à chaque ancre révélée l'animation repart de
    son repère et s'arrête seule avant le suivant. Noter si le décalage (jusqu'à ~0,5 s, la bande lit Core toutes les 500 ms) est acceptable avec la voix.
 2. **Cue vocale** : dire la phrase d'une cue armée : la scène passe au segment suivant en même temps que la présentation (la cue vient du suiveur, jamais de la scène).
 3. **Pause / reprise** : Pause (bande ou clavier) fige l'image ; Reprise continue là où elle était, sans repartir du repère.
@@ -2604,7 +2604,7 @@ ni issue sont des défauts à signaler avec les lignes `[studio-inspector]` de l
 
 ### Présentation par Jarvis (studio, Slice 14) : vérification humaine
 
-> **Bande retirée (native-studio-playback-fix Slice 09).** La bande flottante « Vous présentez » / « Jarvis présente » n'existe plus : ce que
+> **Bande retirée (native-studio-playback-fix Slice 09).** La bande flottante « Vous présentez » / « Maestro présente » n'existe plus : ce que
 > les étapes ci-dessous lisent ou pressent « dans la bande » se lit dans la **bande du présentateur, sous l'image de Variantes**, et se commande
 > par le transport de Variantes (« Lire » / « Pause », « Suivant », « Arrêter ») et ses touches. Une lecture se joue dans Variantes :
 > *Une présentation dans Variantes* ci-dessus. Le reste de la recette (ce qu'il faut entendre et voir) est inchangé.
@@ -2614,9 +2614,9 @@ fausse pile vocale et une horloge simulée, la VRAIE pile de parole (`SpeechSche
 factice, un Core réel et la page réelle dans un vrai Chrome sans tête. **Rien n'a été dit sur une vraie voix** : l'audible est à vérifier par vous, dans une instance
 isolée (`JARVIS_DATA_ROOT` à part, jamais le Jarvis vivant), avec un casque ou des haut-parleurs et un micro réels :
 
-1. **Une ligne dite** : préparer une présentation dont les éléments « Jarvis » portent un `text` court, lancer « Jarvis présente » (le clic ou la voix, demande
-   explicite). La bande dit « Jarvis présente », le mode passe en SIMPLE (rétabli à l'arrêt), la voix dit la ligne **telle qu'écrite** (pas reformulée), la bande
-   affiche « Jarvis parle » pendant la ligne, puis l'élément suivant démarre tout seul après la fin de la ligne. Un élément « silence » ne dit rien et dure sa
+1. **Une ligne dite** : préparer une présentation dont les éléments « Maestro » portent un `text` court, lancer « Maestro présente » (le clic ou la voix, demande
+   explicite). La bande dit « Maestro présente », le mode passe en SIMPLE (rétabli à l'arrêt), la voix dit la ligne **telle qu'écrite** (pas reformulée), la bande
+   affiche « Maestro parle » pendant la ligne, puis l'élément suivant démarre tout seul après la fin de la ligne. Un élément « silence » ne dit rien et dure sa
    cible. Un élément « vous » (note) : Jarvis se tait et attend votre « Suivant ».
 2. **Une séquence verrouillée** (et la fenêtre « démarrage ») : arriver à un élément qui héberge une séquence avec une première étape parlée. La bande dit « attente du début de la parole »,
    puis la séquence démarre **quand la voix a commencé à générer les premiers mots** ; les étapes visuelles arrivent à leurs décalages (regarder le chronomètre de la bande
@@ -2630,7 +2630,7 @@ isolée (`JARVIS_DATA_ROOT` à part, jamais le Jarvis vivant), avec un casque ou
 4. **Séquence interrompue** : interrompre pendant une séquence `pause_resume` (la pause prend effet à la frontière de l'étape, les décalages restants sont
    conservés au « Continuer ») ; avec `abort_to_recovery`, « Continuer » ramène au point de reprise déclaré.
 5. **Échecs visibles** : (a) débrancher le micro/la voix ou couper Voice, lancer une ligne : au bout de 10 s la bande dit pourquoi (« La voix n'a pas commencé la
-   ligne à temps ») et propose « Continuer » ; (b) redémarrer Core juste avant de lancer : « Jarvis n'a pas pu prendre la ligne » (aucune conversation en cours) ;
+   ligne à temps ») et propose « Continuer » ; (b) redémarrer Core juste avant de lancer : « Maestro n'a pas pu prendre la ligne » (aucune conversation en cours) ;
    (c) dans l'instance isolée, basculer vers un Board Présentation pendant la lecture : la lecture s'arrête (« le mode a changé avec le Board actif ») et Jarvis ne dit plus rien.
 6. **Fin et arrêt** : à la dernière ligne la lecture s'arrête d'elle-même (`last_run.reason: completed`), le mode précédent est rétabli ; « Arrêter » coupe tout
    (une ligne déjà partie finit ou est coupée par votre voix) et rétablit le mode ; Core tué au milieu : au redémarrage le mode est celui du Board, jamais le
@@ -2641,7 +2641,7 @@ Noter la pile vocale utilisée (OpenAI Realtime, GPT-Live, autre) et la latence 
 
 ### Suivi des cues à la voix (studio, Slice 13) : vérification humaine
 
-> **Bande retirée (native-studio-playback-fix Slice 09).** La bande flottante « Vous présentez » / « Jarvis présente » n'existe plus : ce que
+> **Bande retirée (native-studio-playback-fix Slice 09).** La bande flottante « Vous présentez » / « Maestro présente » n'existe plus : ce que
 > les étapes ci-dessous lisent ou pressent « dans la bande » se lit dans la **bande du présentateur, sous l'image de Variantes**, et se commande
 > par le transport de Variantes (« Lire » / « Pause », « Suivant », « Arrêter ») et ses touches. Une lecture se joue dans Variantes :
 > *Une présentation dans Variantes* ci-dessus. Le reste de la recette (ce qu'il faut entendre et voir) est inchangé.
@@ -4017,11 +4017,11 @@ accès et leurs connexions ; l'écran n'en garde rien.
 
 | Ce que l'on voit | Cause | Que faire |
 | --- | --- | --- |
-| « Cœur de JARVIS injoignable » · `core_unreachable · HTTP 503` | Core arrêté ou jeton relu en échec | relancer Core, puis « Réessayer » ; l'onglet interne reste utilisable |
+| « Cœur de Maestro injoignable » · `core_unreachable · HTTP 503` | Core arrêté ou jeton relu en échec | relancer Core, puis « Réessayer » ; l'onglet interne reste utilisable |
 | « Adresse interdite » · `mcp_endpoint_forbidden` | adresse privée ou locale | une adresse publique `https` |
 | « Nouvelle autorisation nécessaire » · `mcp_plugin_reauthorization_required` (accès `expired`) | jeton expiré sans rafraîchissement (Circuit Toolbox n'en délivre pas), ou refusé | « Reconnecter » : une nouvelle autorisation OAuth ; pour un Bearer/en-tête, « Saisir un jeton » |
 | « Coffre de secrets indisponible » · `mcp_vault_unavailable` | pas de DPAPI sur ce poste | seuls les plugins sans authentification fonctionnent |
-| « Erreur interne de JARVIS » · `mcp_plugin_internal_error` | défaut local de la connexion | lire `mcp.plugin.owner_crashed` dans la trace de Core |
+| « Erreur interne de Maestro » · `mcp_plugin_internal_error` | défaut local de la connexion | lire `mcp.plugin.owner_crashed` dans la trace de Core |
 | « Autorisation non reçue » · `mcp_oauth_timeout` (accès `failed`, connexion `error`) | aucun retour du navigateur en 5 min (onglet fermé, consentement jamais donné) | « Relancer l’autorisation » ; jamais de formulaire de jeton : ce n'est pas un refus |
 | « Autorisation interrompue » · `mcp_remote_timeout` après l'ouverture de la page | le serveur n'a pas répondu à temps après le consentement | « Relancer l’autorisation » |
 
@@ -5590,7 +5590,7 @@ Tout est dans `runtime/trace.jsonl`. Les natures qui comptent :
 | `kind` | Ce que ça dit |
 | --- | --- |
 | `presentation.runtime.entered` / `.left` | la séance s'est ouverte / fermée, avec le compte de flux d'entrée |
-| `presentation.runtime.entry_failed` | **PRESENTATION n'a pas pris le micro.** JARVIS reste adressable, mais n'écoute pas la salle |
+| `presentation.runtime.entry_failed` | **PRESENTATION n'a pas pris le micro.** Maestro reste adressable, mais n'écoute pas la salle |
 | `presentation.runtime.diagnostics` | le relevé périodique (30 s) : file, arriéré, travaux en vol, latence du déclencheur |
 | `presentation.runtime.reclaimed` | des objets d'une séance précédente ont été archivés au démarrage |
 | `presentation.audio.started` / `.device_lost` | la capture partagée |

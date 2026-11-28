@@ -177,7 +177,7 @@ Les libellés sont des mots de produit : ni « MCP », ni « plugin », ni code.
                  "requirement": "optional", "integration": "native",
                  "categories": ["documents.search", "documents.read", "documents.export"],
                  "state": "not_configured", "state_label": "À configurer", "action": "configure",
-                 "detail": "Aucun compte Google Drive n'est relié à JARVIS.",
+                 "detail": "Aucun compte Google Drive n'est relié à Maestro.",
                  "contract_doc": "docs/product-connectors.md#google-drive", "open_question": null}, "…"],
  "external_tools": {"read": "allow", "write": "confirm", "destructive": "deny"},
  "untrusted_content_framed": true, "google_scopes": "minimal", "local_secrets_sealed": true}

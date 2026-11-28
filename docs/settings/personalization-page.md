@@ -92,7 +92,7 @@ SQLite ni migration).
 - Choisir recopie l'instantané du profil choisi dans les réglages, après avoir recopié les réglages en vigueur dans
   le profil quitté ; `voice_restart: true` si la voix change. Créer part des réglages en vigueur et rend le profil
   actif. Le profil actif ne se supprime pas. Au plus 12 profils, noms de 1 à 40 caractères, uniques.
-- Sans bloc : un profil implicite « Jarvis Classique » ; lire n'écrit rien. Bloc abîmé : lecture tolérante.
+- Sans bloc : un profil implicite « Maestro Classique » ; lire n'écrit rien. Bloc abîmé : lecture tolérante.
 - Refus : 400 et code stable dans `X-Jarvis-Error-Code` (`personalization_profile_unknown`, `_invalid_name`,
   `_duplicate`, `_limit`, `_invalid_accent`, `_active`, `_invalid_action`).
 - Panneau flottant `.set-float` (`role=dialog`, ouvert par `openFloat`) au clic sur le profil actif, au-dessus de la

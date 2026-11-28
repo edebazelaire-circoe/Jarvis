@@ -198,7 +198,7 @@ Une catégorie ou une section se déclare **surface de développement** là où 
 `mcp_plugins` de Plugins & MCP). Une section hérite du `developer` de sa catégorie. Valeurs permises : `product`
 (défaut) et `developer` ; toute autre est refusée (`settings_section_invalid`). Une catégorie peut porter `product`
 (`{label, description}`) : le libellé montré quand ces surfaces sont cachées (`connections` → « Connexions »,
-« Comptes et services que Jarvis peut utiliser. »).
+« Comptes et services que Maestro peut utiliser. »).
 
 - `categoriesFor(options)`, `shellNavigation(registry, options)`, `cycleCategory(id, step, options)` : avec
   `options.developerSurfaces === 'hidden'`, les catégories et sections `developer` sortent ; sans option, les six

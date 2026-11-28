@@ -20,7 +20,7 @@
 Sans cible, les Réglages s'ouvrent sur un **hub** : `#overlay` › `section#settingsHub` (role=dialog aria-modal,
 nommé par son titre), au-dessus de JARVIS légèrement flouté et assombri (`.overlay[data-view=hub]` ; voile et flou
 allégés le 25/10 pour que la scène se devine derrière). En tête : une grande icône d'engrenage
-(`#settingsHubIcon`, `SETTINGS_ICON.settings`, même trait que les cartes), « JARVIS », le titre « Paramètres », un
+(`#settingsHubIcon`, `SETTINGS_ICON.settings`, même trait que les cartes), « MAESTRO » (capitales du littéral, PM-D8), le titre « Paramètres », un
 filet ; plus de phrase d'introduction (retirée le 25/10, avec son `aria-describedby`). Un bouton × en haut à gauche
 (`#settingsHubClose`), seul chrome du hub. L'en-tête et la grille forment un bloc centré verticalement. Au centre,
 six cartes `button.set-hub-card [data-hub-category]` de mêmes dimensions (3 × 2, puis 2 colonnes sous 1100 px, une
@@ -84,7 +84,7 @@ emplacement, même brouillon ; seule la présentation change.
 #settingsShell[data-layout=page]   (aria-labelledby = #settingsCategoryTitle)
 ├─ #closeModal (×) · #settingsBack (←)  ronds, fixes en haut à gauche : le seul chrome qui ne défile pas
 └─ main#settingsMain               LA zone qui défile (en-tête compris, jamais en largeur) ; centrée à --set-view-max
-   ├─ .set-head › #settingsIntro › .set-page-intro : p.set-crumb « JARVIS › Paramètres » (texte)
+   ├─ .set-head › #settingsIntro › .set-page-intro : p.set-crumb « Maestro › Paramètres » (texte, capitales par CSS)
    │     · .set-title-row (span.set-title-icon = icône de la carte du hub, `settingsIcon`) + h2.set-title#settingsCategoryTitle
    │     · p.set-lead (`page.lead`) · .set-rule
    ├─ nav#modalTabs role=tablist : onglets de page button.set-tab [data-section] (pictogramme + libellé)
