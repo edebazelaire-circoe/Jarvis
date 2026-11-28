@@ -454,7 +454,7 @@ def test_a_jarvis_order_after_a_board_switch_never_drops_an_unsaved_edit(tmp_pat
     assert receipt["body"]["state"] == "refused" and receipt["body"]["code"] == "edit_in_progress", receipt
     assert r["after"]["boardId"] == A and "Projet Atlas" in r["head"]
     assert r["draft"].endswith("Ajout de Clarice."), "the draft is intact"
-    assert "Jarvis voulait ouvrir" in r["notice"] and "arbitrages" in r["notice"], r["notice"]
+    assert "Maestro voulait ouvrir" in r["notice"] and "arbitrages" in r["notice"], r["notice"]
     assert not [c for c in step["calls"] if "/memory/write" in c]
     _no_errors(step)
 

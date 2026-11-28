@@ -195,7 +195,7 @@ def test_retry_reuses_client_upload_id(tmp_path):
     states = [x["state"] for x in reads["r"]["files"]]
     assert states[0].startswith("Control Center injoignable.") and "sans doublon" in states[0]
     assert states[1] == "Envoi coupé avant la fin." and "sans doublon" not in states[1]
-    assert states[2].startswith("Jarvis Core ne répond pas.") and "sans doublon" in states[2]
+    assert states[2].startswith("Maestro Core ne répond pas.") and "sans doublon" in states[2]
     assert all(x["act"] == "Réessayer" for x in reads["r"]["files"])
     assert reads["until:ready"] is True
     by_name: dict[str, list] = {}

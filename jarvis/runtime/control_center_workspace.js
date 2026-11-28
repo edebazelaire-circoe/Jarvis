@@ -1466,7 +1466,7 @@ const JarvisWorkspaceCore=(function(){
       outcome=`<div class="notice ok" role="status">${esc(r.already_exported?`Déjà dans ${where} : rien n’a été recopié.`
         :`Copie enregistrée : ${where}${r.renamed?' (le nom était pris : numéroté, rien n’a été écrasé)':''}.`)}</div>`;
     }else if(c&&c.status==='error')outcome=`<div class="notice bad wsp-error" role="alert">${esc(c.text)} <code>${esc(c.code)}</code></div>`;
-    return ` ${btn('artifact-save-copy',{id:render.artifact_id},esc(COPY_LABEL),{title:'Copie ce fichier dans votre dossier Documents (le fichier interne de Jarvis ne bouge pas)'})}${outcome}`;
+    return ` ${btn('artifact-save-copy',{id:render.artifact_id},esc(COPY_LABEL),{title:'Copie ce fichier dans votre dossier Documents (le fichier interne de Maestro ne bouge pas)'})}${outcome}`;
   }
   function renderRowHtml(render,boardId,copies){
     const here=list(render.board_ids).includes(boardId);

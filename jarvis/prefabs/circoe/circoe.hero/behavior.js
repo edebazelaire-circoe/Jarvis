@@ -214,7 +214,7 @@ function render(context) {
 
 $('hr-action').addEventListener('click', function () {
   if (!actionOn) return;
-  try { jarvis.emit('hero_action', {label: $('hr-action-t').textContent}); } catch (_e) { say('Jarvis a refusé l’action.'); }
+  try { jarvis.emit('hero_action', {label: $('hr-action-t').textContent}); } catch (_e) { say('Maestro a refusé l’action.'); }
 });
 jarvis.on('event_result', function (r) {
   if (!r || r.name !== 'hero_action') return;

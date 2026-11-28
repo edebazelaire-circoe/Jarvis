@@ -37,7 +37,7 @@
   const QUEUE_MAX=4;
   const LINK_LOST_AFTER=2;
 
-  const ROLE_LABEL=Object.freeze({user_presenter:'Vous présentez',jarvis_presenter:'Jarvis présente',rehearsal:'Répétition'});
+  const ROLE_LABEL=Object.freeze({user_presenter:'Vous présentez',jarvis_presenter:'Maestro présente',rehearsal:'Répétition'});
   const PHASE_LABEL=Object.freeze({playing:'En cours',paused:'En pause',detour:'Détour',resuming:'Reprise…',ended:'Terminé',stopped:'Arrêtée'});
   /* Les refus de la machine (codes stables de Core), dits à l'humain. */
   const REFUSALS=Object.freeze({
@@ -68,7 +68,7 @@
     stage_timeout:'La scène n\'a pas pu s\'afficher à temps : la lecture est en pause. « Reprendre » réessaie, « Arrêter » arrête.',
     stage_preempted:'L\'affichage de la scène a été interrompu par l\'arrêt.',
     /* Jarvis présente (Slice 14) : pourquoi la voix n'a pas pu dire la ligne ; « Continuer » réessaie. */
-    announce_refused:'Jarvis n\'a pas pu prendre la ligne (aucune conversation en cours, parole retenue ou arrêt en cours). Continuer réessaie.',
+    announce_refused:'Maestro n\'a pas pu prendre la ligne (aucune conversation en cours, parole retenue ou arrêt en cours). Continuer réessaie.',
     announce_failed:'La ligne n\'a pas pu être remise à la voix (erreur de Core). Continuer réessaie.',
     speech_not_started:'La voix n\'a pas commencé la ligne à temps (voix non connectée, ou ligne retenue par le mode). Continuer réessaie.',
     speech_stalled:'La voix n\'a pas fini la ligne à temps. Continuer réessaie.',
@@ -76,7 +76,7 @@
     speech_obsolete:'La ligne a été abandonnée avant d\'être dite (nouvelle demande, délai dépassé, ou retenue par le mode). Continuer la redit.',
     speech_unconfirmed:'Aucun son n\'a été entendu pour cette ligne. Continuer réessaie.',
     line_invalid:'Cette ligne de la partition ne peut pas être dite telle quelle.',
-    presenter_crashed:'Le présentateur Jarvis a rencontré une erreur : la lecture a été arrêtée proprement.',
+    presenter_crashed:'Le présentateur Maestro a rencontré une erreur : la lecture a été arrêtée proprement.',
   });
   /* Le suiveur de cues (voix) : le texte dit POURQUOI et ce qui marche encore. */
   const FOLLOWER_ABSENT='Suivi vocal indisponible : les cues dites ne feront pas avancer la présentation (il faut l\'architecture vocale '+

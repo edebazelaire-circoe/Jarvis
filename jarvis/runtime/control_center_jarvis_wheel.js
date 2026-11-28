@@ -151,7 +151,7 @@
     const key=facts.wakeKey||'F9';
     const message=typeof lc.message==='string'?lc.message:'';
     const hint=state==='sleep'?`Appuyez sur ${key} pour lui parler. Le chat reste disponible.`
-      :state==='active'?'Jarvis vous écoute.'
+      :state==='active'?'Maestro vous écoute.'
       :state==='off'?'Aucun micro n’est ouvert. Le chat reste disponible.'
       :message;
     const tone=pending?'busy':(LIFECYCLE_NOTES[state]||{tone:'unknown'}).tone||'on';

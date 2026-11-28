@@ -64,7 +64,7 @@
   const ID_ARTIFACT=/^[a-z][a-z0-9]*_[A-Za-z0-9_]{6,80}$/;
   const STORAGE_KEY='jarvis.presentationRail.v1';
   /* Le libellé accompagne TOUJOURS la pastille (la couleur ne porte jamais l'état seule) : long pour l'infobulle et l'ARIA, court à l'écran. */
-  const STATE_LABEL=Object.freeze({working:'Un agent travaille dessus',problem:'Un problème est survenu',unreviewed:'Modifiée par Jarvis — à revoir',
+  const STATE_LABEL=Object.freeze({working:'Un agent travaille dessus',problem:'Un problème est survenu',unreviewed:'Modifiée par Maestro — à revoir',
     done:'Terminé',unknown:'État inconnu'});
   const STATE_SHORT=Object.freeze({working:'En cours',problem:'Problème',unreviewed:'À revoir',done:'Prête',unknown:'État inconnu'});
   /* Étape B : état d'un Artifact du Board (pas de jaune : aucun propriétaire canonique de « revu »). */
@@ -85,9 +85,9 @@
     presentation_studio_storage_io:'Le disque a refusé l’écriture : rien n’a été créé.',
     presentation_studio_invalid:'Titre refusé : ',
     invalid_request:'La demande est mal formée : rien n’a été créé.',
-    core_unreachable:'Jarvis ne répond pas : rien n’a été créé.',core_unconfigured:'Ce Control Center ne connaît pas Jarvis : rien n’a été créé.',
+    core_unreachable:'Maestro ne répond pas : rien n’a été créé.',core_unconfigured:'Ce Control Center ne connaît pas Maestro : rien n’a été créé.',
     /* Issue inconnue (le relais ou la page a cessé d'attendre ; Core a peut-être créé) : jamais « impossible ». */
-    core_timeout:'Jarvis n’a pas répondu à temps : l’issue est inconnue, la liste est relue.',
+    core_timeout:'Maestro n’a pas répondu à temps : l’issue est inconnue, la liste est relue.',
     timeout:`Pas de réponse après ${CREATE_TIMEOUT_MS/1000} s : l’issue est inconnue, la liste est relue.`,
     network:'La connexion avec le Control Center a échoué : rien n’a été créé.',
   });
@@ -98,7 +98,7 @@
   const JOURNEY=Object.freeze([
     Object.freeze({step:'sources',title:'Rassemblez vos sources',text:'Déposez fichiers, liens et notes dans le Dossier de ce Board.',action:'dossier',label:'Ouvrir le Dossier'}),
     Object.freeze({step:'create',title:'Créez la présentation',text:'Donnez-lui un titre : elle apparaît ici.',action:'create',label:'Nouvelle présentation'}),
-    Object.freeze({step:'scenes',title:'Faites écrire les scènes',text:'Demandez à Jarvis, à la voix ou dans le chat, de les rédiger à partir de vos sources.',action:'chat',label:'Ouvrir le chat'}),
+    Object.freeze({step:'scenes',title:'Faites écrire les scènes',text:'Demandez à Maestro, à la voix ou dans le chat, de les rédiger à partir de vos sources.',action:'chat',label:'Ouvrir le chat'}),
     Object.freeze({step:'review',title:'Relisez, présentez, exportez',text:'Ouvrez la présentation pour relire ses scènes, la présenter, puis en enregistrer une copie dans Documents.',action:null,label:null}),
   ]);
   const POLL_BUSY_MS=2000,POLL_IDLE_MS=4000,POLL_HIDDEN_MS=20000,REPORT_EVERY_MS=15000,REQUEST_TIMEOUT_MS=8000,NOTICE_MS=6000;
@@ -118,7 +118,7 @@
   /* Lecture de l'édition tombée (accueil sans réponse de Core) : la cause, dite comme sur l'écran du type des Boards. */
   function editionCause(error){
     const code=error&&error.code?String(error.code):'network';
-    const said=code==='timeout'?'Jarvis n’a pas répondu à temps.':code==='core_unreachable'||code==='http_503'?'Jarvis ne répond pas.'
+    const said=code==='timeout'?'Maestro n’a pas répondu à temps.':code==='core_unreachable'||code==='http_503'?'Maestro ne répond pas.'
       :code==='network'?'La connexion avec le Control Center a échoué.':cleanLine(error&&error.message,120)||code;
     return {code,text:said};
   }
@@ -696,8 +696,8 @@ html.jvr-studio #jvStudioExplorer:not(:fullscreen){right:${STUDIO_WIDTH_PX}px}
        (Core : base, liens, relations, puis dossier). Des dérivés (un rendu issu d'une source…) demandent un second accord. */
     const WS_DELETE_ERRORS=Object.freeze({
       artifact_still_pending:'Cet élément est encore en cours d’acquisition : arrêtez-le d’abord.',
-      core_unreachable:'Jarvis ne répond pas : rien n’a été supprimé.',core_unconfigured:'Ce Control Center ne connaît pas Jarvis : rien n’a été supprimé.',
-      core_timeout:'Jarvis n’a pas répondu à temps : l’issue est inconnue, la liste est relue.',timeout:'Pas de réponse à temps : l’issue est inconnue, la liste est relue.',
+      core_unreachable:'Maestro ne répond pas : rien n’a été supprimé.',core_unconfigured:'Ce Control Center ne connaît pas Maestro : rien n’a été supprimé.',
+      core_timeout:'Maestro n’a pas répondu à temps : l’issue est inconnue, la liste est relue.',timeout:'Pas de réponse à temps : l’issue est inconnue, la liste est relue.',
       network:'La connexion avec le Control Center a échoué : rien n’a été supprimé.'});
     async function deleteWsItem(item,cascade){
       const label=cleanLine(item.title,40);
@@ -851,7 +851,7 @@ html.jvr-studio #jvStudioExplorer:not(:fullscreen){right:${STUDIO_WIDTH_PX}px}
       const head=el('p','jvr-home-voice-head');
       const state=el('span','jvr-home-voice-state',line?line.word:'pas encore lue');state.dataset.tone=line?line.tone||'on':'unknown';
       head.append(el('strong','','Voix'),state);
-      const hint=el('p','jvr-home-voice-hint',line?line.hint:'Jarvis n’a pas encore dit l’état de la voix.');
+      const hint=el('p','jvr-home-voice-hint',line?line.hint:'Maestro n’a pas encore dit l’état de la voix.');
       hint.id='jvrHomeVoiceHint';
       box.append(head,hint);
       /* QA S06 m5 : le bouton est l'action utile de la ligne (`actionKind`), ou rien quand il n'y en a pas. */
@@ -884,8 +884,8 @@ html.jvr-studio #jvStudioExplorer:not(:fullscreen){right:${STUDIO_WIDTH_PX}px}
       const cause=editionCause(view.error);
       /* Relecture en cours (« Réessayer », reprise, retour de Core) : l'accueil reste en place et le dit. */
       const again=view.status==='loading';
-      const said=el('p','jvr-home-error',again?'Nouvelle lecture auprès de Jarvis…'
-        :`Jarvis n’a pas pu dire ce que cette édition permet : ${cause.text} La création attend cette lecture.`);
+      const said=el('p','jvr-home-error',again?'Nouvelle lecture auprès de Maestro…'
+        :`Maestro n’a pas pu dire ce que cette édition permet : ${cause.text} La création attend cette lecture.`);
       said.setAttribute('role',again?'status':'alert');
       const code=el('small','jvr-home-code',cause.code);
       const retry=el('button','jvr-home-retry','Réessayer');retry.type='button';retry.dataset.homeAct='retry_edition';
@@ -922,7 +922,7 @@ html.jvr-studio #jvStudioExplorer:not(:fullscreen){right:${STUDIO_WIDTH_PX}px}
     async function createPresentation(via){
       if(S.creating){say('info','Une création est déjà en cours.');return null}
       if(!home()){log('create_refused',{via,reason:'not_product_edition'},'warn');return null}
-      const title=await askText({title:'Nouvelle présentation',body:'Donnez-lui un titre. Jarvis pourra ensuite en écrire les scènes à partir des sources du Dossier.',
+      const title=await askText({title:'Nouvelle présentation',body:'Donnez-lui un titre. Maestro pourra ensuite en écrire les scènes à partir des sources du Dossier.',
         value:'',confirmLabel:'Créer'});
       if(title===null)return null;
       S.creating={title,since:now()};
@@ -935,7 +935,7 @@ html.jvr-studio #jvStudioExplorer:not(:fullscreen){right:${STUDIO_WIDTH_PX}px}
         log('created',{via,presentation_id:id?id.slice(0,12):null,seconds:Math.round((now()-S.creating.since)/1000)});
         S.creating=null;
         await refresh();
-        say('ok',`« ${cleanLine(title,40)} » créée. Demandez à Jarvis d’en écrire les scènes, puis ouvrez-la pour les relire.`);
+        say('ok',`« ${cleanLine(title,40)} » créée. Demandez à Maestro d’en écrire les scènes, puis ouvrez-la pour les relire.`);
         const card=id?itemById(id):null;if(card)card.focus({preventScroll:true});
         return created;
       }catch(error){
@@ -1131,8 +1131,8 @@ html.jvr-studio #jvStudioExplorer:not(:fullscreen){right:${STUDIO_WIDTH_PX}px}
       presentation_studio_variant_in_playback:'elle est jouée : arrêtez la lecture d’abord.',
       presentation_studio_confirmation_stale:'le plan a changé entre-temps : réessayez.',
       presentation_studio_storage_io:'le disque ou la sauvegarde a refusé : rien n’a été effacé.',
-      core_unreachable:'Jarvis ne répond pas.',core_unconfigured:'ce Control Center ne connaît pas Jarvis.',
-      core_timeout:'Jarvis n’a pas répondu à temps : l’issue est inconnue, la liste est relue.',timeout:'pas de réponse à temps : l’issue est inconnue, la liste est relue.',
+      core_unreachable:'Maestro ne répond pas.',core_unconfigured:'ce Control Center ne connaît pas Maestro.',
+      core_timeout:'Maestro n’a pas répondu à temps : l’issue est inconnue, la liste est relue.',timeout:'pas de réponse à temps : l’issue est inconnue, la liste est relue.',
       network:'la connexion avec le Control Center a échoué.'});
     /* Suppression DÉFINITIVE d'une présentation : confirmation, archivage s'il reste à faire (la purge de Core ne prend que des archivées),
        plan (rien d'écrit) puis purge avec son jeton : sauvegarde complète d'abord, côté Core. Un échec laisse la présentation archivée

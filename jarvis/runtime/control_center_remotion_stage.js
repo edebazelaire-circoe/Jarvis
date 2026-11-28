@@ -54,7 +54,7 @@
     return {ok:true,message:data};
   }
 
-  const PRODUCT_ENGINE_LEAD='Le moteur vidéo de Jarvis n’est pas prêt : la scène n’est pas jouée. Demandez à Jarvis de l’installer ou de le réparer.';
+  const PRODUCT_ENGINE_LEAD='Le moteur vidéo de Maestro n’est pas prêt : la scène n’est pas jouée. Demandez à Maestro de l’installer ou de le réparer.';
   /* Erreur de Core (enveloppe {error:{code,message,diagnostics?}}) -> état d'échec affichable. */
   function failureOf(status,body){
     const error=body&&body.error&&typeof body.error==='object'?body.error:{};
@@ -76,7 +76,7 @@
       lead='La source de la scène contient une erreur : corrigez-la, puis réessayez.';
     }else if(code==='invalid_definition'){
       title='La source de la scène est refusée';
-      lead='La source a été refusée par les gardes de sécurité de Jarvis.';
+      lead='La source a été refusée par les gardes de sécurité de Maestro.';
     }else if(code==='unknown_prefab'||code==='unknown_version'){
       title='Scène introuvable';
       lead='Cette version de la scène n’existe pas.';
@@ -276,7 +276,7 @@
       state.descriptor=descriptor;
       state.duration=descriptor.composition.durationInFrames;state.fps=descriptor.composition.fps;
       state.phase='mounting';
-      setPanel('wait','Démarrage du bac à sable…',['La scène s’exécute dans un cadre isolé, sans accès à Jarvis.']);
+      setPanel('wait','Démarrage du bac à sable…',['La scène s’exécute dans un cadre isolé, sans accès à Maestro.']);
       const iframe=doc.createElement('iframe');
       /* `sandbox` d'abord : le document ne doit jamais exister sans lui. Valeurs exactes de `IFRAME_ATTRIBUTES`. */
       iframe.setAttribute('sandbox',d.iframeAttributes.sandbox);

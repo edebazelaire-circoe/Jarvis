@@ -48,7 +48,7 @@
     wake_word_bad_payload:'La demande n’avait pas la forme attendue (un objet JSON). Rechargez la page et recommencez.',
     wake_word_unknown_field:'La demande portait un réglage que ce serveur ne connaît pas. Rechargez la page : elle est peut-être plus ancienne que le serveur.',
     wake_word_schema_version_unsupported:'Cette page et le serveur ne parlent pas la même version du réglage. Rechargez la page.',
-    wake_word_foreign_version:'Le réglage déjà enregistré vient d’une autre version de JARVIS (plus récente) : il est gardé tel quel et rien n’a été écrit. Mettez JARVIS à jour, ou faites une copie du fichier de réglages avant de retirer le bloc « wake_word » à la main.',
+    wake_word_foreign_version:'Le réglage déjà enregistré vient d’une autre version de Maestro (plus récente) : il est gardé tel quel et rien n’a été écrit. Mettez Maestro à jour, ou faites une copie du fichier de réglages avant de retirer le bloc « wake_word » à la main.',
     wake_word_enabled_invalid:'« Activer » attend oui ou non.',
     wake_word_provider_invalid:'Le fournisseur doit être un texte.',
     wake_word_provider_unknown:'Ce fournisseur n’existe pas : choisissez Porcupine ou openWakeWord.',
@@ -59,7 +59,7 @@
     wake_word_cooldown_invalid:'Le délai anti-rebond doit être un nombre entier de millisecondes.',
     wake_word_cooldown_out_of_range:'Le délai anti-rebond doit être compris entre 80 et 30 000 ms.',
     wake_word_block_malformed:'Le bloc « wake_word » du fichier de réglages n’est pas un objet : les valeurs par défaut sont appliquées.',
-    wake_word_stored_version_unreadable:'Le bloc « wake_word » du fichier de réglages est d’une autre version de JARVIS : les valeurs par défaut sont appliquées et le bloc est gardé tel quel.',
+    wake_word_stored_version_unreadable:'Le bloc « wake_word » du fichier de réglages est d’une autre version de Maestro : les valeurs par défaut sont appliquées et le bloc est gardé tel quel.',
   });
   /* Refus d'écriture : les treize codes stables de `apply()`. */
   const WRITE_REFUSALS=Object.freeze(Object.keys(ERROR_TEXT).slice(0,13));
@@ -216,7 +216,7 @@
     const serverState=typeof state.state==='string'?state.state:'';
     const base={foreign,problems,ignored,serverState,canSave:!foreign};
     if(foreign)return {...base,kind:'foreign',tone:'bad',pill:'Version étrangère',
-      title:'Le réglage enregistré vient d’une autre version de JARVIS',
+      title:'Le réglage enregistré vient d’une autre version de Maestro',
       detail:ERROR_TEXT.wake_word_foreign_version+' Enregistrer est désactivé.'};
     if(state.unreadable||problems.length)return {...base,kind:'unreadable',tone:'bad',pill:'Bloc illisible',
       title:'Le réglage enregistré est illisible',
@@ -384,7 +384,7 @@
     foreign:'Réglage d’une version plus récente : lecture seule.',
     unreadable:'Réglage illisible : valeurs par défaut.',
     enabled:'Activé. S’applique au prochain démarrage de Voice.',
-    engine_missing:'Moteur absent sur ce poste : seul le raccourci clavier réveille JARVIS.',
+    engine_missing:'Moteur absent sur ce poste : seul le raccourci clavier réveille Maestro.',
     disabled:'Désactivé. Le micro reste fermé au repos.',
     unknown:'Réglage illisible.',
   });
@@ -422,7 +422,7 @@
     section.append(
       title,
       node('div',{className:'hint ww-lead',style:'margin-bottom:14px'},[
-        document.createTextNode('Réveillez JARVIS à la voix. '),
+        document.createTextNode('Réveillez Maestro à la voix. '),
         help('Mot d’éveil','Prononcez la phrase de réveil pour démarrer l’écoute, sans toucher le clavier. La touche manuelle reste toujours disponible.'),
       ]),
     );
@@ -477,7 +477,7 @@
     section.append(node('div',{className:'field'},[
       node('div',{className:'ww-labelrow'},[
         node('label',{for:'ww_enabled',className:'ww-check'},[enabled,node('span',{text:'Activer le mot d’éveil'})]),
-        help('Activer le mot d’éveil','Ouvre un micro au repos : JARVIS écoute en continu tant que Voice tourne, pour repérer la phrase de réveil. L’analyse se fait sur cet ordinateur ; le son n’est pas enregistré.'),
+        help('Activer le mot d’éveil','Ouvre un micro au repos : Maestro écoute en continu tant que Voice tourne, pour repérer la phrase de réveil. L’analyse se fait sur cet ordinateur ; le son n’est pas enregistré.'),
       ]),
       node('span',{className:'ww-sr',id:'wwEnabledHint',text:'Ouvre un micro au repos tant que Voice tourne.'}),
     ]));
@@ -547,7 +547,7 @@
     sensNumber.addEventListener('input',()=>{view.form.sensitivity=sensNumber.value;showRange();noteEdited()});
     section.append(node('div',{className:'field'},[
       labelRow('ww_sensitivity','Sensibilité',
-        `De ${b.sMin} à ${b.sMax} (0,5 par défaut). Plus haut : JARVIS vous entend plus facilement, mais se réveille parfois à tort (conversation, télévision). Plus bas : moins de faux réveils, mais il peut ne pas vous entendre. Le modèle openWakeWord est entraîné en anglais : avec un accent, essayez 0,7 à 0,8.`),
+        `De ${b.sMin} à ${b.sMax} (0,5 par défaut). Plus haut : Maestro vous entend plus facilement, mais se réveille parfois à tort (conversation, télévision). Plus bas : moins de faux réveils, mais il peut ne pas vous entendre. Le modèle openWakeWord est entraîné en anglais : avec un accent, essayez 0,7 à 0,8.`),
       node('div',{className:'ww-pair'},[range,sensNumber]),
       node('div',{className:'ww-scale',id:'wwSensitivityHint'},[node('span',{text:'Moins de faux réveils'}),node('span',{text:'Entend mieux'})]),
     ]));
@@ -559,7 +559,7 @@
     cooldown.addEventListener('input',()=>{view.form.cooldown_ms=cooldown.value;noteEdited()});
     section.append(node('div',{className:'field'},[
       labelRow('ww_cooldown','Pause après un réveil (ms)',
-        `De ${b.cMin} à ${b.cMax} ms (2000 par défaut). Après un réveil, les détections suivantes sont ignorées pendant ce délai. Trop court : réveils en double. Trop long : JARVIS semble sourd.`),cooldown,
+        `De ${b.cMin} à ${b.cMax} ms (2000 par défaut). Après un réveil, les détections suivantes sont ignorées pendant ce délai. Trop court : réveils en double. Trop long : Maestro semble sourd.`),cooldown,
       node('span',{className:'ww-sr',id:'wwCooldownHint',text:`De ${b.cMin} à ${b.cMax} ms.`}),
     ]));
 
@@ -864,7 +864,7 @@
     ensureStyle();
     registerSettingsSection({id:'wake_word',category:'voice_audio',label:'Mot d’éveil',order:50,save:'self',
       applies:'next_voice_start',
-      description:'Réveiller JARVIS à la voix : moteur, phrase, sensibilité, pause après un réveil.',
+      description:'Réveiller Maestro à la voix : moteur, phrase, sensibilité, pause après un réveil.',
       mount(host,context){
         mounted.form={host,isCurrent:context.isCurrent,open:context.open};
         context.say('','');

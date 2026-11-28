@@ -60,7 +60,7 @@
     /* Depuis le 2026-10-29 : la puce GPT-Live, et sous elle les indicateurs d'enregistrement (REC, audio) tant qu'une capture est
        ouverte, à gauche des bandes ouvertes (`--shell-rails-open-w`). Vide au repos. */
     'top-right':'puce GPT-Live tant qu’une session est ouverte, puce de connexion à Symphonia (mode assistant, hors état prêt), indicateurs d’enregistrement (REC, audio) tant qu’une capture est ouverte ; vide au repos',
-    'left-edge':'ancre et roue d’outils (JARVIS, Sélection, Dossier, Capture, Paramètres)',
+    'left-edge':'ancre et roue d’outils (Maestro, Sélection, Dossier, Capture, Paramètres)',
     'left-low':'aperçu de la dernière capture d’écran (Slice 05), au-dessus du contexte bas-gauche',
     'bottom-left':'zone de contexte : carte Board (type, titre, bascule, présence de la voix), notes de la scène',
     'bottom-centre':'centre d’état (Slice 06) : pastilles d’arrière-plan ; plateau de dépôt au-dessus',

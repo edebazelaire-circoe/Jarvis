@@ -69,7 +69,7 @@ def test_the_presentation_home_line_says_what_remains_or_the_linked_accounts():
                "none:J.homeLineOf(null)}")
     assert out["todo"] == {"tone": "todo", "text": "1 étape à terminer avant votre première vidéo.",
                            "action": "Voir la préparation"}
-    assert out["ready"]["tone"] == "ready" and out["ready"]["text"] == "JARVIS est prêt. Comptes reliés : 0 sur 2."
+    assert out["ready"]["tone"] == "ready" and out["ready"]["text"] == "Maestro est prêt. Comptes reliés : 0 sur 2."
     assert out["none"] is None
 
 

@@ -709,7 +709,7 @@
       const h=S.history;
       const canUndo=!!h&&h.undo_count>0,canRedo=!!h&&h.redo_count>0;
       ui.undo.disabled=!canUndo;ui.redo.disabled=!canRedo;
-      const who=(e)=>e&&e.actor==='brain'?' (faite par Jarvis)':'';
+      const who=(e)=>e&&e.actor==='brain'?' (faite par Maestro)':'';
       /* Slice 09: the step's scene, in words; « autre scène » when it is not the one on screen. */
       const on=(e)=>{
         const sid=e&&Array.isArray(e.scene_ids)&&e.scene_ids[0];
@@ -810,7 +810,7 @@
       const scene=S.scene;
       ui.empty.hidden=true;
       if(!S.presentations.length&&!S.loading&&!S.fatal){
-        ui.empty.hidden=false;ui.empty.textContent='Aucune présentation pour le moment. Demandez à Jarvis d\'en créer une, ou ouvrez-en une depuis l\'atelier.';
+        ui.empty.hidden=false;ui.empty.textContent='Aucune présentation pour le moment. Demandez à Maestro d\'en créer une, ou ouvrez-en une depuis l\'atelier.';
         clearPanels();ui.stage.hidden=true;ui.tabs.hidden=true;return;
       }
       if(S.variant&&!(S.variant.scenes||[]).length){
@@ -829,7 +829,7 @@
       const rows=scene.controls||[];
       if(!rows.length){
         ui.empty.hidden=false;
-        ui.empty.textContent='Cette scène n\'expose aucun réglage. Demandez à Jarvis de proposer des réglages, ou de modifier sa source.';
+        ui.empty.textContent='Cette scène n\'expose aucun réglage. Demandez à Maestro de proposer des réglages, ou de modifier sa source.';
       }
       const sig=signature(scene);
       if(sig!==ui.signature||!ui.panels.firstChild){ui.signature=sig;rebuildPanels(rows)}
@@ -1029,7 +1029,7 @@
         if(epoch===s.epoch&&s.hasLatest)schedulePreview(ctx,s,s.minMs||PREVIEW_MIN_MS);
       }
     }
-    const PREVIEW_UNREACHABLE='Jarvis ne joint pas son moteur (Core) : l’aperçu attend, votre saisie est gardée.';
+    const PREVIEW_UNREACHABLE='Maestro ne joint pas son moteur (Core) : l’aperçu attend, votre saisie est gardée.';
     /* Clavier et ± : le dernier appui arme un seul enregistrement après une courte pause. */
     function onIdle(ctx,value){
       onPreview(ctx,value);

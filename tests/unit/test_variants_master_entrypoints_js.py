@@ -260,7 +260,7 @@ def test_export_refusals_are_french_sentences_with_the_code_and_retry_only_when_
                        "detail": "the format is refused", "retry": False}, "an unknown refusal: no « Réessayer », Core's words in small print"
     # Slice 09 QA: the frozen copy refused (a branch's lineage once did it) is said in French, Core's reason in small print, no retry.
     frozen = describe({"code": "presentation_render_snapshot_invalid", "status": 400, "message": "the snapshot package is invalid"})
-    assert frozen["text"].startswith("Jarvis n’a pas pu préparer la copie figée de cette variante : rien n’a été exporté.")
+    assert frozen["text"].startswith("Maestro n’a pas pu préparer la copie figée de cette variante : rien n’a été exporté.")
     assert frozen["detail"] == "the snapshot package is invalid" and frozen["retry"] is False
     err = export_model(x={"status": "error", "error": live, "started": 1})["status"]
     assert err["text"] == live["text"] and err["code"] == "live_ref_not_authorised" and err["retry"] is False

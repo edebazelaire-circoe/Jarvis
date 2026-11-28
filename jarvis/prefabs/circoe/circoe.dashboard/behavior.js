@@ -78,8 +78,8 @@ var SENT = {
 var LOST = {
   stale: 'Les données ont changé entre-temps : action non enregistrée.',
   rate_limited: 'Trop d’actions à la fois : réessayez.',
-  failed: 'Jarvis est injoignable : action non enregistrée.',
-  refused: 'Jarvis a refusé l’action.'
+  failed: 'Maestro est injoignable : action non enregistrée.',
+  refused: 'Maestro a refusé l’action.'
 };
 var sections = [];
 var items = [];

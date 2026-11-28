@@ -391,7 +391,7 @@
       return `<section class="set-panel mem-card" id="memCardRecall" tabindex="-1" aria-labelledby="memRecallTitle">
         ${head('brain','Rappel','Injection de souvenirs contextuels',toggle('recall.enabled'),'memRecallTitle')}
         ${has('recall.enabled')?hintOf(field('recall.enabled')):''}
-        <p class="mem-text">JARVIS récupère les souvenirs pertinents pour enrichir chaque réponse avec votre contexte. La recherche par mots
+        <p class="mem-text">Maestro récupère les souvenirs pertinents pour enrichir chaque réponse avec votre contexte. La recherche par mots
           fonctionne toujours ; la recherche sémantique s’y ajoute quand elle est active${semText}.</p>
         ${meter}
         <p class="mem-hint">Le délai maximal du rappel est un réglage d’opérateur : Avancé &amp; diagnostic › Mémoire.</p>

@@ -371,7 +371,7 @@
       return `<div class="set-rows">
         ${ruleRow('profiles','layers','Routage par profil',auto?'Auto : un rôle qui hérite suit la politique de son profil.':'Dupliqué : un rôle qui hérite garde le modèle de son CLI.',dotHtml(auto?'ok':'off',auto?'Auto':'Dupliqué')+linkBtn('runtime_cli','Changer'))}
         ${ruleRow('explicit','pin','Politique propre à un rôle','Réglée dans la fiche du rôle, elle s’applique quel que soit le mode.',`<span class="sar-count"><strong>${explicit}</strong> réglé(s) · <strong>${rs.length-explicit}</strong> hérité(s)</span>`)}
-        ${ruleRow('fallback','inherit','Repli automatique','Liste du rôle épuisée : JARVIS tente la liste générale.',dotHtml(fb?'ok':'off',`${fb} rôle(s) sur ${rs.length}`))}
+        ${ruleRow('fallback','inherit','Repli automatique','Liste du rôle épuisée : Maestro tente la liste générale.',dotHtml(fb?'ok':'off',`${fb} rôle(s) sur ${rs.length}`))}
         ${ruleRow('core','route','Quand Core délègue','Tendance de délégation réglée dans la fenêtre du cerveau Core.',linkBtn('architecture','Architecture','open')||'<span class="sar-quiet">onglet Architecture</span>')}
       </div>`;
     }
@@ -428,7 +428,7 @@
       const all=roles(),sel=roleById(st.selected);
       const rolesAside=`<span class="set-badge set-badge-accent">${all.length} rôle(s) · registre du code</span>`;
       return `<div class="sar sar-board set-page" data-subagent-settings="1"><div class="set-grid sar-grid">
-        ${panelHtml({id:'sar-p-overview',title:'Vue d’ensemble',desc:'JARVIS confie chaque tâche déléguée au rôle adapté ; un rôle lance le premier candidat lançable de sa liste.',glyph:'matrix',tone:'blue',cls:'set-span-7',body:summaryHtml()+guarded('metrics',metricsHtml)})}
+        ${panelHtml({id:'sar-p-overview',title:'Vue d’ensemble',desc:'Maestro confie chaque tâche déléguée au rôle adapté ; un rôle lance le premier candidat lançable de sa liste.',glyph:'matrix',tone:'blue',cls:'set-span-7',body:summaryHtml()+guarded('metrics',metricsHtml)})}
         ${panelHtml({id:'sar-p-policy',title:'Politique de délégation',desc:'Comment un rôle trouve son modèle. Chaque réglage vit à un seul endroit, indiqué en bout de ligne.',glyph:'target',tone:'cyan',cls:'set-span-5',body:guarded('policy',policyHtml)})}
         ${panelHtml({id:'sar-p-roles',title:'Sous-agents',desc:'Rôle, modèle préféré, repli, outils et conditions d’usage de chaque sous-agent. Choisissez un rôle pour ouvrir sa fiche.',glyph:'team',tone:'violet',cls:'set-span-12 sar-roles',aside:rolesAside,
           body:`${rolesHeadHtml()}<ul class="sar-list sar-rows${routed()?'':' noroute'}" role="list" aria-label="Rôles de sous-agent" data-sar-list>${all.map(listItem).join('')}</ul>
@@ -448,7 +448,7 @@
       const list=(title,items)=>Array.isArray(items)&&items.length?`<div class="sar-mlist"><span class="sar-mlabel">${esc(title)}</span><ul>${items.map(t=>`<li>${esc(t)}</li>`).join('')}</ul></div>`:'';
       const rels=Array.isArray(m.useful_relations)?m.useful_relations:[];
       const rel=rels.length?`<div class="sar-mlist"><span class="sar-mlabel">Relations à envisager</span><p>${rels.map(k=>esc(relationLabel(k))).join(', ')}</p></div>`:'';
-      return `<li class="sar-method${isDefault?' default':''}"><details><summary><span class="sar-mname">${esc(m.name)}</span>${isDefault?chip('par défaut, apposée','ok'):chip('suggestion')}${m.provenance&&m.provenance.origin==='promoted'?chip('version promue','ok','Promue par une personne depuis un candidat ; c’est la version que JARVIS appose.'):''}<code class="sar-mkey">${esc(m.method_id)}@${esc(m.version)}</code></summary>
+      return `<li class="sar-method${isDefault?' default':''}"><details><summary><span class="sar-mname">${esc(m.name)}</span>${isDefault?chip('par défaut, apposée','ok'):chip('suggestion')}${m.provenance&&m.provenance.origin==='promoted'?chip('version promue','ok','Promue par une personne depuis un candidat ; c’est la version que Maestro appose.'):''}<code class="sar-mkey">${esc(m.method_id)}@${esc(m.version)}</code></summary>
         <p class="sar-msummary">${esc(m.summary)}</p>${list('Principes',m.principles)}${list('Critères de qualité',m.quality_checks)}${rel}
         <p class="hint">Des réflexes, pas des étapes : l'agent organise son travail selon ce qu'il découvre.</p></details></li>`;
     }
@@ -513,7 +513,7 @@
 
     function compositionHtml(role){
       const m=role.default_work_method?methodById(role.default_work_method):null;
-      return `<ol class="sar-compose" aria-label="Ordre de la consigne apposée par JARVIS">
+      return `<ol class="sar-compose" aria-label="Ordre de la consigne apposée par Maestro">
         <li><span class="sar-step">Vos instructions</span>${chip('modifiable','ok')}<span class="hint">Le texte ci-dessous, ou le défaut du code s'il n'est pas modifié.</span></li>
         <li><span class="sar-step">Capacités du rôle</span>${chip('générées')}<span class="hint">${role.can_spawn?'Peut lancer des agents, avec la liste des rôles qu’il peut demander.':'« Vous ne lancez aucun autre agent », prioritaire sur la charte du chantier.'}</span></li>
         <li><span class="sar-step">Work Method par défaut</span>${m?chip('non modifiable'):chip('aucune')}<span class="hint">${m?`« ${esc(m.name)} » s’ajoute <strong>après</strong> vos instructions et suit le code : la modifier ici est impossible.`:'Ce rôle n’a pas de méthode par défaut : ses instructions sont sa méthode.'}</span></li></ol>`;
@@ -704,7 +704,7 @@
           <label class="sar-switch"><input type="checkbox" role="switch" data-sar-fallback="${esc(id)}"${draft.allow_general_fallback?' checked':''}${writable?'':' disabled'} aria-describedby="sar-fb-${esc(id)}">
             <span class="sar-switch-track" aria-hidden="true"><span class="sar-switch-knob"></span></span><span>Repli automatique sur la liste générale</span></label>
           <p class="hint" id="sar-fb-${esc(id)}">${fbInapplicable?'Ce rôle hérite déjà de la liste générale : le repli n’ajoute rien tant qu’il n’est pas réglé pour lui.'
-            :draft.allow_general_fallback?`Activé : liste épuisée, JARVIS tente la liste du profil « ${esc(fb.profile)} » (${fbList}).`:'Désactivé : liste épuisée, rien d’autre n’est tenté.'}</p></div>
+            :draft.allow_general_fallback?`Activé : liste épuisée, Maestro tente la liste du profil « ${esc(fb.profile)} » (${fbList}).`:'Désactivé : liste épuisée, rien d’autre n’est tenté.'}</p></div>
         ${previewHtml(r,dirty)}
         ${saving?waitingHtml(waitLabel,st.routeSave.startedAt):''}
         ${routeNoticeHtml(id)}

@@ -35,14 +35,14 @@
   /* An explicit copy to the user's folder refused or failed, in the user's words (`docs/export.md` › *Errors*). */
   const SAVE_ERRORS=Object.freeze({
     export_destination_unavailable:'Le dossier Documents de ce poste est introuvable : rien n’a été copié.',
-    export_destination_unsafe:'Le dossier d’export est un lien ou une jonction, ou il n’est pas sur ce poste : Jarvis n’y écrit pas. Rien n’a été copié.',
-    export_destination_forbidden:'Le dossier d’export se trouve dans les données internes de Jarvis : refusé, rien n’a été copié.',
+    export_destination_unsafe:'Le dossier d’export est un lien ou une jonction, ou il n’est pas sur ce poste : Maestro n’y écrit pas. Rien n’a été copié.',
+    export_destination_forbidden:'Le dossier d’export se trouve dans les données internes de Maestro : refusé, rien n’a été copié.',
     export_collision_exhausted:'Tous les noms de ce fichier sont déjà pris dans le dossier d’export : rien n’a été écrasé.',
     export_source_unavailable:'Le fichier interne de cet export est absent ou ne correspond plus à son enregistrement : exportez de nouveau.',
     export_source_not_exportable:'Cet Artefact n’est pas un fichier final : rien n’a été copié.',
     export_source_not_found:'Cet Artefact n’existe plus : rien n’a été copié.',
     export_failed:'La copie n’a pas pu être écrite (disque plein, chemin trop long ou refus du système) : rien n’a été gardé.',
-    export_invalid:'Jarvis a refusé cette demande de copie : rien n’a été copié.',
+    export_invalid:'Maestro a refusé cette demande de copie : rien n’a été copié.',
     export_unavailable:'La copie dans Documents n’est pas disponible sur ce poste : rien n’a été copié.',
   });
   const POLL_MS=2000;
@@ -87,7 +87,7 @@
     presentation_studio_stale_revision:{text:'La variante a changé depuis sa lecture : elle est relue, relancez l’export.',retry:true},
     presentation_render_queue_full:{text:'La file d’export de Core est pleine : réessayez quand un export en cours sera fini.',retry:true},
     presentation_render_no_job:{text:'Core n’a rendu aucun travail d’export.',retry:true},
-    presentation_render_snapshot_invalid:{text:'Jarvis n’a pas pu préparer la copie figée de cette variante : rien n’a été exporté. Le motif de Core est noté à côté.',retry:false,detail:true},
+    presentation_render_snapshot_invalid:{text:'Maestro n’a pas pu préparer la copie figée de cette variante : rien n’a été exporté. Le motif de Core est noté à côté.',retry:false,detail:true},
   });
   /* A failed render job whose failure a retry of the same frozen variant would repeat (Slice 09 polish, R3): no « Réessayer », the sentence
      says what to change. Any other job failure (crash, timeout, interruption, full disk, …) stays retryable. */

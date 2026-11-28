@@ -407,5 +407,5 @@ def test_every_state_has_its_own_shape_in_every_density(r):
 
 def test_the_tooltip_says_the_review_in_words_never_a_tool_identifier(r):
     bilan = next(i for i in r["cards_cosmos"]["items"] if i["state"] == "unreviewed")
-    assert "Modifiée par Jarvis — à revoir" in bilan["full"] and "presentation_edit" not in bilan["full"]
+    assert "Modifiée par Maestro — à revoir" in bilan["full"] and "presentation_edit" not in bilan["full"]
     assert "presentation_edit" not in bilan["label"]

@@ -240,16 +240,16 @@ def test_presenter_starts_a_run_here_and_a_run_of_another_presentation_refuses_o
       const presentDisabled=q('[data-act="present"]').getAttribute('aria-disabled');
       q('[data-act="present"]').click();await env.advance(50);
       const items=qa('[role="menuitem"]').map(b=>b.textContent.trim());
-      qa('[role="menuitem"]').find(b=>b.textContent.includes('Jarvis présente')).click();await env.advance(50);
+      qa('[role="menuitem"]').find(b=>b.textContent.includes('Maestro présente')).click();await env.advance(50);
       const other=runView({presentation_id:'pst_'+'f'.repeat(32)});
       ex.close({});fakePlayer.v=other;
       const refused=await ex.open({presentation_id:PID,fullscreen:false});
       return {presentDisabled,items,starts:fakePlayer.starts,ids:[PID,vid(1)],refused:[refused.state,refused.code,refused.reason]};
     """)
     assert result["presentDisabled"] == "false"
-    assert result["items"] == ["Vous présentez", "Jarvis présente", "Répétition"]
+    assert result["items"] == ["Vous présentez", "Maestro présente", "Répétition"]
     pid, vid = result["ids"]
-    assert result["starts"] == [[pid, "jarvis_presenter", {"variant_id": vid}]], "« Présenter › Jarvis présente » on the variant on screen"
+    assert result["starts"] == [[pid, "jarvis_presenter", {"variant_id": vid}]], "« Présenter › Maestro présente » on the variant on screen"
     assert result["refused"][0] == "refused" and result["refused"][1] == "explorer_run_in_progress"
     assert "Variantes la montre" in result["refused"][2]
 

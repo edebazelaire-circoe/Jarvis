@@ -529,7 +529,7 @@
         action=gb.kind==='brain_config'&&gb.node?`<button type="button" class="set-btn set-btn-sm arch-btn" data-arch-act="governed" data-arch-id="${esc(c.id)}">${glyph('governed','arch-g')}Réglé dans la fenêtre du cerveau ${esc(nodeLabel(gb.node))}</button>`
           :'<p class="arch-hint">Gouvernée par un réglage que cette page ne sait pas ouvrir.</p>';
       }
-      const pending=c.pending?`<div class="arch-notice warn" data-arch-pending>${glyph('clock','arch-g arch-notice-g')}<div><p>Changement enregistré : ${c.pending.enabled?'activée':'désactivée'} ${esc(appliesText(c.pending.applies))}.</p><p class="arch-hint">Le graphe montre l’état vivant (${c.enabled?'active':'désactivée'}) jusque-là.${RESTART_WHO[c.pending.applies]?` Effectif au prochain démarrage de ${esc(RESTART_WHO[c.pending.applies])} : redémarrez JARVIS quand vous le souhaitez.`:''}</p></div></div>`:'';
+      const pending=c.pending?`<div class="arch-notice warn" data-arch-pending>${glyph('clock','arch-g arch-notice-g')}<div><p>Changement enregistré : ${c.pending.enabled?'activée':'désactivée'} ${esc(appliesText(c.pending.applies))}.</p><p class="arch-hint">Le graphe montre l’état vivant (${c.enabled?'active':'désactivée'}) jusque-là.${RESTART_WHO[c.pending.applies]?` Effectif au prochain démarrage de ${esc(RESTART_WHO[c.pending.applies])} : redémarrez Maestro quand vous le souhaitez.`:''}</p></div></div>`:'';
       return `<header class="arch-insp-head"><h3 id="${uid}-insp" tabindex="-1">${esc(nodeLabel(c.source.node))} <span class="arch-arrow" aria-label="vers">→</span> ${esc(nodeLabel(c.target.node))}</h3>
         <button type="button" class="arch-icon-btn" data-arch-act="close" aria-label="Fermer l’inspecteur">${glyph('close','arch-g')}</button></header>
         <p class="arch-purpose">${esc(c.purpose||'But non décrit par le runtime.')}</p>
@@ -929,7 +929,7 @@
        ce que le runtime verrouille, gouverne ou ne connaît pas est ignoré (compté). Lève `architecture_import_invalid`. */
     function planImport(d){
       if(!d||typeof d!=='object'||d.format!==EXPORT_FORMAT||!Array.isArray(d.connections))
-        throw codedError('architecture_import_invalid','Ce fichier n’est pas une architecture JARVIS sauvegardée depuis cette page.');
+        throw codedError('architecture_import_invalid','Ce fichier n’est pas une architecture Maestro sauvegardée depuis cette page.');
       const wanted=new Map(d.connections.filter(c=>c&&typeof c.id==='string').map(c=>[c.id,c]));
       const ops=[],skipped=[];
       for(const c of connections()){

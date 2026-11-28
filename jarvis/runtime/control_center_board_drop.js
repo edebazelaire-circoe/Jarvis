@@ -47,19 +47,19 @@
     upload_empty:'Fichier vide : rien à ajouter.',
     upload_incomplete:'Envoi coupé avant la fin.',
     upload_conflict:'Conflit d’envoi : « Réessayer » le renvoie sous un nouvel identifiant.',
-    upload_in_progress:'Déjà en cours d’envoi dans Jarvis Core.',
-    upload_storage_failed:'Jarvis Core n’a pas pu enregistrer le fichier sur le disque.',
+    upload_in_progress:'Déjà en cours d’envoi dans Maestro Core.',
+    upload_storage_failed:'Maestro Core n’a pas pu enregistrer le fichier sur le disque.',
     upload_name_invalid:'Nom de fichier illisible ou trop long (255 caractères au plus).',
-    core_unreachable:'Jarvis Core injoignable.',
-    core_unconfigured:'Le Control Center ne connaît pas Jarvis Core.',
-    core_timeout:'Jarvis Core ne répond pas.',
+    core_unreachable:'Maestro Core injoignable.',
+    core_unconfigured:'Le Control Center ne connaît pas Maestro Core.',
+    core_timeout:'Maestro Core ne répond pas.',
     client_timeout:'Aucune réponse dans le délai.',
     network_error:'Control Center injoignable.',
-    session_not_found:'Aucune Session ouverte dans Jarvis Core.',
+    session_not_found:'Aucune Session ouverte dans Maestro Core.',
     board_not_found:'Ce Board n’existe plus.',
     board_archived:'Ce Board est archivé : dépôt impossible.',
     forbidden_origin:'Refusé par le Control Center (origine de la page).',
-    core_unavailable:'Le dépôt sur un Board n’est pas disponible dans ce Jarvis Core.',
+    core_unavailable:'Le dépôt sur un Board n’est pas disponible dans ce Maestro Core.',
     invalid_response:'Réponse illisible du Control Center.',
     too_many_items:`Trop d’éléments d’un coup : ${CONFIG.maxItems} au plus par dépôt.`,
     folder:'Dossier : déposez les fichiers eux-mêmes.',
@@ -102,7 +102,7 @@
   function errorText(code,message,sameId){
     if(code==='upload_too_large'){
       const bound=limitFrom(message);
-      return bound?`Trop volumineux : ${formatBytes(bound)} au plus par fichier.`:'Trop volumineux pour Jarvis Core.';
+      return bound?`Trop volumineux : ${formatBytes(bound)} au plus par fichier.`:'Trop volumineux pour Maestro Core.';
     }
     const base=ERRORS[code]||`Échec (${code})${message?' : '+String(message).slice(0,160):''}.`;
     return SAME_ID.has(code)?`${base} Issue inconnue : « Réessayer » le renvoie sans doublon.`:base;
@@ -285,7 +285,7 @@
         job.lastAt=now();
         if(event.lengthComputable&&event.total){item.progress=Math.min(100,Math.round(event.loaded*100/event.total));item.text=`Envoi ${item.progress} %`;render()}
       };
-      xhr.upload.onload=()=>{job.lastAt=now();job.sentAt=now();item.progress=100;item.text='Vérification par Jarvis Core…';render()};
+      xhr.upload.onload=()=>{job.lastAt=now();job.sentAt=now();item.progress=100;item.text='Vérification par Maestro Core…';render()};
       xhr.onload=()=>done(()=>{
         const answer=answerOf(xhr.status,xhr.responseText);
         if(!answer.ok)return fail(item,answer);
@@ -311,7 +311,7 @@
 
     async function sendLink(item){
       const controller=new AbortController(),job={controller,why:null};
-      item.job=job;item.status='uploading';item.text='Enregistrement du lien par Jarvis Core…';render();
+      item.job=job;item.status='uploading';item.text='Enregistrement du lien par Maestro Core…';render();
       log('link_started',{key:item.key,board_id:item.boardId});
       const timer=setTimeout(()=>{job.why='client_timeout';controller.abort()},CONFIG.linkMs);
       let outcome;

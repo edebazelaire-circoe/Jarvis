@@ -354,8 +354,8 @@ def test_the_confirmation_names_the_risk_and_the_provenance_of_the_exact_version
 
 
 @pytest.mark.parametrize("provenance,wanted", [
-    ({"origin": "custom", "created_by": {"actor": "brain"}}, "un agent de Jarvis"),
-    ({"origin": "fork", "created_by": {"actor": "system"}}, "Jarvis (système)"),
+    ({"origin": "custom", "created_by": {"actor": "brain"}}, "un agent de Maestro"),
+    ({"origin": "fork", "created_by": {"actor": "system"}}, "Maestro (système)"),
     ({"origin": "base_edit", "created_by": {"actor": "brain"}}, "modification d’une scène de base"),
     (None, "inconnue")])
 def test_a_version_not_written_by_the_user_or_of_unknown_origin_gets_the_stronger_warning(tmp_path, provenance, wanted):

@@ -236,7 +236,7 @@
       box.setAttribute('data-state','needs_gesture');
       const text=el('div');
       const title=el('span','jvfs-title','Plein écran demandé');title.id=PROMPT_ID+'Title';
-      const desc=el('span','jvfs-desc',`JARVIS veut afficher ${titleOf(target,spec.object_id)} en plein écran. `
+      const desc=el('span','jvfs-desc',`Maestro veut afficher ${titleOf(target,spec.object_id)} en plein écran. `
         +"Le navigateur exige un clic de votre part : Échap permet de quitter à tout moment.");
       desc.id=PROMPT_ID+'Desc';
       text.appendChild(title);text.appendChild(desc);

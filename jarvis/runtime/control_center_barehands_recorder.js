@@ -744,7 +744,7 @@
        nombres — c'est la règle de ce dépôt (un refus codé plutôt qu'un défaut
        plausible), appliquée à un banc d'essai. */
     if(doc.schemaVersion!==TRACE_SCHEMA_VERSION){
-      const error=new RangeError(`replay : trace en version ${String(doc.schemaVersion)}, ce Jarvis lit la version ${TRACE_SCHEMA_VERSION}. Rejouer une version inconnue produirait des nombres sans rapport avec ce qui a été enregistré.`);
+      const error=new RangeError(`replay : trace en version ${String(doc.schemaVersion)}, ce Maestro lit la version ${TRACE_SCHEMA_VERSION}. Rejouer une version inconnue produirait des nombres sans rapport avec ce qui a été enregistré.`);
       error.code='barehands_trace_version_unsupported';
       throw error;
     }

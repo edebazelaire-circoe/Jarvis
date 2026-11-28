@@ -99,7 +99,7 @@
       switch(control.state){
         case 'busy':return {tone:'wait',text:'capture en cours…'};
         case 'error':return {tone:'error',text:`échec${control.code?` (${control.code})`:''}`};
-        case 'unknown':return {tone:'unknown',text:'état inconnu, Jarvis injoignable'};
+        case 'unknown':return {tone:'unknown',text:'état inconnu, Maestro injoignable'};
         case 'done':return {text:'enregistrée'};
         default:return null;
       }
@@ -116,7 +116,7 @@
         ?{tone:'wait',text:`${more}, démarrage…`,checked:true}:{text:more,checked:true};
       case 'error':return {tone:'error',text:`échec${control.code?` (${control.code})`:''}`,checked:false};
       case 'unknown':return {tone:'unknown',
-        text:control.action==='stop'?'état inconnu — arrêt possible':'état inconnu, Jarvis injoignable',checked:false};
+        text:control.action==='stop'?'état inconnu — arrêt possible':'état inconnu, Maestro injoignable',checked:false};
       default:return {checked:false};
     }
   }
@@ -243,7 +243,7 @@
       /* La phrase longue commence par la note montrée (« en cours ») : le nom commence par ce que l'entrée montre
          (WCAG 2.5.3, orbital-ui QA S09 P6). */
       if(busy){disabled=true;note='en cours';detail='en cours d’enregistrement sur cette cible'}
-      else if(!reachable){disabled=true;detail='état des captures inconnu, Jarvis injoignable : rien ne démarre'}
+      else if(!reachable){disabled=true;detail='état des captures inconnu, Maestro injoignable : rien ne démarre'}
       items.push({id:`target:${d.token}`,kind:'target',device:d.token,icon,label,note,detail,disabled});
     }
     if(!devices.length)

@@ -789,7 +789,7 @@
       ui.more=button(null,'jvx-btn jvx-btn-icon',()=>openPlaybackMenu(),{icon:'more',attrs:{'aria-label':'Plus de lecture','aria-haspopup':'menu','aria-expanded':'false',title:'Plus de lecture'}});
       /* § 5 / § 6 #21 (Slice 09): « Présenter ▾ » starts a presenter run here; during the run « Arrêter » stops it (also in fullscreen). */
       ui.present=button('Présenter','jvx-btn',()=>openPresentMenu(),{attrs:{'aria-haspopup':'menu','aria-expanded':'false','data-act':'present',
-        title:'Présenter cette variante : vous, Jarvis, ou une répétition (la partition mène)'}});
+        title:'Présenter cette variante : vous, Maestro, ou une répétition (la partition mène)'}});
       ui.stopRun=button('Arrêter','jvx-btn',()=>{runCommand('stop')},{attrs:{'data-act':'stop_run','data-danger':'',title:'Arrêter la présentation'}});
       ui.stopRun.hidden=true;
       /* presentation-edition-v1 Slice 09: « Modifier » opens the editor (the inspector) beside Variants on the variant and the scene ON SCREEN. */
@@ -2132,7 +2132,7 @@
       door.render();
       if(videoExport)videoExport.render();
       const blocked=presentBlocked();
-      attrs(ui.present,{'aria-disabled':blocked?'true':'false',title:blocked||'Présenter cette variante : vous, Jarvis, ou une répétition (la partition mène)'});
+      attrs(ui.present,{'aria-disabled':blocked?'true':'false',title:blocked||'Présenter cette variante : vous, Maestro, ou une répétition (la partition mène)'});
       const editBlock=editBlocked();
       ui.edit.hidden=false;
       attrs(ui.edit,{'aria-disabled':editBlock?'true':'false',title:editBlock||EDIT_TITLE});
@@ -2144,7 +2144,7 @@
       const blocked=presentBlocked();
       if(blocked){say('info',blocked);return}
       const box=ui.present.getBoundingClientRect?ui.present.getBoundingClientRect():{left:120,bottom:80};
-      const items=[{act:'user_presenter',label:'Vous présentez',icon:'play'},{act:'jarvis_presenter',label:'Jarvis présente',icon:'play'},
+      const items=[{act:'user_presenter',label:'Vous présentez',icon:'play'},{act:'jarvis_presenter',label:'Maestro présente',icon:'play'},
         {act:'rehearsal',label:'Répétition',icon:'play'}];
       const {menu,buttons}=W.buildMenu(kit,{head:'Présenter',label:'Présenter la variante',items,anchor:{x:box.left,y:box.bottom+4},
         width:win.innerWidth||1280,height:win.innerHeight||720,onPick:item=>{closeMenu(true);startPresenting(item.act)}});
@@ -2284,7 +2284,7 @@
         if(perms&&typeof perms.query==='function')state=(await perms.query({name:'window-management'})).state;
       }catch(_error){state='unavailable' /* intentional: an unknown permission name is the same answer as a refusal */}
       if(state==='granted')return 'other';
-      say('info',"Choisir l'écran demande l'autorisation « Gestion des fenêtres » du navigateur : déplacez la fenêtre de Jarvis sur l'écran voulu, puis « Plein écran ».");
+      say('info',"Choisir l'écran demande l'autorisation « Gestion des fenêtres » du navigateur : déplacez la fenêtre de Maestro sur l'écran voulu, puis « Plein écran ».");
       log('fullscreen_screen_choice_unavailable',{permission:state});
       return 'current';
     }

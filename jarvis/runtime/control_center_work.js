@@ -647,7 +647,7 @@ html[data-jarvis-theme="cosmos"] .choice.theme-choice.selected{
   });
   apiObject.register({
     id:'cosmos',name:'Cosmos',status:'experimental',preview:'cosmos',
-    description:'Interface épurée et incarnation réactive aux états de JARVIS.',
+    description:'Interface épurée et incarnation réactive aux états de Maestro.',
     mount(){setCosmosTools(true);cosmosRenderer.mount()},
     unmount(){cosmosRenderer.unmount();setCosmosTools(false)},
     setState(next){cosmosRenderer.setSnapshot(next)},
@@ -667,7 +667,7 @@ html[data-jarvis-theme="cosmos"] .choice.theme-choice.selected{
         </div>
       </label>`).join('');
     return `<section>
-      <h3>Apparence de JARVIS</h3>
+      <h3>Apparence de Maestro</h3>
       <div class="hint" style="margin-bottom:14px">Le thème change le renderer et la présentation des outils, jamais leur comportement. Le choix s'applique immédiatement.</div>
       <div class="choices">${cards}</div>
       <div class="notice info"><strong>Cosmos</strong> lit uniquement l'état sémantique de Voice. En mode Listening, sa waveform centrale utilise le microphone du navigateur pour suivre le volume réel ; si l'autorisation est refusée, elle reste plate au lieu de simuler une voix.</div>

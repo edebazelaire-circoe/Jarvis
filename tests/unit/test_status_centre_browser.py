@@ -661,7 +661,7 @@ def test_a_lost_status_says_the_pill_counts_are_unconfirmed(tmp_path):
     r = step["results"]
     assert r["lostMark"] is True and r["backMark"] is False
     assert [p["count"] for p in r["lost"]] == [p["count"] for p in r["before"]], "the last counts stay, said unconfirmed"
-    assert all(p["label"].endswith("compte non confirmé : Jarvis ne répond pas") for p in r["lost"]), r["lost"]
+    assert all(p["label"].endswith("compte non confirmé : Maestro ne répond pas") for p in r["lost"]), r["lost"]
     assert [p["label"] for p in r["back"]] == [p["label"] for p in r["before"]]
 
 

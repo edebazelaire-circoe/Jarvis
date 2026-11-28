@@ -76,7 +76,7 @@
   /* Ordre verrouillé (docs/06-ui-visual-spec.md › B) ; `heading` : le titre
      du sous-menu de la catégorie. */
   const SLOTS=Object.freeze([
-    Object.freeze({id:'jarvis',label:'JARVIS',heading:'État de Jarvis'}),
+    Object.freeze({id:'jarvis',label:'Maestro',heading:'État de Maestro'}),
     Object.freeze({id:'selection',label:'Sélection',heading:'Sélection'}),
     Object.freeze({id:'dossier',label:'Dossier',heading:'Dossier du Board'}),
     Object.freeze({id:'capture',label:'Capture',heading:'Capture'}),

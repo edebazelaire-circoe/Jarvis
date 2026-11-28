@@ -448,7 +448,7 @@ async def test_un_bloc_d_une_version_etrangere_desactive_l_enregistrement(served
     assert seen["pill"] == {"kind": "foreign", "text": "Version étrangère"}
     assert seen["saveDisabled"] is True
     assert all(seen["inputsDisabled"]), "les champs sont figés aussi : rien à saisir qui ne pourrait être écrit"
-    assert "autre version de JARVIS" in seen["stateText"] and "Enregistrer est désactivé" in seen["stateText"]
+    assert "autre version de Maestro" in seen["stateText"] and "Enregistrer est désactivé" in seen["stateText"]
     assert "remarque" in seen["diagLink"] and "Voir le diagnostic" in seen["diagLink"], "un lien vers le diagnostic"
     assert "wake_word_stored_version_unreadable" not in seen["text"], "le diagnostic n'encombre plus la vue ordinaire"
     diag = got(out["steps"][0], "diag")
@@ -705,7 +705,7 @@ async def test_un_refus_de_version_etrangere_relit_la_route_et_fige_la_page(serv
     assert after["saveDisabled"] is True, "le bouton ne reste plus actif sur un état périmé"
     assert all(after["inputsDisabled"]), "les champs sont figés"
     assert after["pill"]["kind"] == "foreign"
-    assert "autre version de JARVIS" in after["stateText"] and "Enregistrer est désactivé" in after["stateText"]
+    assert "autre version de Maestro" in after["stateText"] and "Enregistrer est désactivé" in after["stateText"]
     assert after["focus"] == "wwError", "le focus ne se perd pas dans le vide"
     assert len(gets(out)) >= 2, "la page a relu GET /api/wake-word après le refus"
     assert [r["method"] for r in posts(out)] == ["POST"], "un seul POST, refusé"

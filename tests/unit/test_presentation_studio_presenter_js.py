@@ -80,13 +80,13 @@ const paused=R.presenterModel(Object.assign({},JARVIS,{phase:'paused',speaking:n
 return {m,waiting:[waiting.voice,waiting.sequence],paused:[paused.voice,paused.pause.label,paused.lines,paused.sequence.text]};
 """)
     m = out["m"]
-    assert m["role"] == "Jarvis présente" and m["voice"] == {"state": "speaking", "text": "Jarvis parle"} and m["skip"] is True
+    assert m["role"] == "Maestro présente" and m["voice"] == {"state": "speaking", "text": "Maestro parle"} and m["skip"] is True
     assert m["sequence"] == {"text": "Séquence 2/3 · 4,2 s / 9,0 s", "percent": 47}
     assert any("mode réglé sur SIMPLE" in line for line in m["lines"])
-    assert out["waiting"][0] == {"state": "waiting", "text": "Jarvis va parler…"}
+    assert out["waiting"][0] == {"state": "waiting", "text": "Maestro va parler…"}
     assert out["waiting"][1]["text"] == "Séquence verrouillée : attente du début de la parole…"
     voice, label, lines, seq = out["paused"]
-    assert voice == {"state": "paused", "text": "Jarvis se tait (pause)"} and label == "Continuer" and seq.endswith("· en pause")
+    assert voice == {"state": "paused", "text": "Maestro se tait (pause)"} and label == "Continuer" and seq.endswith("· en pause")
     assert any("attend votre « continuer »" in line for line in lines), "an interrupted run says it never restarts by itself"
 
 

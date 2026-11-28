@@ -85,7 +85,7 @@ def test_five_categories_in_locked_order_and_no_retired_first_level(tmp_path):
                       "wedges:M.layoutWedges().length,placeholders:'PLACEHOLDERS' in M,"
                       "placeholderItems:'placeholderItems' in M})")
     assert v["ids"] == ["jarvis", "selection", "dossier", "capture", "settings"]
-    assert v["labels"] == ["JARVIS", "Sélection", "Dossier", "Capture", "Paramètres"]
+    assert v["labels"] == ["Maestro", "Sélection", "Dossier", "Capture", "Paramètres"]
     # Plus de Vidéo / Capture d'écran / Audio au premier niveau (ils vivent dans
     # l'arbre de Capture), et aucune catégorie retirée par le contrat.
     for retired in ("video", "screenshot", "audio", "boards", "files", "fichiers", "search", "recherche",

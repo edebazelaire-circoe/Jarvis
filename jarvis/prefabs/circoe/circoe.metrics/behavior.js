@@ -329,7 +329,7 @@ function buildCard(card, index) {
     root.insertBefore(n.chart.root, range);
   }
   open.addEventListener('click', function () {
-    try { jarvis.emit('card_open', {card_id: n.card.id}); } catch (_error) { say('Jarvis a refusé l’action.'); }
+    try { jarvis.emit('card_open', {card_id: n.card.id}); } catch (_error) { say('Maestro a refusé l’action.'); }
   });
   return n;
 }
@@ -526,7 +526,7 @@ function render(context) {
 function settle(result) {
   if (!result || result.name !== 'card_open') return;
   if (result.outcome === 'recorded' || result.outcome === 'applied') say('Ouverture demandée.');
-  else say('Jarvis a refusé l’action.');
+  else say('Maestro a refusé l’action.');
 }
 
 if (window.ResizeObserver) new ResizeObserver(function () { layout(); }).observe(gridEl);

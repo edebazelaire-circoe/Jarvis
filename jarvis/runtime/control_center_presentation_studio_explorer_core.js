@@ -113,7 +113,7 @@
     return `${date.getDate()} ${MONTHS[date.getMonth()]}`+(date.getFullYear()!==nowDate.getFullYear()?` ${date.getFullYear()}`:'');
   }
   function creatorLabel(value){
-    return value==='brain'?'Jarvis':value==='user'?'vous':value==='system'?'système':'';
+    return value==='brain'?'Maestro':value==='user'?'vous':value==='system'?'système':'';
   }
   function shortId(id){return typeof id==='string'?id.replace(/^psv_/,'').slice(0,6):''}
 
@@ -295,7 +295,7 @@
     presentation_studio_scene_reloading:{kind:'refused',text:"Une scène de la variante est en cours de rechargement à chaud : réessayez dans un instant."},
     presentation_studio_already_exists:{kind:'refused',text:"Cela existe déjà."},
     presentation_studio_corrupt_document:{kind:'failed',text:"Un document de la présentation est illisible ou incohérent : Core refuse d'y toucher. Le détail est dans le journal des erreurs."},
-    presentation_studio_unsupported_schema_version:{kind:'failed',text:"Un document de la présentation vient d'une version plus récente de JARVIS : Core refuse d'y toucher."},
+    presentation_studio_unsupported_schema_version:{kind:'failed',text:"Un document de la présentation vient d'une version plus récente de Maestro : Core refuse d'y toucher."},
     presentation_studio_storage_io:{kind:'failed',text:"Core n'a pas pu lire ou écrire les fichiers de la présentation. Rien n'a été modifié."},
     presentation_studio_invalid:{kind:'refused',text:"Core a refusé cette valeur."},
     presentation_studio_scene_incompatible:{kind:'refused',text:"Les valeurs ou les réglages de la scène ne tiennent pas dans cette version : rien n'a été créé, rien n'est adapté à votre place."},

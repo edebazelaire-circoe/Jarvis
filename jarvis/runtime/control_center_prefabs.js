@@ -60,13 +60,13 @@ const JarvisPrefabLibraryCore=(function(){
      d'un mot et d'une icône, jamais seule. */
   const KINDS=Object.freeze([
     {key:'base',label:'Base',plural:'Base',tone:'base',icon:'lock',
-      means:'Livré avec JARVIS, jamais modifié. Protégé : seul JARVIS peut le modifier, à votre demande explicite.'},
+      means:'Livré avec Maestro, jamais modifié. Protégé : seul Maestro peut le modifier, à votre demande explicite.'},
     {key:'base_edited',label:'Base modifiée à votre demande',plural:'Base modifiée',tone:'edited',icon:'pen',
-      means:'Prefab de base modifié par JARVIS à votre demande ; vos mots sont cités dans son historique.'},
+      means:'Prefab de base modifié par Maestro à votre demande ; vos mots sont cités dans son historique.'},
     {key:'fork',label:'Fork',plural:'Forks',tone:'fork',icon:'branch',
       means:'Copie d’un autre prefab sous un nouvel identifiant ; le prefab d’origine est indiqué.'},
     {key:'custom',label:'Custom',plural:'Custom',tone:'custom',icon:'spark',
-      means:'Créé de toutes pièces sur ce poste, par vous ou par JARVIS.'},
+      means:'Créé de toutes pièces sur ce poste, par vous ou par Maestro.'},
   ]);
   const KIND_BY_KEY=Object.freeze(Object.fromEntries(KINDS.map(k=>[k.key,k])));
 
@@ -88,19 +88,19 @@ const JarvisPrefabLibraryCore=(function(){
   });
 
   /* `publication.json` › `provenance.origin` et `created_by.actor`. */
-  const ORIGINS=Object.freeze({base:'Livrée avec JARVIS',custom:'Création',fork:'Fork',revision:'Révision',base_edit:'Édition de base'});
-  const ACTORS=Object.freeze({system:'JARVIS (livré)',brain:'JARVIS',user:'vous'});
+  const ORIGINS=Object.freeze({base:'Livrée avec Maestro',custom:'Création',fork:'Fork',revision:'Révision',base_edit:'Édition de base'});
+  const ACTORS=Object.freeze({system:'Maestro (livré)',brain:'Maestro',user:'vous'});
   const EVENT_CLASSES=Object.freeze({
     state:{label:'État',means:'écrit dans les données de la fenêtre (enregistré par Core)'},
-    notify:{label:'Signal',means:'prévient JARVIS à son prochain tour ; n’écrit rien'},
+    notify:{label:'Signal',means:'prévient Maestro à son prochain tour ; n’écrit rien'},
   });
   const VERSION_STATUS=Object.freeze({ok:'',tampered:'altérée (empreinte différente)',unreadable:'illisible',
     conflict:'en conflit avec le paquet livré'});
 
   const ERRORS=Object.freeze({
     base_protected:{title:'Identifiant réservé aux prefabs de base',
-      say:'Core refuse cet identifiant : le préfixe « jarvis. » appartient aux prefabs livrés avec JARVIS.',
-      hint:'Le préfixe « jarvis. » est réservé. Forker ne modifie jamais une base : choisissez votre propre préfixe (par exemple « team. »). Seul JARVIS modifie une base, et seulement à votre demande explicite.'},
+      say:'Core refuse cet identifiant : le préfixe « jarvis. » appartient aux prefabs livrés avec Maestro.',
+      hint:'Le préfixe « jarvis. » est réservé. Forker ne modifie jamais une base : choisissez votre propre préfixe (par exemple « team. »). Seul Maestro modifie une base, et seulement à votre demande explicite.'},
     id_taken:{title:'Identifiant déjà pris',say:'Un prefab de la bibliothèque porte déjà cet identifiant : rien n’a été publié.',
       hint:'Forker publie toujours un NOUVEL identifiant ; reprendre celui d’un prefab existant le modifierait. Choisissez-en un autre, par exemple en ajoutant « -2 ».'},
     invalid_definition:{title:'Définition refusée par Core',hint:'Corrigez les points listés puis publiez de nouveau ; rien n’a été écrit.'},
@@ -298,7 +298,7 @@ const JarvisPrefabLibraryCore=(function(){
     }else if(kind==='base_edited'){
       const n=lineage?lineage.baseEdits.length:0;
       out.push({key:'base_edited',label:KIND_BY_KEY.base_edited.label,tone:'edited',icon:'pen',
-        title:n?`${plural(n,'édition de base','éditions de base')} faite(s) par JARVIS à votre demande ; vos mots sont cités dans l’historique`
+        title:n?`${plural(n,'édition de base','éditions de base')} faite(s) par Maestro à votre demande ; vos mots sont cités dans l’historique`
           :KIND_BY_KEY.base_edited.means});
     }else if(kind===null){
       out.push({key:'pending',label:'Provenance…',tone:'muted',icon:null,title:'Lecture de l’historique de ce prefab'});
@@ -1055,7 +1055,7 @@ if(typeof module!=='undefined'&&module.exports)module.exports=JarvisPrefabLibrar
       if(S.selected)return;
       replace(D.empty,
         h('h3',{text:'Bibliothèque partagée de ce poste'}),
-        h('p',{text:'Chaque prefab est une fenêtre réutilisable que JARVIS et vous placez sur la scène. Choisissez-en un pour l’inspecter, le prévisualiser avec ses données d’exemple, le placer sur la scène ou le forker.'}),
+        h('p',{text:'Chaque prefab est une fenêtre réutilisable que Maestro et vous placez sur la scène. Choisissez-en un pour l’inspecter, le prévisualiser avec ses données d’exemple, le placer sur la scène ou le forker.'}),
         h('dl',{class:'pfb-legend'},C.KINDS.map(k=>[h('dt',{},chip({label:k.label,tone:k.tone,icon:k.icon})),h('dd',{text:k.means})])),
         guardNode(null));
     });
@@ -1065,7 +1065,7 @@ if(typeof module!=='undefined'&&module.exports)module.exports=JarvisPrefabLibrar
     return h('aside',{class:'pfb-guard','aria-label':'Protection des prefabs de base'},icon('lock','pfb-guard-icon'),
       h('div',{},
         h('strong',{text:entryKind?'Prefab de base · protégé':'Les prefabs de base sont protégés'}),
-        h('p',{text:'Cette bibliothèque ne modifie jamais un prefab de base. Seul JARVIS peut le faire, et seulement quand vous le lui demandez explicitement : vos mots sont alors cités dans l’historique, avec la date.'}),
+        h('p',{text:'Cette bibliothèque ne modifie jamais un prefab de base. Seul Maestro peut le faire, et seulement quand vous le lui demandez explicitement : vos mots sont alors cités dans l’historique, avec la date.'}),
         h('p',{text:entryKind?'Pour une variante (couleur, libellés, réglages), utilisez « Forker en nouveau prefab » : la copie porte un nouvel identifiant et l’original ne change pas.'
           :'Pour une variante, forkez : la copie porte un nouvel identifiant et l’original ne change pas.'}),
         edits?h('p',{class:'pfb-guard-edits',text:`Ce prefab a été modifié à votre demande ${edits===1?'une fois':`${edits} fois`} : voir « Versions et provenance ».`}):null));
@@ -1099,7 +1099,7 @@ if(typeof module!=='undefined'&&module.exports)module.exports=JarvisPrefabLibrar
         :h('span',{class:'pfb-vone',text:`v${detail.version}`});
       if(pick.tagName==='LABEL')pick.querySelector('select').value=String(detail.version);
       const first=lineage&&lineage.versions[0];
-      const owner=row&&row.class==='base'?'Livré avec JARVIS'
+      const owner=row&&row.class==='base'?'Livré avec Maestro'
         :first?`Créé par ${C.ACTORS[first.actor]||first.actor||'?'} le ${C.formatWhen(first.at)}`:'';
       replace(D.head,
         h('div',{class:'pfb-titleline'},h('h3',{id:'pfbDetailTitle',tabindex:'-1',dir:'auto',text:m.title||detail.id}),h('span',{class:'pfb-badges'},badges.map(chip))),
@@ -1303,7 +1303,7 @@ if(typeof module!=='undefined'&&module.exports)module.exports=JarvisPrefabLibrar
             h('span',{class:`pfb-evclass is-${e.cls}`,title:cls?cls.means:null,text:cls?cls.label:e.cls}),
             h('code',{class:'pfb-logpayload',text:e.payload}));
         }))
-        :h('p',{class:'pfb-logempty',text:'Interagissez avec l’aperçu : chaque événement émis s’affiche ici. Rien n’est envoyé à Core ni à JARVIS.'}));
+        :h('p',{class:'pfb-logempty',text:'Interagissez avec l’aperçu : chaque événement émis s’affiche ici. Rien n’est envoyé à Core ni à Maestro.'}));
     });
   }
 
@@ -1411,7 +1411,7 @@ if(typeof module!=='undefined'&&module.exports)module.exports=JarvisPrefabLibrar
               :v.status==='ok'?h('button',{type:'button',class:'pfb-link',dataset:{version:String(v.version)},text:'Afficher'}):null),
           v.baseEdit?h('figure',{class:'pfb-quote'},
             h('figcaption',{class:'pfb-quote-cap'},h('strong',{text:'Votre demande, citée telle quelle'}),
-              ` · modification faite par JARVIS le ${C.formatWhen(v.at)}`),
+              ` · modification faite par Maestro le ${C.formatWhen(v.at)}`),
             h('blockquote',{},icon('quote','pfb-quote-mark'),h('p',{},'« ',iso(v.baseEdit.request),' »')),
             v.baseEdit.confirmed?h('p',{class:'pfb-confirmed',text:'Confirmée par vous'}):null,
             /* L'identifiant brut du témoin sert au diagnostic, pas à la lecture : replié. */

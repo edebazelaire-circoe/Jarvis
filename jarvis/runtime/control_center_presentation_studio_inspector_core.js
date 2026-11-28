@@ -353,7 +353,7 @@ html:not(.jvx-open) #${PANEL_ID} .jvi-context{display:none}
      value is KEPT and said in the user's words, never Core's English transport text (presentation-edition-v1 Slice 09 QA). */
   const UNREACHABLE_CODES=new Set(['unreachable','timeout','core_unreachable','core_timeout','core_unavailable','network']);
   function isUnreachable(code,http){return UNREACHABLE_CODES.has(String(code||''))||http===502||http===503||http===504}
-  const UNSAVED_TEXT='Jarvis ne joint pas son moteur (Core) : votre saisie est gardée ici mais n’est pas enregistrée. Elle le sera dès que Core répondra, ou avec « Réessayer ».';
+  const UNSAVED_TEXT='Maestro ne joint pas son moteur (Core) : votre saisie est gardée ici mais n’est pas enregistrée. Elle le sera dès que Core répondra, ou avec « Réessayer ».';
   const HISTORY_TEXT=Object.freeze({
     history_unavailable:'Historique indisponible',nothing_to_undo:'Rien à annuler',nothing_to_redo:'Rien à rétablir',
     stale:'L\'historique a changé',refused:'Refusé'});

@@ -506,7 +506,7 @@ async def test_the_served_page_carries_the_dock_button_the_view_and_the_module(t
         assert attribute in view
     assert 'aria-live="polite"' in view and 'type="search"' in view
     # L'aide dit la règle des bases.
-    assert "seul JARVIS le peut, à votre demande explicite" in view
+    assert "seul Maestro le peut, à votre demande explicite" in view
 
 
 def test_every_element_the_browser_block_reaches_for_exists_and_page_shortcuts_stop_at_the_view():

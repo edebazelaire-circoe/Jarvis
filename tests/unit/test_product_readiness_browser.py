@@ -83,7 +83,7 @@ def test_first_launch_opens_the_preparation_runs_a_named_repair_and_starts_on_a_
     _no_errors(step)
     r = step["results"]
     boot = r["boot"]
-    assert boot["shown"] and boot["title"] == "Bienvenue dans JARVIS" and boot["count"] == "4 sur 6 indispensables prêts"
+    assert boot["shown"] and boot["title"] == "Bienvenue dans Maestro" and boot["count"] == "4 sur 6 indispensables prêts"
     assert boot["groups"] == ["Indispensable", "Comptes et services", "Ce poste"]
     assert boot["start"] == "true" and boot["quit"] is True
     assert boot["rows"]["brain"]["actions"] == ["Se connecter", "Vérifier à nouveau"]
@@ -96,7 +96,7 @@ def test_first_launch_opens_the_preparation_runs_a_named_repair_and_starts_on_a_
     assert r["prepared"]["start"] is None and r["prepared"]["count"] == "6 sur 6 indispensables prêts"
     # La ligne est prête dans le rapport rendu : sa propre phrase le dit, aucune consigne « en cours » périmée ne reste.
     assert r["prepared"]["rows"]["render"]["state"] == "ready" and r["prepared"]["rows"]["render"]["said"] is None
-    assert not r["started"]["shown"] and "JARVIS est prêt" in r["started"]["toast"]
+    assert not r["started"]["shown"] and "Maestro est prêt" in r["started"]["toast"]
     paths = [call for call in step["calls"] if "/api/product/" in call]
     assert paths[:1] == ["GET /api/product/readiness"]
     assert "POST /api/product/readiness/actions/brain_sign_in" in paths
@@ -109,7 +109,7 @@ def test_a_refused_action_says_its_cause_in_the_line_and_escape_gives_focus_back
             "readiness": report(render=Probe({"status": "install_failed", "last_error_code": "local_capability_install_offline"})),
             "readinessActions": {"render_repair": {"status": 503, "answer": {
                 "code": "core_unreachable", "detail": "Core is unreachable: ConnectionRefusedError",
-                "message": "Le moteur de JARVIS ne répond pas. Il redémarre en général seul ; sinon, quittez puis relancez JARVIS."}}}}
+                "message": "Le moteur de Maestro ne répond pas. Il redémarre en général seul ; sinon, quittez puis relancez Maestro."}}}}
     detail = "(document.querySelector('#jvReadiness li[data-item=render] .rd-said + details code')||{}).textContent||null"
     actions = [
         ["eval", "settle", "1", 1600],
@@ -124,7 +124,7 @@ def test_a_refused_action_says_its_cause_in_the_line_and_escape_gives_focus_back
     r = step["results"]
     row = r["refused"]["rows"]["render"]
     # Revue m3 : la phrase du produit dans la ligne, le code et la cause technique sous « Détails ».
-    assert row["role"] == "alert" and row["said"].startswith("Le moteur de JARVIS ne répond pas")
+    assert row["role"] == "alert" and row["said"].startswith("Le moteur de Maestro ne répond pas")
     assert "core_unreachable" not in row["said"] and "Error" not in row["said"]
     assert r["detail"] == "core_unreachable : Core is unreachable: ConnectionRefusedError"
     assert "Internet" in r["refused"]["text"]
@@ -147,7 +147,7 @@ def test_an_unreadable_report_never_opens_alone_and_says_why_on_demand(tmp_path)
     r = step["results"]
     assert r["alone"] is False
     assert "Lecture impossible" in r["said"]["text"] and "http_error" in r["said"]["text"] and r["said"]["retry"]
-    assert r["after"]["title"] == "JARVIS est prêt" and r["after"]["startText"] == "Fermer"
+    assert r["after"]["title"] == "Maestro est prêt" and r["after"]["startText"] == "Fermer"
 
 
 def test_the_presentation_home_carries_the_preparation_line(tmp_path):

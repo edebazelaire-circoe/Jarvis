@@ -43,7 +43,7 @@ def test_tab_and_panel_ids_roles_and_reuse_of_panel():
     markup = _chat_markup(PAGE.read_text(encoding="utf-8"))
     tab = re.search(r'<button type="button" class="chat-tab rail-tab" id="chatTab"[^>]*><svg [^>]*>.*?</svg></button>', markup)
     assert tab, "the Chat button is a real button, an icon (no « CHAT » text since 2026-10-29)"
-    for attribute in ('aria-controls="chatPanel"', 'aria-expanded="false"', 'aria-label="Chat · écrire à Jarvis"'):
+    for attribute in ('aria-controls="chatPanel"', 'aria-expanded="false"', 'aria-label="Chat · écrire à Maestro"'):
         assert attribute in tab.group(0)
     head = re.search(r'<section class="panel chat-panel" id="chatPanel"[^>]*>', markup).group(0)
     assert 'aria-labelledby="chatTitle"' in head and " hidden" in head

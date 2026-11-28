@@ -221,7 +221,7 @@ def test_the_voice_switch_without_launcher_and_with_an_unreadable_choice(tmp_pat
       const L=(o)=>({...S,voice_online:false,voice_lifecycle:o});
       const item=s=>J.jarvisItemsOf(J.factsOf(s,'ok')).find(r=>r.id==='voice_power');
       out({restart:item(L({preference:'sleep',state:'not_running',code:'voice_not_running',
-          message:'La voix est rallumée mais ne tourne pas : relancez Voice (ou JARVIS) pour l’utiliser.'})),
+          message:'La voix est rallumée mais ne tourne pas : relancez Voice (ou Maestro) pour l’utiliser.'})),
         unreadable:item(L({preference:'unreadable',state:'degraded',code:'voice_preference_unreadable',
           message:'Le choix de voix enregistré est illisible.'}))})""")
     assert got["restart"]["checked"] is True and got["restart"]["note"] == "à relancer"

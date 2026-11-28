@@ -134,7 +134,7 @@ async def test_confirmed_open_starts_remotion_studio_on_the_exact_pin_in_a_new_t
         {"value": "frames", "expr": f"[...document.querySelectorAll('{X} iframe')].filter(f=>String(f.src).includes('{studio_url}')).length"}])
     reads = _ok(result)
     assert "Scène 2 sur 2" in reads["dialog"] and "Sans bac à sable" in reads["dialog"], reads["dialog"]
-    assert "un agent de Jarvis" in reads["dialog"], "the provenance of THAT version (written by the brain) is read and shown"
+    assert "un agent de Maestro" in reads["dialog"], "the provenance of THAT version (written by the brain) is read and shown"
     assert studio_url in reads["tabs"], ("a new tab on Remotion Studio's address", reads["tabs"])
     assert runner.launches and "launch" in runner.calls, "Core really started the (fake) process"
     b, a = json.loads(reads["beforeState"]), json.loads(reads["afterState"])

@@ -153,7 +153,7 @@ def test_pending_is_a_state_not_a_bubble_until_accepted(tmp_path):
     assert any(n.startswith("chat-note|") and "Message transmis" in n for n in before["notes"])
     assert before["composer"]["value"] == ""
     assert after["bubbles"][-1]["text"] == "Tu es là ?"
-    assert any("Jarvis traite votre message" in n for n in after["notes"])
+    assert any("Maestro traite votre message" in n for n in after["notes"])
 
 
 def test_locked_when_voice_active_and_explains(tmp_path):
@@ -246,7 +246,7 @@ def test_retry_reuses_client_request_id(tmp_path):
         {"type": "Autre message"}, {"key": "Enter"}, _until(f"{BUBBLES}===8", name="next"), {"value": "next"},
     ])
     unknown, r, nxt = out["reads"]["unknown"], out["reads"]["r"], out["reads"]["next"]
-    assert "Jarvis Core ne répond pas (core_timeout)" in unknown["sendStatus"]["text"]
+    assert "Maestro Core ne répond pas (core_timeout)" in unknown["sendStatus"]["text"]
     assert "sans doublon" in unknown["sendStatus"]["text"] and unknown["sendStatus"]["retryHidden"] is False
     assert unknown["composer"]["value"] == "Rapport ?"
     first, second = r["fake"]["turns"]
@@ -352,7 +352,7 @@ def test_edited_text_after_unknown_outcome_is_a_new_message(tmp_path):
 def test_core_side_failures_name_jarvis_core(tmp_path):
     out = _drive(tmp_path, [OPEN, {"wait": 2000}, READ], setup="window.__chat.stateError='core_unreachable'")
     r = out["reads"]["r"]
-    assert r["lock"]["text"] == "Jarvis Core ne répond pas." and r["composer"]["ariaDisabled"] == "true"
+    assert r["lock"]["text"] == "Maestro Core ne répond pas." and r["composer"]["ariaDisabled"] == "true"
     # No conversation known yet: no events read at all (never `conversation_id=null`).
     assert not any("/api/conversations/events" in c for c in r["fake"]["calls"]), r["fake"]["calls"]
 
@@ -431,9 +431,9 @@ def test_core_hang_blames_core_not_the_control_center(tmp_path):
         READ,
     ])
     waiting, r = out["reads"]["waiting"], out["reads"]["r"]
-    assert waiting["feed"] == "Jarvis tarde à répondre · lecture de l’état", waiting["feed"]
+    assert waiting["feed"] == "Maestro tarde à répondre · lecture de l’état", waiting["feed"]
     assert out["reads"]["until:locked"] is True
-    assert r["lock"]["text"] == "Jarvis Core ne répond pas.", r["lock"]["text"]
+    assert r["lock"]["text"] == "Maestro Core ne répond pas.", r["lock"]["text"]
     assert r["snap"]["state"] is not None and r["snap"]["view"]["locked"] is True
 
 
@@ -470,8 +470,8 @@ def test_one_coherent_status_never_live_beside_the_lock(tmp_path):
     ])
     live, r = out["reads"]["live"], out["reads"]["r"]
     assert live["feed"] == "En direct"
-    assert r["lock"]["text"] == "Jarvis Core ne répond pas."
-    assert r["feed"].startswith("Connexion interrompue · Jarvis Core ne répond pas · nouvel essai"), r["feed"]
+    assert r["lock"]["text"] == "Maestro Core ne répond pas."
+    assert r["feed"].startswith("Connexion interrompue · Maestro Core ne répond pas · nouvel essai"), r["feed"]
     assert out["reads"]["until:back"] is True
 
 

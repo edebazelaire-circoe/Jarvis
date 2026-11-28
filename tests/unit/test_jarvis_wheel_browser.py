@@ -117,7 +117,7 @@ def test_jarvis_submenu_reads_the_beat_and_offers_no_fake_control(tmp_path):
     out = _drive(tmp_path, plans)
     for step in out:
         sub = step["results"]["sub"]
-        assert sub["open"] and sub["subs"] == 1 and sub["head"] == "État de Jarvis", sub
+        assert sub["open"] and sub["subs"] == 1 and sub["head"] == "État de Maestro", sub
         assert [i["id"] for i in sub["items"]] == ["voice", "wake", "agent", "subagents", "voice_settings"]
         by = {i["id"]: i for i in sub["items"]}
         assert by["voice"]["note"] == "Veille · IDLE" and by["voice"]["kind"] == "status"
@@ -132,7 +132,7 @@ def test_jarvis_submenu_reads_the_beat_and_offers_no_fake_control(tmp_path):
         names = " ".join(i["name"].lower() for i in sub["items"])
         for word in ("pause", "réveiller", "endormir", "mettre en veille"):
             assert word not in names, word
-        assert sub["sector"] == "JARVIS — voix : veille · 2 sous-agents"
+        assert sub["sector"] == "Maestro — voix : veille · 2 sous-agents"
         _no_errors(step)
 
 
@@ -163,7 +163,7 @@ def test_an_open_jarvis_submenu_follows_the_beat_then_says_unknown_when_status_i
     assert [i["note"] for i in lost["items"][:3]] == ["état inconnu"] * 3, lost["items"]
     assert [i["tone"] for i in lost["items"][:4]] == ["unknown"] * 4
     assert "Claude" not in json.dumps(lost["items"]) and "LISTEN" not in json.dumps(lost["items"])
-    assert lost["sector"] == "JARVIS — état inconnu, statut illisible"
+    assert lost["sector"] == "Maestro — état inconnu, statut illisible"
     # Le battement de la page, une lecture par seconde environ ; le sous-menu n'en ajoute aucune.
     assert 3 <= r["reads"] <= 6, r["reads"]
     lines = "\n".join(c["text"] for c in step["console"])
