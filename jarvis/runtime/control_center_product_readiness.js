@@ -16,6 +16,9 @@
      dans un `finally`. Tant qu'une ligne est « En cours », le rapport est relu toutes les `POLL_MS`.
    - **Commencer** (actif quand tout l'indispensable est prêt) : `POST /api/product/onboarding/complete` → Board
      Présentation actif, jamais Assistant.
+   - **Mode assistant Symphonia** (`assistant_mode` du rapport) : le serveur ne met aucune ligne de cerveau local ; la
+     ligne « Symphonia, le cerveau de Maestro » suit le bloc `assistant` de Core ; le chapeau dit « Encore N étapes
+     pour que Maestro soit prêt » (`docs/symphonia-assistant-mode.md` § 3).
 
    Bloc pur (`parse`, `progressOf`, `headlineOf`, `shouldOpen`, `homeLineOf`, `elapsed`) exécuté par node dans
    `tests/unit/test_product_readiness_js.py` ; bloc navigateur éprouvé par
@@ -61,7 +64,7 @@
     return {ok:true,report:Object.freeze({ready:payload.ready===true,items:Object.freeze(items),groups:Object.freeze(groups),
       edition:text(payload.edition),installed:payload.installed===true,checkedAt:text(payload.checked_at),
       running:Object.freeze(isObject(payload.running_elapsed_s)?{...payload.running_elapsed_s}:{}),
-      onboarded:onboarding.completed===true,managed:launcher.managed===true})};
+      onboarded:onboarding.completed===true,managed:launcher.managed===true,assistantMode:payload.assistant_mode===true})};
   }
 
   function progressOf(report){
@@ -70,15 +73,18 @@
     return {done,total:required.length,remaining:required.length-done};
   }
 
+  /* Mode assistant Symphonia (`assistantMode`) : le chapeau reste neutre sur la suite (le PA répond, la présentation
+     n'est qu'une des surfaces) ; le mode local garde ses phrases mot pour mot. */
   function headlineOf(report){
     if(!report)return {tone:'unknown',title:'Préparation de Maestro',text:'Lecture de l’état de Maestro…'};
     const p=progressOf(report);
     if(report.ready)return {tone:'ready',title:report.onboarded?'Maestro est prêt':'Bienvenue dans Maestro',
-      text:report.onboarded?'Tout l’indispensable est en place.':'Tout l’indispensable est en place. Vous pouvez commencer votre première présentation.'};
+      text:report.onboarded?'Tout l’indispensable est en place.':report.assistantMode?'Tout l’indispensable est en place. Vous pouvez commencer.'
+        :'Tout l’indispensable est en place. Vous pouvez commencer votre première présentation.'};
     const busy=report.items.some(i=>i.required&&i.state==='in_progress');
     const left=p.remaining===1?'Encore 1 étape':`Encore ${p.remaining} étapes`;
     return {tone:busy?'working':'todo',title:report.onboarded?'Maestro demande votre attention':'Bienvenue dans Maestro',
-      text:`${left} avant votre première présentation. Les comptes et services sont facultatifs : vous pourrez les relier plus tard.`};
+      text:`${left} ${report.assistantMode?'pour que Maestro soit prêt':'avant votre première présentation'}. Les comptes et services sont facultatifs : vous pourrez les relier plus tard.`};
   }
 
   /* Ouvrir au chargement ? Édition produit seulement ; premier lancement à faire, ou un indispensable n'est plus prêt. */

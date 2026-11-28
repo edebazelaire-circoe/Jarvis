@@ -25,9 +25,14 @@ Actions :
   réparation réinstalle après la remise d'un runtime ; Core répond 202 et l'état se relit) ;
 - `brain_install_guide` : rend la page officielle d'Anthropic à ouvrir (HV-PACKAGE-02 : rien n'est téléchargé) ;
 - `brain_sign_in` : ouvre `claude auth login` dans sa fenêtre ; l'état se relit toutes les quelques secondes ;
+  en mode assistant Symphonia, ces deux actions sont refusées (`409 assistant_mode_local_brain_refused`) ;
 - `connect_circoe` : enregistre le plugin Circuit Toolbox s'il manque puis lance sa connexion ; rend l'adresse de
   consentement à ouvrir (`docs/mcp/plugins.md` §3.3) ;
 - `open_connections` : navigation dans la page (rien côté serveur).
+
+Mode assistant Symphonia (`docs/symphonia-assistant-mode.md` § 3) : le cerveau est le PA de Symphonia. La CLI Claude
+n'est jamais sondée ; la ligne « Symphonia, le cerveau de Maestro » suit le bloc `assistant` de `/v1/health` (la même
+lecture, relayée par `assistant_block_from_health` comme `/api/status` et `launcher.json`).
 """
 
 from __future__ import annotations
@@ -48,10 +53,13 @@ from jarvis.domain.product_connectors import CIRCUIT_TOOLBOX_ENDPOINT
 from jarvis.domain.product_readiness import (
     ActionId, BrainFacts, Probe, ReadinessFacts, report_payload,
 )
+from jarvis.domain.symphonia_assistant import LOCAL_BRAIN_REFUSED, AssistantModeConfig
 from jarvis.installation import Installation, detect_installation
 from jarvis.private_runtime import PackageLayout, package_layout, verify_package
 from jarvis.protocol.client import ForwardRefused
 from jarvis.runtime import brain_cli
+from jarvis.runtime.assistant_containment import refusal_message
+from jarvis.runtime.assistant_status import assistant_block_from_health
 from jarvis.runtime.journal import RuntimeJournal
 from jarvis.runtime.product_launcher import launcher_alive
 
@@ -85,6 +93,8 @@ RENDER_DONE = {"ready": "Moteur de rendu prêt.", "running": "Moteur de rendu pr
                "not_installed": "Le moteur de rendu n'est pas encore préparé."}
 #: Actions qui créent quelque chose : jamais deux à la fois (double clic, deux onglets ; O4 de la revue).
 SERIALIZED_ACTIONS = frozenset({ActionId.CONNECT_CIRCOE, ActionId.BRAIN_SIGN_IN})
+#: Actions du cerveau local : refusées en mode assistant Symphonia, où le PA est le seul cerveau (§ 3).
+LOCAL_BRAIN_ACTIONS = frozenset({ActionId.BRAIN_INSTALL_GUIDE, ActionId.BRAIN_SIGN_IN})
 NOT_INSTALLED = "Cette action ne concerne que le Maestro installé."
 
 
@@ -128,8 +138,11 @@ class ProductReadinessService:
                  monotonic: Callable[[], float] = time.monotonic,
                  pid_alive: Callable[[int], bool] | None = None,
                  ref_alive: Callable[[str], bool] | None = None,
-                 voice_view: Callable[[], Mapping[str, Any]] | None = None) -> None:
+                 voice_view: Callable[[], Mapping[str, Any]] | None = None,
+                 assistant: AssistantModeConfig | None = None) -> None:
         self._transport = transport
+        #: Mode de ce Control Center (résolu une fois par `jarvis.app`) ; absent : mode local, la page d'avant.
+        self._assistant = assistant if assistant is not None else AssistantModeConfig()
         self._runtime_root = Path(runtime_root)
         self._journal = journal
         self._list_audio = list_audio
@@ -257,11 +270,18 @@ class ProductReadinessService:
         except Exception as exc:  # noqa: BLE001 - line shows the cause
             return Probe(error=f"browser_lookup_failed: {type(exc).__name__}: {exc}"[:300])
 
+    async def _no_brain(self) -> None:
+        return None
+
     async def facts(self, *, force: bool = False) -> ReadinessFacts:
+        symphonia = self._assistant.is_symphonia
+        # Mode assistant : la CLI Claude n'est jamais sondée (aucun processus lancé), le PA est le cerveau.
         core, edition, connectors, render, export_root, brain, audio = await asyncio.gather(
             self._core_get("/v1/health"), self._core_get("/v1/boards/edition"),
             self._core_get("/v1/edition/connectors"), self._core_get("/v1/local-capabilities/remotion"),
-            self._core_get("/v1/exports/root"), self._brain(force=force), self._audio(force=force))
+            self._core_get("/v1/exports/root"), self._no_brain() if symphonia else self._brain(force=force),
+            self._audio(force=force))
+        assistant = self._assistant_probe(core) if symphonia else None
         if render.ok:
             render = Probe(value=(render.value or {}).get("capability"))
         if export_root.ok:
@@ -275,7 +295,17 @@ class ProductReadinessService:
                               connectors=connectors, render=render, brain=brain, browser=self._browser(), audio=audio,
                               voice=self._voice(),
                               disk_free=self._disk(), layout_missing=self._layout_missing(), export_root=export_root,
-                              integrity=self._integrity, running=running)
+                              integrity=self._integrity, running=running, assistant=assistant)
+
+    @staticmethod
+    def _assistant_probe(core: Probe) -> Probe:
+        """Le bloc `assistant` de la lecture `/v1/health` déjà faite, validé par le relais commun ; ou sa cause : la
+        cause de la lecture tombée, `assistant_status_block_missing|block_invalid|mode_mismatch`."""
+
+        if not core.ok:
+            return Probe(error=core.error)
+        block, problem = assistant_block_from_health(core.value, expect_symphonia=True)
+        return Probe(value=block) if problem is None else Probe(error=problem)
 
     def _settle_render(self, render: Probe, now: float) -> None:
         """Retire la marque d'une préparation du moteur de rendu quand Core a fini (QA runtime m1), ou passé
@@ -528,11 +558,18 @@ class ProductReadinessService:
         return {"status": "done", "message": RENDER_DONE.get(status, "Moteur de rendu : état relevé, voyez la ligne."),
                 "capability_status": status}
 
+    def _refuse_local_brain(self, action: ActionId) -> None:
+        if self._assistant.is_symphonia and action in LOCAL_BRAIN_ACTIONS:
+            raise ReadinessActionError(409, LOCAL_BRAIN_REFUSED, refusal_message(self._assistant),
+                                       f"{action.value} is a local-brain action; the brain is the Symphonia PA")
+
     async def _brain_install_guide(self) -> dict[str, Any]:
+        self._refuse_local_brain(ActionId.BRAIN_INSTALL_GUIDE)
         return {"status": "open", "url": brain_cli.INSTALL_GUIDE_URL,
                 "message": "Installez Claude Code depuis la page d'Anthropic, puis revenez ici et vérifiez à nouveau."}
 
     async def _brain_sign_in(self) -> dict[str, Any]:
+        self._refuse_local_brain(ActionId.BRAIN_SIGN_IN)
         if self._signing_in():
             return {"status": "started", "message": "Une connexion est déjà ouverte dans sa fenêtre."}
         cli = await asyncio.to_thread(self._locate_brain)

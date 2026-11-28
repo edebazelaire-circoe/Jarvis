@@ -483,3 +483,171 @@ async def test_a_reused_launcher_pid_hides_quit(tmp_path):
         reused.request_quit()
     same = service(tmp_path, FakeCore(), pid_alive=lambda pid: False, ref_alive=lambda ref: ref == "4242:9")
     assert same.launcher()["managed"] is True
+
+
+# ---------------------------------------------------------------------- mode assistant Symphonia (Slice 05, § 3)
+# Le cerveau est le PA de Symphonia : aucune ligne de cerveau local (ni Claude, ni connexion, ni choix), la ligne
+# « Symphonia, le cerveau de Maestro » suit le bloc `assistant` de Core (`docs/symphonia-assistant-mode.md` § 3, § 8).
+
+from jarvis.domain.symphonia_assistant import (  # noqa: E402 - section-local imports keep the Slice 07 block untouched
+    DEGRADED_MESSAGES, LOCAL_BRAIN_REFUSED, AssistantMode, AssistantModeConfig, DegradedReason,
+)
+
+FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "symphonia_assistant"
+SYMPHONIA = AssistantModeConfig(AssistantMode.SYMPHONIA, "https://symphonia.example.com", "cli")
+LOCAL_BRAIN_ACTIONS = {ActionId.BRAIN_SIGN_IN.value, ActionId.BRAIN_INSTALL_GUIDE.value}
+
+
+def assistant_block(name: str, **overrides) -> dict:
+    return {**json.loads((FIXTURES / f"assistant_status_{name}.json").read_text(encoding="utf-8")), **overrides}
+
+
+CONNECTING = assistant_block("ready", connection="connecting", session_id=None, pa=None)
+RECONNECTING = assistant_block("ready", connection="reconnecting", session_id=None, attempts=1)
+
+
+def assistant_report(block: dict | None = None, *, error: str | None = None, onboarded: bool = False, **overrides) -> dict:
+    probe = Probe(error=error) if error else Probe(block if block is not None else assistant_block("ready"))
+    return R.report_payload(facts(brain=None, assistant=probe, **overrides), checked_at="2026-11-27T18:00:07+00:00",
+                            onboarding={"completed": onboarded})
+
+
+def _items(payload: dict) -> dict:
+    return {item["item_id"]: item for item in payload["items"]}
+
+
+def _no_local_brain(payload: dict) -> None:
+    assert "brain" not in _items(payload)
+    for item in payload["items"]:
+        assert not {a["action_id"] for a in item["actions"]} & LOCAL_BRAIN_ACTIONS, item["item_id"]
+        for word in ("Claude", "Anthropic", "Se connecter"):
+            assert word not in item["label"] + item["summary"], (item["item_id"], word)
+
+
+def test_assistant_mode_has_no_local_brain_line_and_symphonia_ready_names_the_pa():
+    payload = assistant_report()
+    _no_local_brain(payload)
+    line = _items(payload)["symphonia"]
+    assert [item["item_id"] for item in payload["items"]][:6] == ["core", "data", "runtimes", "symphonia", "render",
+                                                                  "browser"]
+    assert line["label"] == "Symphonia, le cerveau de Maestro" and line["group"] == "essentials" and line["required"]
+    assert line["state"] == "ready" and line["summary"] == "Votre assistant Alfred répond depuis Symphonia."
+    assert line["actions"] == []
+    # Symphonia prêt : rien ne bloque « Commencer ».
+    assert payload["ready"] is True and payload["blocking"] == [] and payload["assistant_mode"] is True
+
+
+@pytest.mark.parametrize(("block", "summary"), [
+    (CONNECTING, "Connexion à votre assistant Symphonia en cours (depuis 7 s)."),
+    (RECONNECTING, "Connexion à Symphonia interrompue : reprise automatique en cours (depuis 7 s)."),
+])
+def test_assistant_mode_connecting_and_reconnecting_are_in_progress_and_block(block, summary):
+    payload = assistant_report(block)
+    _no_local_brain(payload)
+    line = _items(payload)["symphonia"]
+    assert line["state"] == "in_progress" and line["summary"] == summary
+    assert [(a["action_id"], a["primary"]) for a in line["actions"]] == [("recheck", False)]
+    assert payload["ready"] is False and payload["blocking"] == ["symphonia"]
+
+
+@pytest.mark.parametrize("reason", list(DegradedReason))
+def test_assistant_mode_degraded_says_the_core_sentence_of_its_reason_and_offers_only_recheck(reason):
+    # Core publie `message` = `DEGRADED_MESSAGES[reason]` ; sans lui, la même table (jamais une seconde).
+    for message in (DEGRADED_MESSAGES[reason], None):
+        payload = assistant_report(assistant_block("degraded", reason=reason.value, message=message))
+        _no_local_brain(payload)
+        line = _items(payload)["symphonia"]
+        assert line["state"] == "action_needed" and line["state_label"] == "À faire"
+        assert line["summary"] == DEGRADED_MESSAGES[reason]
+        assert line["detail"].startswith(f"{reason.value} · 4 tentatives") and "symphonia.example.com" in line["detail"]
+        assert [(a["action_id"], a["primary"]) for a in line["actions"]] == [("recheck", True)]
+        assert payload["ready"] is False and payload["blocking"] == ["symphonia"]
+
+
+def test_assistant_mode_unreadable_block_core_down_and_mode_mismatch_are_said_never_ready():
+    from jarvis.runtime import assistant_status
+
+    assert R.ASSISTANT_MODE_MISMATCH == assistant_status.MODE_MISMATCH  # un code, deux côtés : épinglé
+    down = _items(assistant_report(core=Probe(error="core_unreachable: ConnectionRefusedError"),
+                                   error="core_unreachable: ConnectionRefusedError"))["symphonia"]
+    assert down["state"] == "unavailable" and "ConnectionRefusedError" in down["detail"]
+    missing = _items(assistant_report(error=assistant_status.BLOCK_MISSING))["symphonia"]
+    assert missing["state"] == "unavailable" and missing["detail"] == "assistant_status_block_missing"
+    mismatch = _items(assistant_report(error=assistant_status.MODE_MISMATCH))["symphonia"]
+    assert mismatch["state"] == "action_needed" and "relancez Maestro" in mismatch["summary"]
+    odd = _items(assistant_report({"mode": "symphonia", "connection": "ready"}))["symphonia"]
+    assert odd["state"] == "unavailable" and odd["detail"].startswith("assistant_status_block_invalid")
+    for line in (down, missing, mismatch, odd):
+        assert [a["action_id"] for a in line["actions"]] == ["recheck"]
+
+
+def test_local_mode_keeps_the_claude_line_and_says_it_is_local():
+    payload = report(facts(brain=BrainFacts(found=True, logged_in=False)))
+    items = _items(payload)
+    assert "symphonia" not in items and payload["assistant_mode"] is False
+    assert items["brain"]["label"] == "Claude, le cerveau de Maestro"
+    assert [a["action_id"] for a in items["brain"]["actions"]] == ["brain_sign_in", "recheck"]
+
+
+async def test_assistant_mode_reads_the_core_block_and_never_probes_claude(tmp_path):
+    def forbidden(*_args):
+        raise AssertionError("the Claude CLI is never probed in assistant mode")
+
+    core = FakeCore({("GET", "/v1/health"): (200, {**HEALTH_OK, "assistant": assistant_block("degraded")})})
+    svc = service(tmp_path, core, assistant=SYMPHONIA, locate_brain=forbidden, probe_brain=forbidden)
+    payload = await svc.report(force=True)
+    _no_local_brain(payload)
+    assert _items(payload)["symphonia"]["summary"] == "Symphonia est injoignable. Je réessaie automatiquement."
+    assert payload["blocking"] == ["symphonia"]
+    core.routes[("GET", "/v1/health")] = (200, {**HEALTH_OK, "assistant": assistant_block("ready")})
+    payload = await svc.report()
+    assert payload["ready"] is True and _items(payload)["symphonia"]["state"] == "ready"
+    # Un Core sans bloc (d'avant la Slice 02) ou en mode local : dit, jamais « Prêt ».
+    core.routes[("GET", "/v1/health")] = (200, HEALTH_OK)
+    assert _items(await svc.report())["symphonia"]["detail"] == "assistant_status_block_missing"
+    core.routes[("GET", "/v1/health")] = (200, {**HEALTH_OK, "assistant": {"mode": "local"}})
+    assert _items(await svc.report())["symphonia"]["detail"] == "assistant_status_mode_mismatch"
+
+
+async def test_assistant_mode_refuses_the_local_brain_actions_and_starts_nothing(tmp_path):
+    started = []
+    svc = service(tmp_path, FakeCore({("GET", "/v1/health"): (200, {**HEALTH_OK, "assistant": assistant_block("ready")})}),
+                  assistant=SYMPHONIA, start_sign_in=lambda cli: started.append(cli))
+    for action in sorted(LOCAL_BRAIN_ACTIONS):
+        with pytest.raises(ReadinessActionError) as refused:
+            await svc.act(action)
+        assert refused.value.status == 409 and refused.value.code == LOCAL_BRAIN_REFUSED
+        assert "symphonia.example.com" in str(refused.value) and action not in svc._running
+    assert started == []
+    rows = [json.loads(line) for line in (tmp_path / "runtime" / "trace.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [row["data"]["code"] for row in rows if row.get("kind") == "product.readiness.action_failed"] == [
+        LOCAL_BRAIN_REFUSED, LOCAL_BRAIN_REFUSED]
+    # Le mode local garde ses actions : la même demande ouvre la page d'installation.
+    assert (await service(tmp_path / "local", FakeCore()).act("brain_install_guide"))["status"] == "open"
+
+
+async def test_assistant_mode_onboarding_starts_once_symphonia_is_ready(tmp_path):
+    boards = {"boards": [{"board_id": "b1", "title": "Pitch", "board_kind": "presentation"}], "active_board_id": "b1"}
+    core = FakeCore({("GET", "/v1/health"): (200, {**HEALTH_OK, "assistant": assistant_block("degraded")}),
+                     ("GET", "/v1/boards"): (200, boards)})
+    svc = service(tmp_path, core, assistant=SYMPHONIA)
+    with pytest.raises(ReadinessActionError) as refused:
+        await svc.complete_onboarding()
+    assert refused.value.code == "readiness_not_ready" and "symphonia" in refused.value.detail
+    core.routes[("GET", "/v1/health")] = (200, {**HEALTH_OK, "assistant": assistant_block("ready")})
+    done = await svc.complete_onboarding()
+    assert done["onboarding"]["completed"] is True and done["board"]["board_id"] == "b1"
+
+
+async def test_the_control_center_gives_its_mode_to_the_readiness_window(tmp_path):
+    from jarvis.runtime.control_center import ControlCenter
+
+    center = ControlCenter(runtime_root=tmp_path / "a", project_root=tmp_path, assistant=SYMPHONIA)
+    center.sessions = FakeCore({("GET", "/v1/health"): (200, {**HEALTH_OK, "assistant": assistant_block("ready")})})
+    payload = await center.product_readiness.report()
+    assert payload["assistant_mode"] is True and "symphonia" in _items(payload) and "brain" not in _items(payload)
+    local = _center(tmp_path / "l", FakeCore())
+    local.product_readiness._locate_brain = lambda: None
+    local.product_readiness._probe_brain = lambda cli, signing: BrainFacts(found=False, error="claude_cli_not_found: t")
+    payload = await local.product_readiness.report()
+    assert payload["assistant_mode"] is False and "brain" in _items(payload) and "symphonia" not in _items(payload)

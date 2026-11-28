@@ -1,7 +1,8 @@
 """Relais du bloc `assistant` de Core (`docs/symphonia-assistant-mode.md` § 8, Slice 05).
 
 Core `GET /v1/health` publie `assistant` (`AssistantConnectionStatus.to_payload()`, Slice 02). Le Control Center
-(`/api/status`) et le lanceur (`launcher.json`) le **relaient tel quel**, sans le recalculer :
+(`/api/status`), sa fenêtre de préparation (ligne « Symphonia, le cerveau de Maestro », `product_readiness.py`) et le
+lanceur (`launcher.json`) le **relaient tel quel** par `assistant_block_from_health`, sans le recalculer :
 
 - mode local : `{"mode": "local"}`, sans aucune lecture de Core ;
 - mode assistant : le bloc de Core, validé par `AssistantConnectionStatus.from_payload` puis rendu tel que reçu ;
@@ -28,8 +29,12 @@ BLOCK_INVALID = "assistant_status_block_invalid"
 MODE_MISMATCH = "assistant_status_mode_mismatch"
 
 
-def assistant_block_from_health(health: object) -> tuple[dict[str, Any], str | None]:
-    """`(bloc à relayer, code du problème ou None)` depuis le corps de `GET /v1/health`."""
+def assistant_block_from_health(health: object, *, expect_symphonia: bool = False) -> tuple[dict[str, Any], str | None]:
+    """`(bloc à relayer, code du problème ou None)` depuis le corps de `GET /v1/health`.
+
+    `expect_symphonia` (lecteur en mode assistant : relais de `/api/status`, fenêtre de préparation) : un bloc valide
+    mais local est rendu tel quel (Core fait foi) avec le code `MODE_MISMATCH`, car l'agent local reste fermé ici et
+    rien ne répondrait."""
 
     block = health.get("assistant") if isinstance(health, Mapping) else None
     if block is None:
@@ -38,6 +43,8 @@ def assistant_block_from_health(health: object) -> tuple[dict[str, Any], str | N
         AssistantConnectionStatus.from_payload(block)
     except WireError:
         return dict(LOCAL_BLOCK), BLOCK_INVALID
+    if expect_symphonia and block.get("mode") != AssistantMode.SYMPHONIA.value:
+        return dict(block), MODE_MISMATCH
     return dict(block), None
 
 
@@ -67,11 +74,8 @@ class AssistantStatusView:
         except Exception as exc:  # noqa: BLE001 - capture: Core down, timeout, refused token -> said once, local block
             self._report(CORE_UNREACHABLE, {"exception_type": type(exc).__name__})
             return dict(LOCAL_BLOCK)
-        block, problem = assistant_block_from_health(health)
-        if problem is None and block.get("mode") != AssistantMode.SYMPHONIA.value:
-            # Core tourne en mode local alors que ce Control Center est en mode assistant : relayé tel quel (Core fait
-            # foi), mais dit, car l'agent local reste fermé ici et rien ne répondrait.
-            problem = MODE_MISMATCH
+        # Core en mode local derrière ce Control Center en mode assistant : relayé tel quel (Core fait foi), mais dit.
+        block, problem = assistant_block_from_health(health, expect_symphonia=True)
         self._report(problem, {})
         return block
 
@@ -97,4 +101,5 @@ class AssistantStatusView:
             await self.transport.close()
 
 
-__all__ = ["AssistantStatusView", "LOCAL_BLOCK", "assistant_block_from_health"]
+__all__ = ["BLOCK_INVALID", "BLOCK_MISSING", "CORE_UNREACHABLE", "MODE_MISMATCH", "AssistantStatusView", "LOCAL_BLOCK",
+           "assistant_block_from_health"]

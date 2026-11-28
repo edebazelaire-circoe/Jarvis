@@ -1565,7 +1565,9 @@ class ControlCenter:
         self.product_readiness = ProductReadinessService(
             transport=lambda: self.sessions, runtime_root=self.runtime_root, journal=self.journal,
             list_audio=lambda: self.audio_diagnostics.list_devices(),
-            voice_view=lambda: self._voice_lifecycle_view(self._settings(), voice_online=self._voice_online()))
+            voice_view=lambda: self._voice_lifecycle_view(self._settings(), voice_online=self._voice_online()),
+            # Mode assistant : ligne « Symphonia » au lieu de « Claude », actions du cerveau local refusées (§ 3).
+            assistant=self.assistant)
         self.product_readiness_routes = ProductReadinessRoutes(self.product_readiness, journal=self.journal)
         # « Signaler un problème » (V1.2 Slice 07, `docs/support-report.md`) : paquet de diagnostic complet avec le
         # consentement de l'utilisateur, rapport IA à zéro outil, envoi vers la destination configurée.

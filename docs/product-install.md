@@ -213,12 +213,22 @@ exits 1).
 the browser lookup of the renderer, the audio devices and the free disk space. Expensive facts are
 cached (CLI 30 s, 3 s while a sign-in is open; audio 60 s); `?force=1` re-reads.
 
+**Symphonia assistant mode** ([symphonia-assistant-mode.md](symphonia-assistant-mode.md) § 3): the brain is the person's
+Symphonia PA. The Claude CLI is never probed and the report has **no local-brain item** (no Claude line, no sign-in, no
+install page, no brain choice); the `symphonia` item takes its place and follows the `assistant` block of the same
+`/v1/health` read, relayed by `assistant_block_from_health` exactly as `/api/status` and `launcher.json` relay it.
+`brain_install_guide` and `brain_sign_in` are refused 409 `assistant_mode_local_brain_refused`. The report carries
+`assistant_mode: true` and the window's lead reads « Encore N étapes pour que Maestro soit prêt » (ready: « Vous pouvez
+commencer. ») instead of « … avant votre première présentation »; render engine and render browser stay as they are.
+Local mode: unchanged (`assistant_mode: false`).
+
 | Item | Group | Required | Ready when | Named actions |
 | --- | --- | --- | --- | --- |
 | `core` | essentials | yes | Core answers `ready` | `recheck` |
 | `data` | essentials | yes | `data\`, `runtime\`, `config\` exist; data root from the product home | `prepare_data` |
 | `runtimes` (installed only) | essentials | yes | private runtimes `ok`; last `verify_installation` clean | `verify_installation` |
-| `brain` | essentials | yes | Claude Code found and signed in | `brain_install_guide`, `brain_sign_in`, `recheck` |
+| `brain` (local mode) | essentials | yes | Claude Code found and signed in | `brain_install_guide`, `brain_sign_in`, `recheck` |
+| `symphonia` (Symphonia assistant mode, **instead of** `brain`) | essentials | yes | Core's `assistant` block is `ready` (« Votre assistant <PA> répond depuis Symphonia. ») ; `connecting`/`reconnecting` « En cours » (with « depuis N s ») ; `degraded` « À faire » with Core's sentence for the reason (`DEGRADED_MESSAGES`) ; block unreadable / Core in local mode : said, never ready | `recheck` only |
 | `render` | essentials | yes | Remotion capability `ready`/`running`, pinned versions, and (installed) the private Node present | `render_install`, `render_repair`, `render_update`, `render_enable`; `verify_installation` when the private Node is missing (a reinstall puts it back) |
 | `browser` | essentials | yes | Edge or Chrome found (HV-PACKAGE-09) | `recheck` |
 | `connector:<id>` | services | no | Core says `ready` | `connect_circoe` (Circuit Toolbox), `open_connections` |
@@ -298,6 +308,11 @@ left before the first video, or « Maestro est prêt. Comptes reliés : n sur m 
 the window.
 
 `full` edition (the development JARVIS): no read, no window.
+
+Symphonia assistant mode follows the same rule (observed in a sandbox, 2026-11-28): the installed product (edition
+`presentation`) opens the window by itself at the first launch, and again at any page load while « Symphonia, le
+cerveau de Maestro » is not ready (connecting, reconnecting, degraded) since it is required; a development checkout
+launched by Desktop (`full`) never opens it by itself (`JarvisReadiness.open()` or `#preparation` only).
 
 ## Repair runbook
 

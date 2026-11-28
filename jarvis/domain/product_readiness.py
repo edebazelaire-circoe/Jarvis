@@ -18,14 +18,23 @@ Chaque ligne (`ReadinessItem`) dit :
 
 Le rapport n'est « prêt » que si chaque ligne requise l'est (`ready`). Il ne devine jamais : un fait non
 relevé (Core injoignable, sonde en échec) rend la ligne `unavailable` avec sa cause, jamais `ready`.
+
+En mode assistant Symphonia (`ReadinessFacts.assistant` présent, `docs/symphonia-assistant-mode.md` § 3), le cerveau
+est le PA de Symphonia : la ligne « Claude, le cerveau de Maestro » n'existe pas (ni connexion, ni installation, ni
+choix d'un cerveau local) ; « Symphonia, le cerveau de Maestro » la remplace et suit le bloc `assistant` de Core.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from enum import StrEnum
 from typing import Any
+
+from jarvis.domain.symphonia_assistant import (
+    DEGRADED_MESSAGES, AssistantConnectionStatus, AssistantMode, ConnectionState, WireError,
+)
 
 SCHEMA = "jarvis.product-readiness"
 SCHEMA_VERSION = 1
@@ -178,7 +187,8 @@ class ReadinessFacts:
     connectors: Probe
     #: Vue publique de la capacité `remotion` (`GET /v1/local-capabilities/remotion`).
     render: Probe
-    brain: BrainFacts
+    #: La CLI Claude Code ; `None` en mode assistant Symphonia, où elle n'est jamais sondée (voir `assistant`).
+    brain: BrainFacts | None
     #: Libellé du navigateur de rendu (`chrome 1xx`, `edge …`) ou `None` s'il manque.
     browser: Probe
     #: `{"inputs": n, "outputs": n}`.
@@ -195,6 +205,16 @@ class ReadinessFacts:
     running: Mapping[str, float] = field(default_factory=dict)
     #: Projection Off / Sleep / Active de la voix (`voice_lifecycle.project`, `docs/voice-lifecycle.md`).
     voice: Probe = field(default_factory=lambda: Probe(error="voice_lifecycle_unavailable"))
+    #: Mode assistant Symphonia (`docs/symphonia-assistant-mode.md` § 3) : le bloc `assistant` de `GET /v1/health`
+    #: relayé par `assistant_block_from_health` (comme `/api/status` et `launcher.json`), ou le code qui l'empêche.
+    #: `None` = mode local : la ligne « Claude » d'aujourd'hui. Présent : aucune ligne de cerveau local, la ligne
+    #: « Symphonia » à sa place.
+    assistant: Probe | None = None
+
+
+#: Code du relais (`jarvis.runtime.assistant_status.MODE_MISMATCH`, épinglé par `test_product_readiness.py`) : Core
+#: tourne en mode local derrière un Control Center en mode assistant.
+ASSISTANT_MODE_MISMATCH = "assistant_status_mode_mismatch"
 
 
 # ---------------------------------------------------------------------- assemblage
@@ -291,6 +311,68 @@ def _brain_item(facts: ReadinessFacts) -> ReadinessItem:
     version = f" (Claude Code {brain.version})" if brain.version else ""
     return ReadinessItem("brain", ItemGroup.ESSENTIALS, label, True, ReadinessState.READY,
                          f"Connecté avec {how}{version}.", None)
+
+
+def _elapsed(start: datetime | None, now: datetime | None) -> str:
+    """« depuis 7 s » / « depuis 2 min 05 s » (format de `elapsed` côté page), vide sans instants comparables."""
+
+    if start is None or now is None or now.tzinfo is None:
+        return ""
+    seconds = int((now - start).total_seconds())
+    if seconds < 0:
+        return ""
+    return f" (depuis {seconds} s)" if seconds < 60 else f" (depuis {seconds // 60} min {seconds % 60:02d} s)"
+
+
+def _assistant_item(facts: ReadinessFacts, now: datetime | None) -> ReadinessItem:
+    """Mode assistant Symphonia : le cerveau de Maestro est le PA de Symphonia (`docs/symphonia-assistant-mode.md` § 3).
+
+    La ligne suit le bloc `assistant` que Core publie (§ 4, § 8), sans rien recalculer : `ready` → Prêt avec le nom du
+    PA ; `connecting` / `reconnecting` → En cours ; `degraded` → À faire avec la phrase de Core pour sa raison
+    (`DEGRADED_MESSAGES`, la même que la puce rouge et la parole d'erreur) et « Vérifier à nouveau » seulement : la
+    reprise est celle de Core, rien ne se connecte ni ne se choisit d'ici."""
+
+    label = "Symphonia, le cerveau de Maestro"
+    recheck = (ReadinessAction(ActionId.RECHECK),)
+    probe = facts.assistant if facts.assistant is not None else Probe(error="assistant_status_absent")
+    if not facts.core.ok:
+        return ReadinessItem("symphonia", ItemGroup.ESSENTIALS, label, True, ReadinessState.UNAVAILABLE,
+                             "Vérifiable quand le moteur de Maestro répond.", _err(facts.core), recheck)
+    mismatch = ReadinessItem("symphonia", ItemGroup.ESSENTIALS, label, True, ReadinessState.ACTION_NEEDED,
+                             "Le moteur de Maestro ne tourne pas en mode assistant Symphonia : quittez puis relancez "
+                             "Maestro.", ASSISTANT_MODE_MISMATCH, recheck)
+    if not probe.ok:
+        if probe.error == ASSISTANT_MODE_MISMATCH:
+            return mismatch
+        return ReadinessItem("symphonia", ItemGroup.ESSENTIALS, label, True, ReadinessState.UNAVAILABLE,
+                             "L'état de la connexion à Symphonia n'a pas pu être lu.", _err(probe), recheck)
+    try:
+        status = AssistantConnectionStatus.from_payload(probe.value)
+    except WireError as exc:
+        return ReadinessItem("symphonia", ItemGroup.ESSENTIALS, label, True, ReadinessState.UNAVAILABLE,
+                             "L'état de la connexion à Symphonia n'a pas pu être lu.",
+                             f"assistant_status_block_invalid: {exc}"[:300], recheck)
+    if status.mode is AssistantMode.LOCAL:
+        return mismatch
+    since = _elapsed(status.since, now)
+    if status.connection is ConnectionState.READY:
+        return ReadinessItem("symphonia", ItemGroup.ESSENTIALS, label, True, ReadinessState.READY,
+                             f"Votre assistant {status.pa_display_name} répond depuis Symphonia.", None)
+    if status.connection is ConnectionState.CONNECTING:
+        return ReadinessItem("symphonia", ItemGroup.ESSENTIALS, label, True, ReadinessState.IN_PROGRESS,
+                             f"Connexion à votre assistant Symphonia en cours{since}.", None,
+                             (ReadinessAction(ActionId.RECHECK, False),))
+    if status.connection is ConnectionState.RECONNECTING:
+        return ReadinessItem("symphonia", ItemGroup.ESSENTIALS, label, True, ReadinessState.IN_PROGRESS,
+                             f"Connexion à Symphonia interrompue : reprise automatique en cours{since}.", None,
+                             (ReadinessAction(ActionId.RECHECK, False),))
+    # `degraded` : le contrat typé garantit une raison ; la phrase est celle que Core publie (`DEGRADED_MESSAGES`).
+    reason = status.reason
+    message = status.message or (DEGRADED_MESSAGES[reason] if reason is not None else "")
+    attempts = f" · {status.attempts} tentative{'s' if status.attempts > 1 else ''}" if status.attempts else ""
+    return ReadinessItem("symphonia", ItemGroup.ESSENTIALS, label, True, ReadinessState.ACTION_NEEDED, message,
+                         f"{reason.value if reason else 'degraded'}{attempts}{since} · {status.symphonia_origin}",
+                         recheck)
 
 
 _RENDER_RUNNING = {ActionId.RENDER_INSTALL.value: "Préparation du moteur de rendu…",
@@ -518,14 +600,17 @@ def _export_item(facts: ReadinessFacts) -> ReadinessItem:
                          f"{name} sera créé à votre premier export.", None)
 
 
-def assemble(facts: ReadinessFacts) -> list[ReadinessItem]:
-    """Les lignes du rapport, dans l'ordre de lecture (indispensable, comptes, poste)."""
+def assemble(facts: ReadinessFacts, *, now: datetime | None = None) -> list[ReadinessItem]:
+    """Les lignes du rapport, dans l'ordre de lecture (indispensable, comptes, poste). `now` : instant du relevé (durée
+    d'une connexion à Symphonia en cours)."""
 
     items: list[ReadinessItem] = [_core_item(facts), _data_item(facts)]
     runtimes = _runtimes_item(facts)
     if runtimes is not None:
         items.append(runtimes)
-    items += [_brain_item(facts), _render_item(facts), _browser_item(facts)]
+    # Mode assistant : aucune ligne de cerveau local (ni Claude, ni connexion, ni choix), Symphonia à sa place.
+    brain = _brain_item(facts) if facts.assistant is None else _assistant_item(facts, now)
+    items += [brain, _render_item(facts), _browser_item(facts)]
     items += _connector_items(facts)
     items += [_audio_item(facts), _voice_item(facts), _disk_item(facts), _export_item(facts)]
     return items
@@ -533,13 +618,18 @@ def assemble(facts: ReadinessFacts) -> list[ReadinessItem]:
 
 def report_payload(facts: ReadinessFacts, *, checked_at: str, onboarding: Mapping[str, Any],
                    launcher: Mapping[str, Any] | None = None) -> dict[str, Any]:
-    """Charge de `GET /api/product/readiness`."""
+    """Charge de `GET /api/product/readiness`. `assistant_mode` : la page tient un chapeau neutre sur la suite (pas
+    « votre première présentation ») quand le cerveau est le PA de Symphonia."""
 
-    items = assemble(facts)
+    try:
+        now: datetime | None = datetime.fromisoformat(checked_at)
+    except (TypeError, ValueError):
+        now = None  # intentional: only the « depuis N s » of a connection in progress needs it; the report stands
+    items = assemble(facts, now=now)
     blocking = [item for item in items if item.blocking]
     edition = (facts.edition.value or {}).get("edition") if facts.edition.ok else None
     return {"schema": SCHEMA, "schema_version": SCHEMA_VERSION, "checked_at": checked_at,
-            "edition": edition, "installed": facts.installed,
+            "edition": edition, "installed": facts.installed, "assistant_mode": facts.assistant is not None,
             "ready": not blocking, "blocking_count": len(blocking),
             "blocking": [item.item_id for item in blocking],
             "groups": [{"group": group.value, "label": GROUP_LABELS[group]} for group in ItemGroup],

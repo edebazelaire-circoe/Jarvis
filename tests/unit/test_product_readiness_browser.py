@@ -269,3 +269,54 @@ def test_a_page_blocked_by_the_browser_is_offered_as_a_link(tmp_path):
     assert r["opens"][0] == "about:blank" and r["opens"][1] == "https://code.claude.com/docs/en/setup"
     assert r["reserved"]["href"] == "https://code.claude.com/docs/en/setup" and r["reserved"]["closed"] is False
     assert r["reserved"]["opens"][-1] == "about:blank"
+
+
+def test_assistant_mode_offers_no_local_brain_and_starts_once_symphonia_is_ready(tmp_path):
+    """Mode assistant Symphonia (Slice 05, § 3 ; revue de la Slice 07) : la fenêtre listait « Claude, le cerveau de
+    Maestro — À faire » avec « Se connecter », et « Commencer » restait gris. Désormais : aucune ligne de cerveau local,
+    la ligne Symphonia suit le bloc de Core (dégradé : À faire, « Vérifier à nouveau » seul), un chapeau neutre, et
+    « Commencer » s'active quand Symphonia est prêt. À 1 440 et 390 px de large, sans débordement."""
+
+    from tests.unit.test_product_readiness import assistant_block, assistant_report
+
+    degraded = assistant_report(assistant_block("degraded"))
+    ready = assistant_report()
+    lede = "document.getElementById('jvReadinessLede').textContent"
+    fits = ("(c=>({w:c.getBoundingClientRect().width,overflow:document.documentElement.scrollWidth>innerWidth}))"
+            "(document.querySelector('#jvReadiness .rd-card'))")
+    plan, sizes = [], ((1440, 900), (390, 844))
+    for width, height in sizes:
+        seed = {"edition": PRESENTATION, "rail": False, "boards": _boards(("default", "Pitch", "presentation")),
+                "readiness": degraded,
+                "readinessActions": {"recheck": {"answer": {"status": "done", "message": "Vérification refaite."},
+                                                 "next": ready}}}
+        plan.append({"width": width, "height": height, "seed": seed, "actions": [
+            ["eval", "settle", "1", 1600],
+            ["eval", "degraded", DIALOG, 50],
+            ["eval", "lede", lede, 50],
+            ["eval", "fits", fits, 50],
+            # 390 px : la ligne est plus bas dans le corps qui défile ; un vrai clic vise ce qui est à l'écran.
+            ["eval", "scroll", "document.querySelector('#jvReadiness li[data-item=symphonia]').scrollIntoView({block:'center'}),1", 200],
+            ["click", "recheck", '#jvReadiness li[data-item=symphonia] button[data-action=recheck]', 900],
+            ["eval", "ready", DIALOG, 50],
+            ["eval", "readyLede", lede, 50],
+        ]})
+    for (width, _height), step in zip(sizes, _drive(tmp_path, plan, "presentation"), strict=True):
+        _no_errors(step)
+        r = step["results"]
+        boot = r["degraded"]
+        assert boot["shown"] and "brain" not in boot["rows"], boot["rows"].keys()
+        for word in ("Claude", "Anthropic", "Se connecter"):
+            assert word not in boot["text"], word
+        line = boot["rows"]["symphonia"]
+        assert line["state"] == "action_needed" and line["chip"] == "À faire" and line["actions"] == ["Vérifier à nouveau"]
+        assert "Symphonia est injoignable" in boot["text"] and "Symphonia, le cerveau de Maestro" in boot["text"]
+        assert boot["start"] == "true" and boot["count"] == "5 sur 6 indispensables prêts"
+        assert r["lede"].startswith("Encore 1 étape pour que Maestro soit prêt.") and "présentation" not in r["lede"]
+        assert r["fits"]["w"] <= width and not r["fits"]["overflow"], (width, r["fits"])
+        after = r["ready"]
+        assert after["rows"]["symphonia"]["chip"] == "Prêt" and "Votre assistant Alfred répond depuis Symphonia." in after["text"]
+        assert after["start"] is None and after["count"] == "6 sur 6 indispensables prêts"
+        assert r["readyLede"] == "Tout l’indispensable est en place. Vous pouvez commencer."
+        assert "POST /api/product/readiness/actions/recheck" in step["calls"]
+        assert not [call for call in step["calls"] if "brain_" in call]
