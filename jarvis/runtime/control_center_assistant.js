@@ -8,7 +8,7 @@
      déjà l'assistant (bulles du Chat, ligne Agent du sous-menu JARVIS) ; le code reste « Jarvis ». */
 (function(root){
   'use strict';
-  const DEFAULT_NAME='Jarvis';
+  const DEFAULT_NAME='Maestro';
   const TITLES=Object.freeze({
     degraded:'SYMPHONIA INACCESSIBLE · MODE DÉGRADÉ',
     reconnecting:'RECONNEXION À SYMPHONIA',
@@ -16,7 +16,7 @@
   });
   /* Repli quand Core n'a pas mis de phrase (il en met toujours une en `degraded`, `DEGRADED_MESSAGES`). */
   const FALLBACK=Object.freeze({
-    degraded:'Symphonia ne répond pas. Rien ne répond à votre place : Jarvis réessaie automatiquement.',
+    degraded:'Symphonia ne répond pas. Rien ne répond à votre place : Maestro réessaie automatiquement.',
     reconnecting:'Connexion à Symphonia interrompue : reprise automatique en cours.',
     connecting:'Ouverture de la session avec votre assistant Symphonia.',
   });

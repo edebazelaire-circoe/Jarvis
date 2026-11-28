@@ -572,7 +572,7 @@ async def test_without_an_executor_the_manifest_is_empty_and_an_action_is_refuse
     assert symphonia.registrations[0]["capabilities"] == []
     assert symphonia.results == [{"action_id": action.action_id, "body": {
         "status": "unavailable", "error": {"code": ACTION_UNAVAILABLE_CODE,
-                                           "message": "Jarvis n'exécute aucune capacité locale dans cette configuration."}}}]
+                                           "message": "Maestro n'exécute aucune capacité locale dans cette configuration."}}}]
     assert journal.of("action.unavailable")[0]["capability"] == "calendar_list"
 
 

@@ -79,7 +79,7 @@ def lock_reason(config: AssistantModeConfig) -> str:
 
 def refusal_message(config: AssistantModeConfig) -> str:
     return (f"Mode assistant Symphonia : seul votre assistant personnel de Symphonia ({config.symphonia_origin}) "
-            "répond, par Jarvis Core. L'agent local ne répond pas dans ce mode.")
+            "répond, par Maestro Core. L'agent local ne répond pas dans ce mode.")
 
 
 def containment_payload(config: AssistantModeConfig) -> dict[str, Any]:

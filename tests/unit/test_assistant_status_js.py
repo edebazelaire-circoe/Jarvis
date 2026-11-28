@@ -95,7 +95,7 @@ def test_the_assistant_is_named_after_the_selected_pa_only_in_assistant_mode(tmp
       A.remember(F.degraded);const degraded=A.name();A.remember(F.local);const local=A.name();
       A.remember({...F.ready,pa:null});const unnamed=A.name();
       out({before,ready,degraded,local,unnamed});""")
-    assert got == {"before": "Jarvis", "ready": "Alfred", "degraded": "Alfred", "local": "Jarvis", "unnamed": "Jarvis"}
+    assert got == {"before": "Maestro", "ready": "Alfred", "degraded": "Alfred", "local": "Maestro", "unnamed": "Maestro"}
 
 
 def test_the_jarvis_wheel_names_the_pa_as_the_agent_in_assistant_mode(tmp_path):

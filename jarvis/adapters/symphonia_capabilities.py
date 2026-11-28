@@ -111,11 +111,11 @@ def _memory_search_result(answer: Mapping[str, object]) -> dict[str, object]:
 MEMORY_SEARCH = LocalCapability(
     descriptor=CapabilityDescriptor(
         name="memory_search",
-        title="Chercher dans la mémoire de Jarvis",
+        title="Chercher dans la mémoire de Maestro",
         description=(
-            "Cherche dans la mémoire à long terme de Jarvis, sur l'ordinateur de la personne : les notes qu'elle y a "
+            "Cherche dans la mémoire à long terme de Maestro, sur l'ordinateur de la personne : les notes qu'elle y a "
             "gardées (faits, préférences, décisions, contexte). Rend au plus 8 notes classées, chacune avec son titre "
-            "et son texte (tronqué). Lecture seule. Au plus 3 recherches mémoire par tour : au-delà Jarvis refuse "
+            "et son texte (tronqué). Lecture seule. Au plus 3 recherches mémoire par tour : au-delà Maestro refuse "
             "(memory_tool_budget_exceeded). Un « degraded » non vide signale une recherche partielle, jamais « rien "
             "trouvé »."
         ),
@@ -174,11 +174,11 @@ class LocalCapabilityExecutor:
         capability = self._allowlist.get(action.capability)
         if capability is None or not capability.available(self._tools):
             return _refused(ActionStatus.UNAVAILABLE, CODE_UNKNOWN,
-                            "Jarvis ne propose pas cette capacité locale dans cette session.")
+                            "Maestro ne propose pas cette capacité locale dans cette session.")
         try:
             arguments = capability.arguments(action.arguments)
         except ValueError as exc:
-            return _refused(ActionStatus.ERROR, CODE_INVALID_ARGUMENTS, f"Arguments refusés par Jarvis : {exc}")
+            return _refused(ActionStatus.ERROR, CODE_INVALID_ARGUMENTS, f"Arguments refusés par Maestro : {exc}")
         if action.turn_id != self._memory_turn:
             self._memory_turn = action.turn_id
             self._tools.open_memory_turn()
@@ -190,14 +190,14 @@ class LocalCapabilityExecutor:
             return self._memory_refusal(exc)
         except (ValueError, KeyError) as exc:
             # Refus de l'action elle-même (« query has no searchable word », identifiant inconnu) : dit tel quel.
-            return _refused(ActionStatus.ERROR, CODE_INVALID_ARGUMENTS, f"Jarvis n'a pas pu exécuter : {exc}")
+            return _refused(ActionStatus.ERROR, CODE_INVALID_ARGUMENTS, f"Maestro n'a pas pu exécuter : {exc}")
         # argued: any other failure is a Jarvis defect; it becomes a typed `error` here and its type is journaled
         except Exception as exc:  # noqa: BLE001
             self._emit("action.failed", "capacité locale en échec : défaut de Jarvis", level="error",
                        data={"action_id": action.action_id, "capability": action.capability,
                              "exception_type": type(exc).__name__})
             return _refused(ActionStatus.ERROR, CODE_FAILED,
-                            f"La capacité locale a échoué dans Jarvis ({type(exc).__name__}).")
+                            f"La capacité locale a échoué dans Maestro ({type(exc).__name__}).")
         return await self._settle(capability, answer)
 
     async def _settle(self, capability: LocalCapability, answer: Mapping[str, object]) -> ActionResult:
@@ -217,13 +217,13 @@ class LocalCapabilityExecutor:
                 # La demande de confirmation que le routeur garde est retirée (un « non ») : rien ne reste exécutable.
                 await self._tools.resolve_confirmation(pending, "non")
             return _refused(ActionStatus.DENIED, CODE_CONFIRMATION_REQUIRED,
-                            "Jarvis exige une confirmation de la personne sur son ordinateur pour cette action ; "
+                            "Maestro exige une confirmation de la personne sur son ordinateur pour cette action ; "
                             "elle n'est pas accordée à distance.")
         if disposition == "clarify":
-            return _refused(ActionStatus.DENIED, CODE_CLARIFY, "Jarvis demande une précision : arguments incomplets.")
+            return _refused(ActionStatus.DENIED, CODE_CLARIFY, "Maestro demande une précision : arguments incomplets.")
         if answer.get("code") == MEMORY_UNAVAILABLE:
-            return _refused(ActionStatus.UNAVAILABLE, MEMORY_UNAVAILABLE, message or "La mémoire de Jarvis est indisponible.")
-        return _refused(ActionStatus.DENIED, CODE_DENIED, message or "La politique locale de Jarvis a refusé cette action.")
+            return _refused(ActionStatus.UNAVAILABLE, MEMORY_UNAVAILABLE, message or "La mémoire de Maestro est indisponible.")
+        return _refused(ActionStatus.DENIED, CODE_DENIED, message or "La politique locale de Maestro a refusé cette action.")
 
     @staticmethod
     def _memory_refusal(exc: MemoryStoreError) -> ActionResult:

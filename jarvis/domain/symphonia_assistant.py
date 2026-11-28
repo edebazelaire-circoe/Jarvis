@@ -363,9 +363,9 @@ DEGRADED_MESSAGES: Mapping[DegradedReason, str] = {
     DegradedReason.SYMPHONIA_ERROR: "Symphonia a rencontré une erreur. Je réessaie automatiquement.",
     DegradedReason.AUTH_REQUIRED: "Je ne suis pas connecté à Symphonia : il faut un nouveau lien de connexion.",
     DegradedReason.SESSION_EXPIRED: "Ma connexion à Symphonia a expiré : elle est à renouveler.",
-    DegradedReason.ACCESS_REFUSED: "Symphonia refuse l'accès à ce compte depuis Jarvis.",
+    DegradedReason.ACCESS_REFUSED: "Symphonia refuse l'accès à ce compte depuis Maestro.",
     DegradedReason.PA_UNAVAILABLE: "L'assistant personnel de Symphonia n'est pas disponible pour le moment.",
-    DegradedReason.PROTOCOL_MISMATCH: "Cette version de Jarvis et ce serveur Symphonia ne se comprennent pas : "
+    DegradedReason.PROTOCOL_MISMATCH: "Cette version de Maestro et ce serveur Symphonia ne se comprennent pas : "
                                       "une mise à jour est nécessaire.",
 }
 

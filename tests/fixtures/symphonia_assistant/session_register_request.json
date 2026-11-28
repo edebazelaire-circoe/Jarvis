@@ -11,7 +11,7 @@
     {
       "name": "calendar_list",
       "title": "Lister les événements de l'agenda",
-      "description": "Liste les événements de l'agenda de la personne entre deux instants, lus sur son ordinateur par Jarvis.",
+      "description": "Liste les événements de l'agenda de la personne entre deux instants, lus sur son ordinateur par Maestro.",
       "side_effect": "read",
       "input_schema": {
         "type": "object",

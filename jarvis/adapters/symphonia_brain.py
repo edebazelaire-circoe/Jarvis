@@ -792,7 +792,7 @@ class SymphoniaConnection:
             result = await asyncio.wait_for(self._action_handler(action), budget)
         except TimeoutError:
             result = ActionResult(ActionStatus.TIMEOUT, error=ActionError(
-                "local_deadline", f"Jarvis n'a pas terminé l'action avant son échéance ({budget:.0f} s) : abandonnée."))
+                "local_deadline", f"Maestro n'a pas terminé l'action avant son échéance ({budget:.0f} s) : abandonnée."))
         except asyncio.CancelledError:
             self._emit("action.cancelled", "action Maestro annulée : connexion perdue ou Core arrêté",
                        data={"action_id": action.action_id, "capability": action.capability})
@@ -803,7 +803,7 @@ class SymphoniaConnection:
                        data={"action_id": action.action_id, "capability": action.capability,
                              "exception_type": type(exc).__name__})
             result = ActionResult(ActionStatus.ERROR, error=ActionError(
-                "local_capability_failed", f"La capacité locale a échoué dans Jarvis ({type(exc).__name__})."))
+                "local_capability_failed", f"La capacité locale a échoué dans Maestro ({type(exc).__name__})."))
         path = (f"{SESSIONS_PATH}/{quote(session.session_id, safe='')}/actions/"
                 f"{quote(action.action_id, safe='')}/result")
         data = {"action_id": action.action_id, "capability": action.capability, "status": result.status.value,
@@ -840,7 +840,7 @@ class SymphoniaConnection:
         self._emit("action.unavailable", "action Maestro refusée : aucun exécuteur de capacités locales",
                    level="warning", data={"action_id": action.action_id, "capability": action.capability})
         return ActionResult(ActionStatus.UNAVAILABLE, error=ActionError(
-            ACTION_UNAVAILABLE_CODE, "Jarvis n'exécute aucune capacité locale dans cette configuration."))
+            ACTION_UNAVAILABLE_CODE, "Maestro n'exécute aucune capacité locale dans cette configuration."))
 
     # -- état ---------------------------------------------------------------------------------------------
 
