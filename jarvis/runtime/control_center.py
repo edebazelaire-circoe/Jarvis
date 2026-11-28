@@ -900,8 +900,8 @@ _VOICE_ARCH_CHOICES: tuple[tuple[VoiceArchitecture, str, str], ...] = (
     (
         VoiceArchitecture.LEGACY,
         "Un tour par appui",
-        "Un appui sur {key}, une question, une réponse, puis JARVIS repasse en arrière-plan. "
-        "Le micro est fermé pendant que JARVIS parle.",
+        "Un appui sur {key}, une question, une réponse, puis Maestro repasse en arrière-plan. "
+        "Le micro est fermé pendant que Maestro parle.",
     ),
     (
         VoiceArchitecture.CONTINUOUS_BRAIN,
@@ -928,16 +928,16 @@ _FLOAT_VERIFIER_SETTINGS = frozenset({OWNER_THRESHOLD_SETTING, OWNER_SHORT_MARGI
 #: qu'il vienne de la sonde des réglages ou de ce que Voice a publié.
 _AEC_PROBLEMS: dict[str, str] = {
     "aec_not_applicable": (
-        "Sans objet : en « Un tour par appui », le micro est fermé pendant que JARVIS parle ; "
+        "Sans objet : en « Un tour par appui », le micro est fermé pendant que Maestro parle ; "
         "l'annulation d'écho ne sert qu'à la conversation continue (pile OpenAI Realtime)."
     ),
     "aec_disabled": (
-        "Annulation d'écho désactivée dans les réglages de la pile : garde d'écho seule. JARVIS ne "
+        "Annulation d'écho désactivée dans les réglages de la pile : garde d'écho seule. Maestro ne "
         "s'entend pas lui-même, mais il faut parler plus fort que lui pour le couper."
     ),
     "aec_not_installed": (
         "Annulation d'écho demandée, mais LiveKit (AEC3) n'est pas installé : Voice tournera en mode "
-        "dégradé, avec la garde d'écho seule (il faudra parler plus fort que JARVIS pour le couper). "
+        "dégradé, avec la garde d'écho seule (il faudra parler plus fort que Maestro pour le couper). "
         "Installez l'extra : .\\.venv\\Scripts\\python.exe -m pip install -e \".[voice]\", puis relancez Voice."
     ),
     "aec_unavailable": (

@@ -91,7 +91,7 @@ PROVIDERS: tuple[ProviderSpec, ...] = (
         label="Autre",
         env=(),
         placeholder="Valeur libre",
-        hint="Rangée ici pour mémoire ; aucun service JARVIS ne la lit.",
+        hint="Rangée ici pour mémoire ; aucun service Maestro ne la lit.",
     ),
 )
 

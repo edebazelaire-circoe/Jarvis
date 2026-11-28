@@ -85,7 +85,7 @@ RENDER_DONE = {"ready": "Moteur de rendu prêt.", "running": "Moteur de rendu pr
                "not_installed": "Le moteur de rendu n'est pas encore préparé."}
 #: Actions qui créent quelque chose : jamais deux à la fois (double clic, deux onglets ; O4 de la revue).
 SERIALIZED_ACTIONS = frozenset({ActionId.CONNECT_CIRCOE, ActionId.BRAIN_SIGN_IN})
-NOT_INSTALLED = "Cette action ne concerne que le JARVIS installé."
+NOT_INSTALLED = "Cette action ne concerne que le Maestro installé."
 
 
 def utc_now_iso() -> str:
@@ -108,8 +108,8 @@ class ReadinessActionError(RuntimeError):
 
 
 #: Phrase de produit d'un refus de Core relayé (le texte de Core, en anglais technique, va dans `detail`).
-CORE_REFUSED = "Le moteur de JARVIS a refusé cette action. Réessayez ; si cela recommence, quittez puis relancez JARVIS."
-CORE_UNREACHABLE = "Le moteur de JARVIS ne répond pas. Il redémarre en général seul ; sinon, quittez puis relancez JARVIS."
+CORE_REFUSED = "Le moteur de Maestro a refusé cette action. Réessayez ; si cela recommence, quittez puis relancez Maestro."
+CORE_UNREACHABLE = "Le moteur de Maestro ne répond pas. Il redémarre en général seul ; sinon, quittez puis relancez Maestro."
 
 
 class ProductReadinessService:
@@ -348,7 +348,7 @@ class ProductReadinessService:
         except asyncio.CancelledError:
             raise
         except asyncio.TimeoutError as exc:
-            raise ReadinessActionError(504, "core_timeout", "Le moteur de JARVIS n'a pas répondu à temps. Réessayez "
+            raise ReadinessActionError(504, "core_timeout", "Le moteur de Maestro n'a pas répondu à temps. Réessayez "
                                        "dans un instant.", f"Core did not answer {method} {path} in time") from exc
         except ForwardRefused as exc:
             raise ReadinessActionError(500, "relay_path_not_forwardable", "Cette action n'est pas permise par le "
@@ -357,7 +357,7 @@ class ProductReadinessService:
             raise ReadinessActionError(503, "core_unreachable", CORE_UNREACHABLE,
                                        f"Core is unreachable: {type(exc).__name__}: {str(exc)[:200]}") from exc
         if not isinstance(payload, Mapping):
-            raise ReadinessActionError(502, "http_error", "Le moteur de JARVIS a rendu une réponse illisible.",
+            raise ReadinessActionError(502, "http_error", "Le moteur de Maestro a rendu une réponse illisible.",
                                        f"Core answered HTTP {status} without JSON")
         if status >= 400:
             error = payload.get("error") if isinstance(payload.get("error"), Mapping) else {}
@@ -404,7 +404,7 @@ class ProductReadinessService:
 
     def request_quit(self) -> dict[str, Any]:
         if not self.launcher().get("managed"):
-            raise ReadinessActionError(409, "launcher_not_running", "JARVIS n'a pas été ouvert par son raccourci : "
+            raise ReadinessActionError(409, "launcher_not_running", "Maestro n'a pas été ouvert par son raccourci : "
                                        "fermez ses fenêtres pour l'arrêter.",
                                        "JARVIS was not started by its launcher; close its windows instead")
         path = self._runtime_root / LAUNCHER_STOP_FILE
@@ -419,7 +419,7 @@ class ProductReadinessService:
             action = ActionId(action_id)
         except ValueError:
             raise ReadinessActionError(404, "readiness_action_unknown", "Cette action n'existe pas dans cette version de "
-                                       "JARVIS.", f"unknown readiness action {action_id[:40]!r}") from None
+                                       "Maestro.", f"unknown readiness action {action_id[:40]!r}") from None
         if action.value in self._running:
             raise ReadinessActionError(409, "readiness_action_running", "Cette action est déjà en cours.",
                                        f"{action.value} is already running")
@@ -477,7 +477,7 @@ class ProductReadinessService:
                     created.append(name)
         except OSError as exc:
             raise ReadinessActionError(500, "product_home_not_writable", "Windows refuse l'écriture dans le dossier de "
-                                       "JARVIS (antivirus ou dossier protégé). Réessayez ; si cela recommence, "
+                                       "Maestro (antivirus ou dossier protégé). Réessayez ; si cela recommence, "
                                        "redémarrez Windows.", f"{type(exc).__name__}: {exc.strerror or exc}"[:300]) from exc
         return {"status": "done", "message": "Dossier préparé." if created else "Dossier déjà complet.",
                 "created": created}
@@ -565,7 +565,7 @@ class ProductReadinessService:
         answer = await self._core("POST", f"/v1/mcp/plugins/{plugin_id}/connect", {"strategy": "auto"})
         if answer.get("status") == "authorizing" and answer.get("authorization_url"):
             return {"status": "open", "url": str(answer["authorization_url"]),
-                    "message": "Autorisez JARVIS dans la page CIRCOE qui s'ouvre, puis revenez ici."}
+                    "message": "Autorisez Maestro dans la page CIRCOE qui s'ouvre, puis revenez ici."}
         if answer.get("status") == "connected":
             return {"status": "done", "message": "Compte CIRCOE relié."}
         return {"status": "done", "message": "Le compte CIRCOE n'est pas encore relié : ouvrez Connexions pour voir où "
@@ -643,7 +643,7 @@ class ProductReadinessRoutes:
             self._journal.emit(f"product.{name}.failed", f"{name} : {type(exc).__name__}: {str(exc)[:200]}",
                                level="error", data={"code": f"product_{name}_failed", "exception_type": type(exc).__name__})
             return _error(500, f"product_{name}_failed", "Une erreur inattendue est survenue. Réessayez ; le détail est "
-                          "dans le journal de JARVIS.", f"{type(exc).__name__}: {str(exc)[:200]}")
+                          "dans le journal de Maestro.", f"{type(exc).__name__}: {str(exc)[:200]}")
 
     async def readiness(self, request: web.Request) -> web.Response:
         if set(request.query) - {"force"}:

@@ -133,7 +133,7 @@
       "process": "core",
       "system": false,
       "state": "inactive",
-      "state_reason": "Tool Brain coupé : Jarvis garde seul la main sur l'écran.",
+      "state_reason": "Tool Brain coupé : Maestro garde seul la main sur l'écran.",
       "activation": {
         "mutable": true,
         "reason": "Mode lu au démarrage de Core."
@@ -239,7 +239,7 @@
         "port": "audio_in"
       },
       "channel": "audio",
-      "purpose": "Voix de JARVIS vers les haut-parleurs",
+      "purpose": "Voix de Maestro vers les haut-parleurs",
       "enabled": true,
       "mutability": "required_locked",
       "locked_reason": "La surface vocale dit les réponses ; il n'y a pas de synthèse séparée.",
@@ -306,7 +306,7 @@
       "enabled": false,
       "mutability": "toggleable",
       "locked_reason": "",
-      "impact_when_disabled": "Le Tool Brain ne se réveille plus ; Jarvis garde seul la main sur l'écran.",
+      "impact_when_disabled": "Le Tool Brain ne se réveille plus ; Maestro garde seul la main sur l'écran.",
       "applies": "core_restart",
       "pending": null,
       "governed_by": null,

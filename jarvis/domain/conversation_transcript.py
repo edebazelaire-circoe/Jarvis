@@ -232,9 +232,9 @@ def _public_lines(entry: TranscriptEntry, *, detailed: bool, shift: timedelta) -
         if detailed and entry.collapsed:
             notes.append(f"publié {len(entry.collapsed) + 1} fois")
     elif item.event_type is T.MOUTH_REFLEX_STARTED:
-        label = "Jarvis (réflexe)"
+        label = "Maestro (réflexe)"
     else:
-        label = "Jarvis"
+        label = "Maestro"
         if item.status == "interrupted":
             played = _played(attributes)
             notes.append(f"interrompu après {played} entendues" if played else "interrompu, durée entendue inconnue")
@@ -277,14 +277,14 @@ def _diagnostic_lines(entry: TranscriptEntry, *, shift: timedelta) -> list[str]:
         return _text_block(f"{stamp}Brain : parole demandée : ", item.text or "(texte non enregistré)")
     elif kind is T.MOUTH_SPEECH_HELD:
         # Decision 48: a formulation of a past intent waits for the brain; not a close.
-        return _text_block(f"{stamp}Jarvis : parole retenue pour le cerveau : ", item.text or "(texte non enregistré)")
+        return _text_block(f"{stamp}Maestro : parole retenue pour le cerveau : ", item.text or "(texte non enregistré)")
     elif kind is T.MOUTH_FLOOR_TAKEN:
         # Slice 05: a barge-in froze the queue until the new turn is decided.
         state = "réflexion" if attributes.get("while") == "thinking" else "parole"
-        line = f"Jarvis : l'utilisateur prend la parole pendant la {state}, file gelée"
+        line = f"Maestro : l'utilisateur prend la parole pendant la {state}, file gelée"
     elif kind is T.MOUTH_FLOOR_RELEASED:
         reason = attributes.get("reason")
-        line = "Jarvis : file dégelée" + (f" ({reason})" if isinstance(reason, str) else "")
+        line = "Maestro : file dégelée" + (f" ({reason})" if isinstance(reason, str) else "")
     elif kind in (T.SYSTEM_MODE_CHANGED, T.SYSTEM_ATTENTION_RAISED, T.SYSTEM_ATTENTION_CLEARED):
         # Presentation (Slice 10): decisions without text, allowlisted tokens only.
         label = {T.SYSTEM_MODE_CHANGED: "mode présentation", T.SYSTEM_ATTENTION_RAISED: "point à vérifier levé",
@@ -297,7 +297,7 @@ def _diagnostic_lines(entry: TranscriptEntry, *, shift: timedelta) -> list[str]:
         line = "Présentation : édition validée" + (f" ({', '.join(tokens)})" if tokens else "")
     elif item.actor is ConversationActor.MOUTH:
         # A close without a recorded start: this speech was never played.
-        return _text_block(f"{stamp}Jarvis : parole non prononcée [{_mouth_status(item, attributes)}] : ",
+        return _text_block(f"{stamp}Maestro : parole non prononcée [{_mouth_status(item, attributes)}] : ",
                            item.text or "(texte non enregistré)")
     elif item.actor is ConversationActor.BRAIN:
         line = f"Brain · travail{_quoted(entry.open_text or item.text)} : {_span_outcome(item, attributes)}"
@@ -392,7 +392,7 @@ class TranscriptBuilder:
             + (f" · {self.skipped_rows} ligne{'s' if self.skipped_rows > 1 else ''} illisible"
                f"{'s' if self.skipped_rows > 1 else ''} ignorée{'s' if self.skipped_rows > 1 else ''} par Core"
                if self.skipped_rows else ""),
-            "Parole de Jarvis : texte envoyé à la lecture ; une parole coupée n'indique que la durée entendue.",
+            "Parole de Maestro : texte envoyé à la lecture ; une parole coupée n'indique que la durée entendue.",
         ]
         if detailed:
             lines.append("Lignes « -- » : diagnostic (travaux, sous-agents, outils, échecs), jamais entendu tel quel.")

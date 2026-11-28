@@ -158,5 +158,5 @@ BRAIN_MISSIONS: Mapping[str, str] = {
     "core": ("Cerveau Core : aiguille chaque demande, répond lui-même quand c'est immédiat, lance les sous-agents "
              "pour le travail, tient les Boards, la mémoire et les outils, et fait dire les résultats par la voix."),
     "tool_brain": ("Tool Brain : décide de ce que l'écran montre (scène, Boards) pendant la conversation, à partir "
-                   "des intentions d'interface de Jarvis. Ne parle pas et ne lance aucun sous-agent."),
+                   "des intentions d'interface de Maestro. Ne parle pas et ne lance aucun sous-agent."),
 }

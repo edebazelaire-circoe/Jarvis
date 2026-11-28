@@ -81,7 +81,7 @@ MESSAGES: Mapping[str, str] = {
     VOICE_CRASH_LOOP: ("La voix s'est arrêtée plusieurs fois de suite et n'est plus relancée. Coupez-la puis "
                        "rallumez-la pour réessayer ; le détail est dans le journal."),
     VOICE_NOT_LAUNCHED: "La voix n'est pas lancée sur ce poste (JARVIS_LAUNCH_VOICE=0).",
-    VOICE_NOT_RUNNING: ("La voix est rallumée mais ne tourne pas : relancez Voice (ou JARVIS) pour l'utiliser. "
+    VOICE_NOT_RUNNING: ("La voix est rallumée mais ne tourne pas : relancez Voice (ou Maestro) pour l'utiliser. "
                         "Le chat reste disponible."),
     VOICE_PREFERENCE_UNREADABLE: ("Le choix de voix enregistré est illisible : la voix reste coupée par prudence. "
                                   "Rallumez-la ou coupez-la pour l'enregistrer de nouveau."),
@@ -92,11 +92,11 @@ MESSAGES: Mapping[str, str] = {
 
 WAKE_MESSAGES: Mapping[str, str] = {
     "wake_package_missing": ("Le moteur du mot de réveil (openWakeWord) n'est pas installé : seul F9 réveille "
-                             "JARVIS."),
-    "wake_model_missing": "Les modèles du mot de réveil ne sont pas installés : seul F9 réveille JARVIS.",
-    "wake_model_mismatch": "Un modèle du mot de réveil est altéré : il est refusé, seul F9 réveille JARVIS.",
-    "wake_porcupine_key_missing": "Porcupine n'a pas de clé Picovoice : seul F9 réveille JARVIS.",
-    "wake_porcupine_package_missing": "Le paquet Porcupine n'est pas installé : seul F9 réveille JARVIS.",
+                             "Maestro."),
+    "wake_model_missing": "Les modèles du mot de réveil ne sont pas installés : seul F9 réveille Maestro.",
+    "wake_model_mismatch": "Un modèle du mot de réveil est altéré : il est refusé, seul F9 réveille Maestro.",
+    "wake_porcupine_key_missing": "Porcupine n'a pas de clé Picovoice : seul F9 réveille Maestro.",
+    "wake_porcupine_package_missing": "Le paquet Porcupine n'est pas installé : seul F9 réveille Maestro.",
 }
 
 
@@ -273,7 +273,7 @@ def wake_engine(settings: Mapping[str, Any]) -> dict[str, Any]:
         return {"configured": True, "provider": block.provider, "keyword": block.keyword, "available": False,
                 "code": "wake_porcupine_key_missing", "message": WAKE_MESSAGES["wake_porcupine_key_missing"]}
     return {"configured": False, "provider": None, "keyword": None, "available": False, "code": None,
-            "message": "Aucun mot de réveil vocal n'est activé : F9 réveille JARVIS."}
+            "message": "Aucun mot de réveil vocal n'est activé : F9 réveille Maestro."}
 
 
 # ---------------------------------------------------------------------- la projection

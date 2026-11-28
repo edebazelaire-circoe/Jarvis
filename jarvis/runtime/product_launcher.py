@@ -89,7 +89,7 @@ VOICE_GATE_EVERY_S = 1.0
 #: (une Voix qui sortirait 0 en boucle ne tourne pas sans fin).
 VOICE_CLEAN_EXITS_MAX = 10
 CREATE_NO_WINDOW = 0x08000000
-TITLE = "JARVIS"
+TITLE = "Maestro"
 #: `launcher.json` v2 (`docs/symphonia-assistant-mode.md` § 9.4) : `phase`, `assistant` (bloc de Core), `assistant_mode`.
 STATE_SCHEMA_VERSION = 2
 PHASE_STARTING, PHASE_RUNNING, PHASE_STOPPING = "starting", "running", "stopping"
@@ -493,14 +493,14 @@ class Launcher:
             process = self.spawn(argv, env=env, stdin=subprocess.DEVNULL, stdout=role.log,
                                  stderr=subprocess.STDOUT, creationflags=flags, **session)
         except OSError as exc:
-            raise LaunchError("child_unstartable", f"JARVIS n'a pas pu démarrer ({role.name}).",
+            raise LaunchError("child_unstartable", f"Maestro n'a pas pu démarrer ({role.name}).",
                               f"{type(exc).__name__}: {exc}") from exc
         if tree is not None:
             try:
                 tree.attach_and_resume(process.pid)
             except OSError as exc:
                 process.kill()
-                raise LaunchError("child_uncontained", f"JARVIS n'a pas pu démarrer ({role.name}).",
+                raise LaunchError("child_uncontained", f"Maestro n'a pas pu démarrer ({role.name}).",
                                   f"job object: {exc}") from exc
         role.process, role.tree = process, tree
         self.log.emit("child_started", f"{role.name} lancé", role=role.name, pid=process.pid)
@@ -523,7 +523,7 @@ class Launcher:
                 self.log.emit("child_ready", f"{role.name} prêt en {self.clock() - started:.1f} s", role=role.name)
                 return last
             self.sleep(POLL_S)
-        raise LaunchError("start_timeout", f"JARVIS n'a pas démarré en {self.plan.start_timeout_s:.0f} secondes ({role.name}).",
+        raise LaunchError("start_timeout", f"Maestro n'a pas démarré en {self.plan.start_timeout_s:.0f} secondes ({role.name}).",
                           f"last probe: {last!r}"[:300])
 
     def _log_path(self, role: Role) -> Path:
@@ -532,9 +532,9 @@ class Launcher:
     def _exit_sentence(self, role: Role) -> str:
         text = tail(self._log_path(role), 40)
         if "cannot bind" in text or "Errno 10048" in text or "address already in use" in text.lower():
-            return ("JARVIS est peut-être déjà ouvert, ou une autre application utilise son port. "
-                    "Fermez-la puis relancez JARVIS.")
-        return f"Une partie de JARVIS ({role.name}) s'est arrêtée au démarrage."
+            return ("Maestro est peut-être déjà ouvert, ou une autre application utilise son port. "
+                    "Fermez-la puis relancez Maestro.")
+        return f"Une partie de Maestro ({role.name}) s'est arrêtée au démarrage."
 
     def core_headers(self) -> dict[str, str]:
         try:
@@ -655,7 +655,7 @@ class Launcher:
                 self._close_tree(role)
                 if not self.may_restart(role):
                     if role.essential:
-                        raise LaunchError("child_crash_loop", f"JARVIS s'est arrêté : {role.name} redémarrait sans cesse.",
+                        raise LaunchError("child_crash_loop", f"Maestro s'est arrêté : {role.name} redémarrait sans cesse.",
                                           tail(self._log_path(role), 12))
                     role.abandoned = True
                     self.log.emit("child_abandoned", f"{role.name} abandonné après {MAX_RESTARTS} arrêts", level="warning",
@@ -918,7 +918,7 @@ def deposit_login_link(runtime_root: Path, environ: Mapping[str, str], log: Laun
         os.replace(temp, inbox)
     except OSError as exc:
         temp.unlink(missing_ok=True)
-        raise LaunchError("login_link_undeposited", "Le lien de connexion n'a pas pu être remis à JARVIS.",
+        raise LaunchError("login_link_undeposited", "Le lien de connexion n'a pas pu être remis à Maestro.",
                           type(exc).__name__) from exc
     if origin == "file":
         try:
@@ -980,7 +980,7 @@ def main(*, notify: Callable[[str, str], None] = default_notify, environ: Mappin
         assistant = resolve_assistant_mode(cli_mode=cli_mode, cli_url=cli_url, environ=env)
     except AssistantModeError as exc:
         where = fallback_log(exc)
-        notify(TITLE, f"JARVIS ne peut pas démarrer : {exc}\n\nDétails : {where}")
+        notify(TITLE, f"Maestro ne peut pas démarrer : {exc}\n\nDétails : {where}")
         return report_exit(EXIT_REFUSED, exc.code, str(exc))
     refused_exit = EXIT_REFUSED if assistant.is_symphonia else EXIT_FAILED
     try:
@@ -990,7 +990,7 @@ def main(*, notify: Callable[[str, str], None] = default_notify, environ: Mappin
             # poste, celui de l'utilisateur : Errno 10048 en boucle). Le développement garde ses propres commandes ;
             # le mode assistant Symphonia, lui, est admis depuis un checkout (Desktop en développement, § 9.1).
             raise LaunchError("not_installed_product",
-                              "ce dossier n'est pas un JARVIS installé (marqueur du produit absent). Ouvrez JARVIS "
+                              "ce dossier n'est pas un Maestro installé (marqueur du produit absent). Ouvrez Maestro "
                               "depuis le menu Démarrer ; en développement, lancez « python -m jarvis core » et "
                               "« python -m jarvis control-center ».", str(installation.code_root))
         created = ensure_home(installation)
@@ -998,7 +998,7 @@ def main(*, notify: Callable[[str, str], None] = default_notify, environ: Mappin
                                      state_file=Path(state_file).expanduser().resolve() if state_file else None)
     except Exception as exc:  # noqa: BLE001 - surfaced: visible notice + %TEMP% log, then a coded exit
         where = fallback_log(exc)
-        notify(TITLE, f"JARVIS ne peut pas démarrer : {exc}\n\nDétails : {where}")
+        notify(TITLE, f"Maestro ne peut pas démarrer : {exc}\n\nDétails : {where}")
         return report_exit(refused_exit, getattr(exc, "code", None) or "launch_refused", str(exc))
     from jarvis.runtime.journal import RuntimeJournal
 
@@ -1013,15 +1013,15 @@ def main(*, notify: Callable[[str, str], None] = default_notify, environ: Mappin
             deposited = deposit_login_link(plan.runtime_root, env, log)
         except LaunchError as exc:
             log.emit("refused", str(exc), level="error", code=exc.code, detail=exc.detail[:200])
-            notify(TITLE, f"JARVIS ne peut pas démarrer : {exc}")
+            notify(TITLE, f"Maestro ne peut pas démarrer : {exc}")
             return report_exit(EXIT_REFUSED, exc.code, str(exc))
     lock = InstanceLock(plan.runtime_root / LOCK_FILE)
     if not lock.acquire():
         running = running_mode(plan.runtime_root)
         if assistant.is_symphonia and running is not None and not same_mode(running, assistant):
             withdraw_login_link(deposited, log)
-            message = (f"JARVIS est déjà ouvert dans un autre mode ({running[0]}"
-                       f"{' · ' + running[1] if running[1] else ''}) : fermez-le (Quitter JARVIS) puis relancez.")
+            message = (f"Maestro est déjà ouvert dans un autre mode ({running[0]}"
+                       f"{' · ' + running[1] if running[1] else ''}) : fermez-le (Quitter Maestro) puis relancez.")
             log.emit("already_running_other_mode", message, level="warning", running_mode=running[0],
                      running_origin=running[1])
             notify(TITLE, message)
@@ -1039,7 +1039,7 @@ def main(*, notify: Callable[[str, str], None] = default_notify, environ: Mappin
             busy = busy_ports(plan, port_probe)
             if busy:
                 withdraw_login_link(deposited, log)
-                message = (f"Un JARVIS lancé hors de ce lanceur, ou une autre application, occupe déjà ses ports "
+                message = (f"Un Maestro lancé hors de ce lanceur, ou une autre application, occupe déjà ses ports "
                            f"({', '.join(busy)}) : fermez-le puis relancez.")
                 log.emit("ports_in_use", message, level="error", ports=busy)
                 notify(TITLE, message)

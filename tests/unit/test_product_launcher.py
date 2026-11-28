@@ -305,7 +305,7 @@ def test_launch_refuses_a_development_checkout_instead_of_using_its_ports(tmp_pa
     monkeypatch.setattr(L, "plan_from_environment", lambda environ=None: pytest.fail("no plan without a marker"))
     notices = []
     assert L.main(notify=lambda title, text: notices.append(text)) == 1
-    assert "n'est pas un JARVIS installé" in notices[0] and "menu Démarrer" in notices[0]
+    assert "n'est pas un Maestro installé" in notices[0] and "menu Démarrer" in notices[0]
     row = json.loads((tmp_path / L.FALLBACK_LOG).read_text(encoding="utf-8").splitlines()[-1])
     assert row["code"] == "not_installed_product"
 

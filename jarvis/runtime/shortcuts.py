@@ -73,7 +73,7 @@ SHORTCUTS: tuple[ShortcutSpec, ...] = (
         label="Réveiller / envoyer / interrompre",
         scope="global",
         default="f9",
-        description="Touche système, active même quand JARVIS n'a pas le focus. En fin de tour "
+        description="Touche système, active même quand Maestro n'a pas le focus. En fin de tour "
         "automatique elle ne sert plus qu'à interrompre ; en fin de tour manuelle, le "
         "deuxième appui envoie. Une touche seule, sans modificateur.",
         settings_key="manual_wake_key",
@@ -140,7 +140,7 @@ def normalize_global(value: object) -> str:
     if "+" in key:
         raise ShortcutError(
             "shortcut_global_no_modifier",
-            "Un raccourci système JARVIS est une touche seule : les combinaisons ne sont pas "
+            "Un raccourci système Maestro est une touche seule : les combinaisons ne sont pas "
             "captées par le détecteur de réveil.",
         )
     if key in GLOBAL_NAMED_KEYS or len(key) == 1:

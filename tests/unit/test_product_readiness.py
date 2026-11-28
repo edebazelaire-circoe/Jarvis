@@ -26,9 +26,9 @@ HEALTH_OK = {"ready": True, "status": "ok", "installation": {
 EDITION = {"edition": "presentation", "board_kinds": [], "default_board_kind": "presentation"}
 CONNECTORS = {"edition": "presentation", "connectors": [
     {"connector_id": "google_drive", "label": "Google Drive", "integration": "native", "state": "not_configured",
-     "state_label": "À configurer", "detail": "Aucun compte Google Drive n'est relié à JARVIS."},
+     "state_label": "À configurer", "detail": "Aucun compte Google Drive n'est relié à Maestro."},
     {"connector_id": "calendar", "label": "Agenda CIRCOE", "integration": "remote_plugin", "state": "not_configured",
-     "state_label": "À configurer", "detail": "Le compte CIRCOE n'est pas encore relié à JARVIS."},
+     "state_label": "À configurer", "detail": "Le compte CIRCOE n'est pas encore relié à Maestro."},
     {"connector_id": "iguard", "label": "IGuard", "integration": "contract_pending", "state": "contract_pending",
      "state_label": "Bientôt disponible", "detail": "Bientôt disponible."}]}
 RENDER_READY = {"status": "ready", "update_required": False}
@@ -403,7 +403,7 @@ async def test_a_refused_action_speaks_product_words_and_keeps_the_technical_cau
     with pytest.raises(ReadinessActionError) as refused:
         await service(tmp_path, core).act("render_repair")
     error = refused.value
-    assert error.code == "core_unreachable" and str(error).startswith("Le moteur de JARVIS ne répond pas")
+    assert error.code == "core_unreachable" and str(error).startswith("Le moteur de Maestro ne répond pas")
     assert "Core is unreachable: ConnectionRefusedError" in error.detail
     assert not any(word in str(error) for word in ("Core is", "unreachable", "Error"))
 
@@ -467,7 +467,7 @@ def test_render_is_not_ready_when_the_private_node_is_missing():
         "problems": [{"component": "node", "code": "private_runtime_missing"}]}}}
     render = by_id(facts(core=Probe(health)))["render"]
     assert render.state is ReadinessState.ACTION_NEEDED and render.detail == "node: private_runtime_missing"
-    assert "Relancez l'installation de JARVIS" in render.summary
+    assert "Relancez l'installation de Maestro" in render.summary
     assert by_id(facts())["render"].state is ReadinessState.READY
 
 

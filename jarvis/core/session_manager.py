@@ -971,7 +971,7 @@ class SessionManager:
         if view.workspace_error is not None:
             return ContextView(context, view.workspace_path, view.workspace_error, handoff_error=view.workspace_error)
         lines = [f"# Relais vers ce Context ({context.context_id})", "",
-                 f"Écrit par Jarvis le {context.created_at.isoformat()} : un relais choisi, "
+                 f"Écrit par Maestro le {context.created_at.isoformat()} : un relais choisi, "
                  "pas une copie du dossier précédent. Les sources restent lisibles à leur place, "
                  "en lecture seule.", ""]
         if sources:

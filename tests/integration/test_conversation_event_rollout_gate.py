@@ -231,7 +231,7 @@ async def test_the_conversation_event_log_passes_the_rollout_gate(tmp_path, monk
         plain = transcripts[TranscriptMode.PLAIN]
         raw_events = [json.loads(line)["event"] for line in exported.decode("utf-8").splitlines()[1:-1]]
         assert body_of(plain) == plain_body(raw_events)  # QA's oracle: raw JSON only, no Jarvis reconstruction
-        assert f"Jarvis [interrompu après {4 * CHUNK_MS} ms entendues] : Je regarde tous les vols" in plain
+        assert f"Maestro [interrompu après {4 * CHUNK_MS} ms entendues] : Je regarde tous les vols" in plain
         assert "Utilisateur : Question pendant la panne : le vol est-il confirmé ?" in plain
         assert plain.count("Brain : Le vol de Paul pour Lisbonne part lundi à 9 heures.") == 1  # collapsed
         assert len([e for e in transcript_entries(events) if e.collapsed]) == 1

@@ -63,7 +63,7 @@ from jarvis.domain.errors import ConfigurationError
 from jarvis.installation import LOCALAPPDATA_ENV, PRODUCT_DIR, VENDOR_DIR, product_home, read_product_marker
 
 UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\CIRCOE.Jarvis"
-DISPLAY_NAME = "JARVIS — Presentation Edition"
+DISPLAY_NAME = "Maestro — Presentation Edition"
 PUBLISHER = "CIRCOE"
 SHORTCUT_NAME = "JARVIS.lnk"
 LAUNCH_ARGS = "-B -m jarvis launch"
@@ -285,7 +285,7 @@ def check_target(targets: Targets) -> None:
     if targets.home is not None:
         home = targets.home.resolve()
         if targets.target == home or home in targets.target.parents or targets.target in home.parents:
-            raise SetupError("target_overlaps_home", "JARVIS ne s'installe pas dans son propre dossier de données.",
+            raise SetupError("target_overlaps_home", "Maestro ne s'installe pas dans son propre dossier de données.",
                              f"{targets.target} vs {home}")
 
 
@@ -699,12 +699,12 @@ def probe_swappable(target: Path, *, rename: Callable[[Path, Path], None] = os.r
         rename(target, aside)
     except OSError as exc:
         restore_state(target, pending)
-        raise SetupError("jarvis_running", "Des fichiers de JARVIS sont encore utilisés (JARVIS, un antivirus ou un "
+        raise SetupError("jarvis_running", "Des fichiers de Maestro sont encore utilisés (Maestro, un antivirus ou un "
                          "autre programme) : fermez-le, puis relancez l'installation.",
                          f"{type(exc).__name__}: {exc}") from exc
     if not _retry(lambda: rename(aside, target), done=lambda: target.exists() and not aside.exists()):
-        raise SetupError("rollback_failed", "JARVIS n'a pas pu être remis en place après une vérification. Redémarrez "
-                         "Windows, puis relancez l'installation : elle réparera JARVIS.",
+        raise SetupError("rollback_failed", "Maestro n'a pas pu être remis en place après une vérification. Redémarrez "
+                         "Windows, puis relancez l'installation : elle réparera Maestro.",
                          f"programme mis de côté : {aside}", rolled_back=False, had_previous=True,
                          previous=str(aside))
     restore_state(target, pending)
@@ -723,7 +723,7 @@ def install(source: Path, targets: Targets, *, move: bool, progress: Progress,
     check_target(targets)
     # Avant la vérification du paquet (plusieurs minutes) : un JARVIS ouvert est dit tout de suite.
     if launcher_running(targets.home, alive=alive, ref_alive=ref_alive):
-        raise SetupError("jarvis_running", "JARVIS est ouvert : quittez-le, puis relancez l'installation.")
+        raise SetupError("jarvis_running", "Maestro est ouvert : quittez-le, puis relancez l'installation.")
     if folder_kind(targets.target) == "jarvis":
         probe_swappable(targets.target, rename=rename)
     source = Path(source).resolve()
@@ -736,15 +736,15 @@ def install(source: Path, targets: Targets, *, move: bool, progress: Progress,
     target = targets.target
     kind = folder_kind(target)
     if kind == "foreign":
-        raise SetupError("target_not_empty", "Ce dossier contient déjà autre chose que JARVIS : rien n'y a été touché.",
+        raise SetupError("target_not_empty", "Ce dossier contient déjà autre chose que Maestro : rien n'y a été touché.",
                          str(target))
     pending = read_state(target)
     if kind == "jarvis":
         mode = "repair" if _version(PR.PackageLayout(target).manifest() or {}) == version else "update"
     else:
         mode = "install"
-    progress.step("plan", {"install": "Installation de JARVIS…", "repair": "Réparation de JARVIS…",
-                           "update": "Mise à jour de JARVIS…"}[mode], mode=mode, version=version,
+    progress.step("plan", {"install": "Installation de Maestro…", "repair": "Réparation de Maestro…",
+                           "update": "Mise à jour de Maestro…"}[mode], mode=mode, version=version,
                   resumed=kind == "leftover")
     target.parent.mkdir(parents=True, exist_ok=True)
     if kind == "empty":
@@ -762,7 +762,7 @@ def install(source: Path, targets: Targets, *, move: bool, progress: Progress,
             os.replace(target, previous)
         except OSError as exc:
             restore_state(target, pending)
-            raise SetupError("jarvis_running", "Des fichiers de JARVIS sont encore utilisés : quittez JARVIS, puis "
+            raise SetupError("jarvis_running", "Des fichiers de Maestro sont encore utilisés : quittez Maestro, puis "
                              "relancez l'installation.", f"{type(exc).__name__}: {exc}") from exc
         write_state(target, "install", entries=entries, previous=str(previous))
     written: list[Path] = []
@@ -810,7 +810,7 @@ def install(source: Path, targets: Targets, *, move: bool, progress: Progress,
     orphans = remove_orphan_setup_dirs(target.parent, current=current_work, owner_alive=setup_alive)
     if orphans["removed"]:
         progress.step("cleanup", "Nettoyage d'une installation interrompue…", removed=orphans["removed"])
-    progress.step("done", "JARVIS est installé.", mode=mode, version=version)
+    progress.step("done", "Maestro est installé.", mode=mode, version=version)
     return {"ok": True, "mode": mode, "version": version, "target": str(target), "resumed": kind == "leftover",
             "shortcuts": [str(path) for path in targets.shortcut_paths],
             "previous_leftover": leftovers[0] if leftovers else None, "leftovers": leftovers,
@@ -860,7 +860,7 @@ def _roll_back(exc: BaseException, targets: Targets, *, previous: Path | None, p
                       target=str(target), previous=str(previous) if previous else None)
         return SetupError("rollback_failed",
                           f"{base} Des fichiers sont encore utilisés et l'état d'avant n'a pas pu être remis en place. "
-                          "Redémarrez Windows, puis relancez l'installation : elle réparera JARVIS. Vos présentations "
+                          "Redémarrez Windows, puis relancez l'installation : elle réparera Maestro. Vos présentations "
                           "et vos réglages sont conservés.",
                           (f"{base.code}: {base.detail}"[:600] + f" ; cible : {target}{where}")[:1000],
                           rolled_back=False, had_previous=previous is not None,
@@ -870,7 +870,7 @@ def _roll_back(exc: BaseException, targets: Targets, *, previous: Path | None, p
         tail = " Le dossier est revenu dans son état d'avant : relancez l'installation pour terminer."
     else:
         clear_state(target)
-        tail = (" L'ancienne version de JARVIS est remise en place." if previous is not None
+        tail = (" L'ancienne version de Maestro est remise en place." if previous is not None
                 else " Rien n'a été installé : vous pouvez relancer l'installation.")
     progress.step("rolled_back", tail.strip())
     return SetupError(base.code, f"{base}{tail}", detail, rolled_back=True, had_previous=previous is not None,
@@ -883,7 +883,7 @@ def write_shortcuts(target: Path, targets: Targets, shortcuts: Shortcuts) -> Non
     pythonw = layout.python_dir / "pythonw.exe"
     for path in targets.shortcut_paths:
         shortcuts.create(path, target=pythonw, arguments=LAUNCH_ARGS, working_dir=target,
-                         description="Ouvrir JARVIS", icon=pythonw)
+                         description="Ouvrir Maestro", icon=pythonw)
 
 
 def registration(target: Path, version: str) -> dict[str, Any]:
@@ -975,10 +975,10 @@ def uninstall(targets: Targets, *, progress: Progress, alive: Callable[[int], bo
     check_target(targets)
     target = targets.target
     if launcher_running(targets.home, alive=alive, ref_alive=ref_alive):
-        raise SetupError("jarvis_running", "JARVIS est ouvert : quittez-le, puis relancez la désinstallation.")
+        raise SetupError("jarvis_running", "Maestro est ouvert : quittez-le, puis relancez la désinstallation.")
     kind = folder_kind(target)
     if kind == "foreign":
-        raise SetupError("not_a_jarvis_folder", "Ce dossier ne contient pas JARVIS : rien n'est effacé.", str(target))
+        raise SetupError("not_a_jarvis_folder", "Ce dossier ne contient pas Maestro : rien n'est effacé.", str(target))
     pending = read_state(target)
     orphans = remove_orphan_setup_dirs(target.parent, owner_alive=setup_alive)
     progress.step("shortcuts", "Retrait des raccourcis…")
@@ -991,12 +991,12 @@ def uninstall(targets: Targets, *, progress: Progress, alive: Callable[[int], bo
             "data_kept": True, "setup_work_removed": orphans["removed"], "setup_work_kept": orphans["kept"]}
     if kind in ("absent", "empty"):
         if kind == "empty" and not remove_tree(target):
-            raise SetupError("uninstall_incomplete", "Le dossier de JARVIS est verrouillé : fermez ce qui l'utilise, "
+            raise SetupError("uninstall_incomplete", "Le dossier de Maestro est verrouillé : fermez ce qui l'utilise, "
                              "puis relancez la désinstallation.", str(target))
         targets.registry.delete()
         clear_state(target)
         vendor_removed = remove_empty_vendor_dir(target)
-        progress.step("done", "JARVIS est désinstallé. Vos présentations et réglages sont conservés.")
+        progress.step("done", "Maestro est désinstallé. Vos présentations et réglages sont conservés.")
         return {**base, "deferred_removal": False, "removed": True, "vendor_dir_removed": vendor_removed}
     write_state(target, "uninstall", entries=top_entries(target) | set((pending or {}).get("entries") or ()))
     progress.step("files", "Retrait des fichiers du programme…")
@@ -1017,18 +1017,18 @@ def uninstall(targets: Targets, *, progress: Progress, alive: Callable[[int], bo
         spawn(f'cmd.exe /d /s /c ""{script}""', cwd=str(folder), close_fds=True,
               creationflags=CREATE_NO_WINDOW, stdin=subprocess.DEVNULL,
               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        progress.step("done", "JARVIS est désinstallé. Ses derniers fichiers sont retirés dès la fin de cette "
+        progress.step("done", "Maestro est désinstallé. Ses derniers fichiers sont retirés dès la fin de cette "
                       "désinstallation. Vos présentations et réglages sont conservés.", log=str(log))
         return {**base, "deferred_removal": True, "removed": False, "removal_log": str(log), "removal_script": str(script)}
     if not remove_tree(target):
         left = sorted(top_entries(target))
-        raise SetupError("uninstall_incomplete", "Des fichiers de JARVIS sont encore utilisés et n'ont pas pu être "
-                         "retirés. Fermez JARVIS (ou redémarrez Windows), puis relancez la désinstallation.",
+        raise SetupError("uninstall_incomplete", "Des fichiers de Maestro sont encore utilisés et n'ont pas pu être "
+                         "retirés. Fermez Maestro (ou redémarrez Windows), puis relancez la désinstallation.",
                          f"restes sous {target} : {', '.join(left)[:600]}", leftovers=left)
     targets.registry.delete()
     clear_state(target)
     vendor_removed = remove_empty_vendor_dir(target)
-    progress.step("done", "JARVIS est désinstallé. Vos présentations et réglages sont conservés.")
+    progress.step("done", "Maestro est désinstallé. Vos présentations et réglages sont conservés.")
     return {**base, "deferred_removal": False, "removed": True, "vendor_dir_removed": vendor_removed}
 
 
@@ -1040,7 +1040,7 @@ def _ask(question: str) -> bool:
         return True
     import ctypes
 
-    return ctypes.windll.user32.MessageBoxW(None, question, "JARVIS", 0x4 | 0x20 | 0x40000) == 6  # YES/NO, IDYES
+    return ctypes.windll.user32.MessageBoxW(None, question, "Maestro", 0x4 | 0x20 | 0x40000) == 6  # YES/NO, IDYES
 
 
 def _tell(text: str, *, error: bool = False) -> None:
@@ -1050,7 +1050,7 @@ def _tell(text: str, *, error: bool = False) -> None:
     if os.name == "nt":
         import ctypes
 
-        ctypes.windll.user32.MessageBoxW(None, text, "JARVIS", (0x10 if error else 0x40) | 0x40000)
+        ctypes.windll.user32.MessageBoxW(None, text, "Maestro", (0x10 if error else 0x40) | 0x40000)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -1086,7 +1086,7 @@ def main(argv: list[str] | None = None, *, environ: Mapping[str, str] | None = N
             args.target = registered.get("InstallLocation") or str(PR.package_layout().install_root
                                                                     if PR.package_layout() else "")
             if not args.target:
-                raise SetupError("not_installed", "JARVIS n'est pas installé pour cet utilisateur.")
+                raise SetupError("not_installed", "Maestro n'est pas installé pour cet utilisateur.")
         targets = resolve_targets(args, env)
         if args.command == "status":
             result = {"ok": True, "registered": targets.registry.read(), "target": str(targets.target),
@@ -1095,7 +1095,7 @@ def main(argv: list[str] | None = None, *, environ: Mapping[str, str] | None = N
         elif args.command == "install":
             result = install(Path(args.source), targets, move=args.move, progress=progress)
         else:
-            if not args.quiet and not _ask("Désinstaller JARVIS ?\n\nVos présentations et vos réglages restent dans "
+            if not args.quiet and not _ask("Désinstaller Maestro ?\n\nVos présentations et vos réglages restent dans "
                                            "votre profil Windows (%LOCALAPPDATA%\\CIRCOE\\Jarvis)."):
                 result = {"ok": False, "code": "cancelled", "message": "Désinstallation annulée."}
             else:
@@ -1104,7 +1104,7 @@ def main(argv: list[str] | None = None, *, environ: Mapping[str, str] | None = N
                                    running_from=layout.install_root.resolve() if layout else None)
                 if not args.quiet:
                     # La suppression différée attend la fin de CE processus : cette boîte peut rester ouverte.
-                    _tell("JARVIS est désinstallé.\n\n"
+                    _tell("Maestro est désinstallé.\n\n"
                           + ("Ses derniers fichiers sont retirés dès que vous fermez cette fenêtre.\n\n"
                              if result.get("deferred_removal") else "")
                           + "Vos présentations et vos réglages sont conservés dans %LOCALAPPDATA%\\CIRCOE\\Jarvis.")

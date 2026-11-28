@@ -175,7 +175,7 @@ _CIRCUIT_TOOLBOX = PluginMatch(endpoint=CIRCUIT_TOOLBOX_ENDPOINT)
 
 _DRIVE = ConnectorSpec(
     ConnectorId.GOOGLE_DRIVE, "Google Drive",
-    "Source de documents à lire et destination d'export choisie. Les données de JARVIS n'y sont jamais rangées.",
+    "Source de documents à lire et destination d'export choisie. Les données de Maestro n'y sont jamais rangées.",
     ConnectorRequirement.OPTIONAL, ConnectorIntegration.NATIVE,
     (ToolCategory.DOCUMENTS_SEARCH, ToolCategory.DOCUMENTS_READ, ToolCategory.DOCUMENTS_EXPORT),
     "docs/product-connectors.md#google-drive")
@@ -344,10 +344,10 @@ def plugin_state(summary: Mapping[str, Any]) -> ConnectorState:
 def _native_state(connector_id: ConnectorId, facts: ConnectorFacts) -> tuple[ConnectorState, str | None]:
     if connector_id.value in facts.needs_authorization:
         return (ConnectorState.NEEDS_AUTHORIZATION,
-                "Le compte Google doit donner son accord à JARVIS (portées de l'édition produit).")
+                "Le compte Google doit donner son accord à Maestro (portées de l'édition produit).")
     if connector_id is ConnectorId.GOOGLE_DRIVE:
         return (ConnectorState.READY, None) if facts.drive_available else (
-            ConnectorState.NOT_CONFIGURED, "Aucun compte Google Drive n'est relié à JARVIS.")
+            ConnectorState.NOT_CONFIGURED, "Aucun compte Google Drive n'est relié à Maestro.")
     if connector_id is ConnectorId.GOOGLE_CALENDAR:
         return (ConnectorState.READY, None) if facts.calendar_persisted else (
             ConnectorState.NOT_CONFIGURED,
@@ -365,8 +365,8 @@ def connector_status(spec: ConnectorSpec, facts: ConnectorFacts,
         matched = next((item for item in facts.plugins if spec.plugin_match.matches(item)), None)
         state = ConnectorState.NOT_CONFIGURED if matched is None else plugin_state(matched)
         if matched is None:
-            detail = "Le compte CIRCOE n'est pas encore relié à JARVIS." if spec.plugin_match is _CIRCUIT_TOOLBOX \
-                else "Le service n'est pas encore relié à JARVIS."
+            detail = "Le compte CIRCOE n'est pas encore relié à Maestro." if spec.plugin_match is _CIRCUIT_TOOLBOX \
+                else "Le service n'est pas encore relié à Maestro."
     elif spec.depends_on is not None:
         parent = (resolved or {}).get(spec.depends_on)
         state = parent if parent is not None else _native_state(spec.depends_on, facts)[0]

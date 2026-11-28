@@ -77,8 +77,8 @@ def resolve_destination(settings: Mapping[str, Any] | None, environ: Mapping[str
 
 
 def mail_text(bundle: Path, *, description: str) -> tuple[str, str]:
-    subject = f"JARVIS : rapport de problème ({bundle.stem.removeprefix('jarvis-support-')})"
-    body = ("Bonjour,\n\nVeuillez trouver en pièce jointe un paquet de diagnostic de JARVIS (rapport report.md, "
+    subject = f"Maestro : rapport de problème ({bundle.stem.removeprefix('jarvis-support-')})"
+    body = ("Bonjour,\n\nVeuillez trouver en pièce jointe un paquet de diagnostic de Maestro (rapport report.md, "
             "manifeste manifest.json, journaux et données masqués).\n\n"
             + (f"Description de l'utilisateur :\n{description.strip()}\n\n" if description.strip() else "")
             + "Envoyé depuis « Signaler un problème ».\n")

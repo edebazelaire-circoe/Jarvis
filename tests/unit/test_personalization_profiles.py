@@ -48,7 +48,7 @@ def test_switching_profiles_saves_the_one_left_and_restores_the_one_chosen():
 @pytest.mark.parametrize(("call", "code"), [
     (lambda s: profiles.create(s, ""), "personalization_profile_invalid_name"),
     (lambda s: profiles.create(s, "x" * (profiles.MAX_NAME_CHARS + 1)), "personalization_profile_invalid_name"),
-    (lambda s: profiles.create(s, "jarvis classique"), "personalization_profile_duplicate"),
+    (lambda s: profiles.create(s, "maestro classique"), "personalization_profile_duplicate"),
     (lambda s: profiles.create(s, "Autre", "pink"), "personalization_profile_invalid_accent"),
     (lambda s: profiles.select(s, "nope"), "personalization_profile_unknown"),
     (lambda s: profiles.delete(s, "classic"), "personalization_profile_active"),

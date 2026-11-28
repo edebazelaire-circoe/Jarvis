@@ -99,7 +99,7 @@ class ConversationAuthorization:
             raise ConversationAuthorizationError(
                 "solo_owner_requires_enforce",
                 "Le mode Solo Owner exige la vérification du locuteur en « enforce » : en "
-                f"« {self.verification.value} », rien n'écarterait les autres voix et JARVIS ferait "
+                f"« {self.verification.value} », rien n'écarterait les autres voix et Maestro ferait "
                 "semblant de n'écouter que vous. Pour mesurer d'abord, gardez open_room avec la "
                 "vérification en « shadow ».",
             )
@@ -294,7 +294,7 @@ def assess_authorization(
             verifier,
             code="solo_owner_unavailable",
             message=(
-                f"Mode Solo Owner refusé : {reason}. JARVIS ne peut pas reconnaître votre voix, "
+                f"Mode Solo Owner refusé : {reason}. Maestro ne peut pas reconnaître votre voix, "
                 "il ne fera pas semblant de filtrer les autres : Voice n'écoute pas dans ce mode. "
                 "Retour arrière : conversation_mode sur open_room, puis relancez Voice."
             ),

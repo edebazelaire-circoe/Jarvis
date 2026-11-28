@@ -203,7 +203,7 @@ class SubagentRole:
             payload["edition_unavailable"] = {
                 "code": ROLE_UNAVAILABLE_CODE,
                 "message": (f"Indisponible dans l'édition {capabilities.edition.value} : cette édition ne développe "
-                            "pas et ne modifie aucun code. Jarvis ne lance jamais ce rôle ici."),
+                            "pas et ne modifie aucun code. Maestro ne lance jamais ce rôle ici."),
             }
         return payload
 

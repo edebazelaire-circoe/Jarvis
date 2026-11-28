@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="jarvis", description="Jarvis local assistant")
+    parser = argparse.ArgumentParser(prog="jarvis", description="Maestro local assistant")
     parser.add_argument("--config", help="Path to legacy jarvis.toml")
     sub = parser.add_subparsers(dest="command")
     run = sub.add_parser("run", help="Run legacy push-to-talk fallback")
@@ -42,9 +42,9 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("reindex", help="Rebuild the disposable Markdown search index")
     for name, help_text in (("core", "Run persistent v0.2 Core daemon"),
                             ("voice", "Run v0.2 wake-word + Realtime Voice client"),
-                            ("control-center", "Run Jarvis visualizer + Control Center + local Claude agent")):
+                            ("control-center", "Run Maestro visualizer + Control Center + local Claude agent")):
         _add_mode_arguments(sub.add_parser(name, help=help_text))
-    launch = sub.add_parser("launch", help="Start Jarvis (Core, Control Center, Voice) once and open its page; "
+    launch = sub.add_parser("launch", help="Start Maestro (Core, Control Center, Voice) once and open its page; "
                                            "installed product, or a development checkout in Symphonia assistant mode")
     _add_mode_arguments(launch)
     launch.add_argument("--state-file", help="Also publish launcher.json at this path (Symphonia Desktop)")
@@ -127,7 +127,7 @@ def _add_mode_arguments(parser: argparse.ArgumentParser) -> None:
     from jarvis.domain.symphonia_assistant import CLI_MODE_LOCAL, CLI_MODE_SYMPHONIA
 
     parser.add_argument("--mode", choices=(CLI_MODE_LOCAL, CLI_MODE_SYMPHONIA), default=None,
-                        help="local (default: Jarvis's own brain) or symphonia-assistant (the Symphonia Personal "
+                        help="local (default: Maestro's own brain) or symphonia-assistant (the Symphonia Personal "
                              "Assistant is the main brain)")
     parser.add_argument("--symphonia-url", dest="symphonia_url", default=None,
                         help="Symphonia origin, http(s)://host[:port] (http only to this machine)")
@@ -303,7 +303,7 @@ async def _run_voice(config: AppConfig, *, no_preflight: bool) -> int:
     await runtime.state.initialize()
     voice = VoiceRuntime(recorder=runtime.recorder, transcriber=runtime.transcriber, orchestrator=runtime.orchestrator, logger=runtime.logger)
     ptt = PTTKeyListener(config.runtime.ptt_key, on_press=voice.press, on_release=voice.release)
-    print(f"Jarvis PTT fallback prêt. Maintenez {config.runtime.ptt_key.upper()} pour parler.")
+    print(f"Maestro PTT fallback prêt. Maintenez {config.runtime.ptt_key.upper()} pour parler.")
     try:
         await ptt.run()
     except (KeyboardInterrupt, asyncio.CancelledError):
@@ -1048,7 +1048,7 @@ async def _run_core_v2() -> int:
         await server.start()
         if tool_brain is not None:
             tool_brain[0].start(); tool_brain[1].start()
-        print(f"Jarvis Core v0.2 ready on http://{settings.core_host}:{settings.core_port}")
+        print(f"Maestro Core v0.2 ready on http://{settings.core_host}:{settings.core_port}")
         # Lancé par le lanceur du produit : « Quitter JARVIS » demande l'arrêt par fichier, et Core sort par ce
         # `finally` (docs/product-install.md › Launcher). Sans la variable : attente comme avant.
         from jarvis.runtime.stop_request import run_until_stop_requested, stop_request_path
@@ -1285,8 +1285,8 @@ async def _run_voice_v2() -> int:
             level="warning" if unreadable else "info",
             data={"code": voice_lifecycle.VOICE_PREFERENCE_UNREADABLE if unreadable else voice_lifecycle.VOICE_OFF,
                   "problem": problem})
-        print("Choix de voix illisible : Voice ne démarre pas (rallumez la voix dans JARVIS)." if unreadable
-              else "Voix coupée dans JARVIS (Réglages ou roue JARVIS) : Voice ne démarre pas.")
+        print("Choix de voix illisible : Voice ne démarre pas (rallumez la voix dans Maestro)." if unreadable
+              else "Voix coupée dans Maestro (Réglages ou roue Maestro) : Voice ne démarre pas.")
         return 0
     from jarvis.runtime.prompt_overrides import prompt_override_document
     prompt_overrides = prompt_override_document(overrides)
@@ -1778,7 +1778,7 @@ async def _run_voice_v2() -> int:
     key = manual_key.upper()
     spoken = "Hey Jarvis" if any(isinstance(b, OwnStreamWakeWordBackend) for b in voice_wake_backends) else "Jarvis"
     wake_hint = f"Dites '{spoken}' ou appuyez sur {key}" if voice_wake_backends else f"Appuyez sur {key}"
-    banner = f"Jarvis Voice v0.2 en arrière-plan · {stack.label} · voix {realtime_voice}"
+    banner = f"Maestro Voice v0.2 en arrière-plan · {stack.label} · voix {realtime_voice}"
     journal.emit(
         "voice.stack",
         f"Pile vocale : {stack.label}",
@@ -1805,7 +1805,7 @@ async def _run_voice_v2() -> int:
     )
     if auto_turn:
         print(f"{banner}. {wake_hint} pour parler; "
-              f"JARVIS répond dès que vous vous taisez. {key} de nouveau pour interrompre.")
+              f"Maestro répond dès que vous vous taisez. {key} de nouveau pour interrompre.")
     else:
         print(f"{banner}. {wake_hint} pour activer, puis à nouveau pour envoyer.")
     conversation_events.start()
@@ -1863,7 +1863,7 @@ async def _run_control_center_v2() -> int:
     if visualizer_enabled:
         visualizer_port = int(os.getenv("JARVIS_VISUALIZER_PORT", "8790"))
         config = {
-            "name": "JARVIS",
+            "name": "MAESTRO",
             "badge": "MVP",
             "face": "board",
             "port": visualizer_port,
@@ -2063,7 +2063,7 @@ async def _run_control_center_v2() -> int:
     )
     await control.start(port=ui_port)
     url = f"http://127.0.0.1:{ui_port}/"
-    print(f"Jarvis Control Center ready on {url}")
+    print(f"Maestro Control Center ready on {url}")
     if visualizer is not None:
         journal.emit("ui.visualizer", "ai-visualizer launched", data={"url": visualizer_url, "pid": visualizer.pid})
     else:

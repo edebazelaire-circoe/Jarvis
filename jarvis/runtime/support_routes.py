@@ -273,7 +273,7 @@ class SupportReportService:
     def _failed(self, code: str, message: str, exc: BaseException) -> SupportRouteError:
         self._emit("support.report.failed", f"{message} {type(exc).__name__}: {str(exc)[:200]}", level="error",
                    code=code, error_type=type(exc).__name__)
-        return SupportRouteError(500, code, message + " Réessayez ; le détail est dans le journal de JARVIS.",
+        return SupportRouteError(500, code, message + " Réessayez ; le détail est dans le journal de Maestro.",
                                  f"{type(exc).__name__}: {str(exc)[:200]}")
 
     # ------------------------------------------------------------ actes
@@ -429,7 +429,7 @@ class SupportReportRoutes:
             self._journal.emit(f"support.{name}.failed", f"{name} : {type(exc).__name__}: {str(exc)[:200]}", level="error",
                                data={"code": f"support_{name}_failed", "error_type": type(exc).__name__})
             return _error(500, f"support_{name}_failed", "Une erreur inattendue est survenue. Réessayez ; le détail est "
-                          "dans le journal de JARVIS.", f"{type(exc).__name__}: {str(exc)[:200]}")
+                          "dans le journal de Maestro.", f"{type(exc).__name__}: {str(exc)[:200]}")
 
     async def _body(self, request: web.Request) -> dict[str, Any]:
         try:

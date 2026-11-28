@@ -47,7 +47,7 @@ DEFAULT_ENROLL_SECONDS = 30.0
 
 _ENROLL_TEXT = (
     "Lisez ce texte d'une voix naturelle, à votre distance habituelle du micro :\n\n"
-    "  « Bonjour JARVIS. Aujourd'hui je voudrais faire le point sur mes rendez-vous, relire les\n"
+    "  « Bonjour Maestro. Aujourd'hui je voudrais faire le point sur mes rendez-vous, relire les\n"
     "  messages importants et préparer la réunion de cet après-midi. Rappelle-moi aussi d'appeler\n"
     "  le garage demain matin, de vérifier la livraison au bureau et de réserver une table pour\n"
     "  vendredi soir. Si quelqu'un d'autre parle dans la pièce, ne l'écoute pas : c'est ma voix\n"

@@ -66,21 +66,21 @@ _ARCH_HELP = {
     "client_delegation": "Invariant Duplex, affiché en lecture seule.",
     "idle_timeout_s": (
         "Silence de votre part au bout duquel la séance GPT-Live est fermée (plus de coût fournisseur) : "
-        "JARVIS passe en IDLE, le micro local reste à l'écoute de « Hey Jarvis » et de votre voix. "
+        "Maestro passe en IDLE, le micro local reste à l'écoute de « Hey Jarvis » et de votre voix. "
         "10 s par défaut."
     ),
     "sleep_timeout_s": (
-        "Inactivité totale (IDLE compris) au bout de laquelle JARVIS dort (SLEEP, gris) : seuls « Hey Jarvis », "
+        "Inactivité totale (IDLE compris) au bout de laquelle Maestro dort (SLEEP, gris) : seuls « Hey Jarvis », "
         "la touche de réveil ou la fin d'une tâche entière le rouvrent. 30 s par défaut."
     ),
     "barge_in_decider": (
-        "Quand vous parlez par-dessus JARVIS pendant qu'il parle, quelqu'un doit décider de couper sa voix. "
-        "« JARVIS lui-même » (par défaut) : il se tait dès que ce poste mesure votre voix de façon soutenue "
+        "Quand vous parlez par-dessus Maestro pendant qu'il parle, quelqu'un doit décider de couper sa voix. "
+        "« Maestro lui-même » (par défaut) : il se tait dès que ce poste mesure votre voix de façon soutenue "
         "(assez forte, assez longue, nettement au-dessus de son propre écho) ; la coupure est rapide. "
         "« Le fournisseur » : on attend que GPT-Live détecte votre parole et l'interrompe ; c'est l'ancien "
         "comportement, avec un délai variable, parfois long. "
         "Risque du mode local : un écho fort des haut-parleurs peut faire croire que vous parlez et couper "
-        "JARVIS à tort ; si cela arrive, baissez le volume, mettez un casque, ou repassez sur « Le fournisseur ». "
+        "Maestro à tort ; si cela arrive, baissez le volume, mettez un casque, ou repassez sur « Le fournisseur ». "
         "S'applique à la prochaine ouverture de la voix."
     ),
     "brain_orchestration": "Duplex ; une délégation ouvre un tour cerveau complet. Désactivé, elle retombe sur l'analyse spéculative sans outils.",

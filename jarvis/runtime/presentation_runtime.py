@@ -1284,7 +1284,7 @@ class PresentationCoordinator:
             )
             self._alert(
                 "PRESENTATION n'a pas pu ouvrir le micro partagé. "
-                "JARVIS reste adressable, mais n'écoute pas la salle."
+                "Maestro reste adressable, mais n'écoute pas la salle."
             )
             try:
                 await stack.stop("entry_failed")

@@ -157,7 +157,7 @@ def test_the_report_prompt_never_carries_a_secret_and_the_ai_report_is_grounded(
     assert "voice.crash_xyz" in result.meta["unknown_mentions"] and "[E999]" in result.meta["unknown_mentions"]
     assert "presentation.render.failed" not in result.meta["unknown_mentions"]
     assert "**Attention**" in result.text and "`voice.crash_xyz`" in result.text
-    assert "Rapport de diagnostic JARVIS (factuel, sans IA)" in result.text, "the factual annex always follows"
+    assert "Rapport de diagnostic Maestro (factuel, sans IA)" in result.text, "the factual annex always follows"
     assert_no_canary(result.text)
 
 
@@ -480,7 +480,7 @@ def test_the_service_writes_an_ai_report_when_a_model_answers(tmp_path):
     created = asyncio.run(svc.create({"consent": True}))
     assert created["bundle"]["report_kind"] == "ai" and created["bundle"]["unknown_mentions"] == []
     report = zip_bytes(svc.support_dir / created["bundle"]["name"])["report.md"].decode("utf-8")
-    assert report.startswith("# Rapport de diagnostic JARVIS\n") and f"[E{SR.MAX_ERRORS}]" in report
+    assert report.startswith("# Rapport de diagnostic Maestro\n") and f"[E{SR.MAX_ERRORS}]" in report
 
 
 def test_the_cli_full_flag_is_declared():

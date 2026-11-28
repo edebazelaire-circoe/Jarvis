@@ -1102,18 +1102,18 @@ class JarvisCoreApplication:
                         try:
                             await self.jobs.submit(Job(kind=job_kind, payload=job_payload, requested_by_conversation_id=event.conversation_id, idempotency_key=f"schedule:{reference}:{scheduled_for}"))
                         except Exception as exc:
-                            notification = Notification(summary="Tâche planifiée Jarvis en échec", body=f"Impossible de lancer {job_kind or 'la tâche'} ({type(exc).__name__}).", priority=NotificationPriority.HIGH, originating_reference_id=reference, idempotency_key=f"schedule-dispatch-failed:{reference}:{scheduled_for}")
+                            notification = Notification(summary="Tâche planifiée Maestro en échec", body=f"Impossible de lancer {job_kind or 'la tâche'} ({type(exc).__name__}).", priority=NotificationPriority.HIGH, originating_reference_id=reference, idempotency_key=f"schedule-dispatch-failed:{reference}:{scheduled_for}")
                             try:
                                 await self.notifications.create(notification, deliver=True)
                             except Exception:
                                 pass
                         continue
-                    summary = "Rappel Jarvis"
+                    summary = "Rappel Maestro"
                     body = str(payload.get("message") or "Un rappel est arrivé à échéance.")
                 elif event.message_type == "job.completed":
-                    summary, body = "Tâche Jarvis terminée", f"La tâche {event.payload.get('kind', '')} est terminée."
+                    summary, body = "Tâche Maestro terminée", f"La tâche {event.payload.get('kind', '')} est terminée."
                 else:
-                    summary, body = "Tâche Jarvis à vérifier", f"État: {event.message_type}."
+                    summary, body = "Tâche Maestro à vérifier", f"État: {event.message_type}."
                 notification = Notification(summary=summary, body=body, priority=NotificationPriority.NORMAL, originating_reference_id=reference, idempotency_key=f"event:{event.message_type}:{reference}")
                 try:
                     await self.notifications.create(notification, deliver=True)

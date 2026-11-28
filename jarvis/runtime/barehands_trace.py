@@ -261,7 +261,7 @@ def normalize(payload: Any) -> dict[str, Any]:
     version = payload.get("schemaVersion")
     if version != SCHEMA_VERSION:
         _reject("barehands_trace_version_unsupported",
-                f"Trace en version {_describe(version)} ; ce Jarvis lit la version {SCHEMA_VERSION}. "
+                f"Trace en version {_describe(version)} ; ce Maestro lit la version {SCHEMA_VERSION}. "
                 "Une version inconnue se refuse plutôt que se deviner : rejouée au jugé, "
                 "elle produirait des nombres sans rapport avec ce qui a été enregistré.")
     frames_raw = payload.get("frames")

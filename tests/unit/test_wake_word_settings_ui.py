@@ -386,7 +386,7 @@ def test_an_enabled_word_whose_engine_is_missing_is_never_shown_as_enabled():
 
     missing = {**state_of(enabled=True, provider="openwakeword"),
                "engine": {"configured": True, "available": False, "code": "wake_package_missing",
-                          "message": "Le moteur du mot de réveil (openWakeWord) n'est pas installé : seul F9 réveille JARVIS."}}
+                          "message": "Le moteur du mot de réveil (openWakeWord) n'est pas installé : seul F9 réveille Maestro."}}
     present = {**missing, "engine": {"configured": True, "available": True, "code": None}}
     out = run_js("out={missing:L.describe(D.missing),present:L.describe(D.present),off:L.describe(D.off)}",
                  missing=missing, present=present, off={**missing, "enabled": False})

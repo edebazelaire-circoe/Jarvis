@@ -176,7 +176,7 @@ _PROMPT_FIELDS = frozenset({"prompt_id", "action", "text", "deadline_s", "phrase
 DEFAULT_PROMPT_TEXT: Mapping[GuidedAction, str] = {
     GuidedAction.REMAIN_SILENT: "Ne dites rien et restez immobile jusqu'à la fin de cette étape.",
     GuidedAction.SAY_PHRASE: "Dites la phrase indiquée, à voix normale, puis validez.",
-    GuidedAction.INTERRUPT: "Dès que Jarvis commence à parler, coupez-le en disant la phrase indiquée.",
+    GuidedAction.INTERRUPT: "Dès que Maestro commence à parler, coupez-le en disant la phrase indiquée.",
     GuidedAction.ACKNOWLEDGE: "Confirmez que l'étape précédente s'est bien passée.",
 }
 

@@ -205,33 +205,33 @@ def _err(probe: Probe) -> str:
 
 
 def _core_item(facts: ReadinessFacts) -> ReadinessItem:
-    label = "Moteur de JARVIS"
+    label = "Moteur de Maestro"
     if not facts.core.ok:
         return ReadinessItem("core", ItemGroup.ESSENTIALS, label, True, ReadinessState.UNAVAILABLE,
-                             "Le moteur de JARVIS ne répond pas. Il redémarre en général seul ; sinon, quittez puis "
-                             "relancez JARVIS.", _err(facts.core), (ReadinessAction(ActionId.RECHECK),))
+                             "Le moteur de Maestro ne répond pas. Il redémarre en général seul ; sinon, quittez puis "
+                             "relancez Maestro.", _err(facts.core), (ReadinessAction(ActionId.RECHECK),))
     health = facts.core.value or {}
     if not health.get("ready"):
         return ReadinessItem("core", ItemGroup.ESSENTIALS, label, True, ReadinessState.IN_PROGRESS,
-                             "Le moteur de JARVIS démarre.", str(health.get("detail") or health.get("status") or ""),
+                             "Le moteur de Maestro démarre.", str(health.get("detail") or health.get("status") or ""),
                              (ReadinessAction(ActionId.RECHECK),))
     return ReadinessItem("core", ItemGroup.ESSENTIALS, label, True, ReadinessState.READY,
-                         "Le moteur de JARVIS fonctionne.", None)
+                         "Le moteur de Maestro fonctionne.", None)
 
 
 def _data_item(facts: ReadinessFacts) -> ReadinessItem:
-    label = "Dossier de JARVIS"
+    label = "Dossier de Maestro"
     if facts.layout_missing:
         missing = ", ".join(facts.layout_missing)
         return ReadinessItem("data", ItemGroup.ESSENTIALS, label, True, ReadinessState.ACTION_NEEDED,
-                             "Le dossier où JARVIS range vos présentations n'est pas complet.",
+                             "Le dossier où Maestro range vos présentations n'est pas complet.",
                              f"layout_incomplete: {missing}", (ReadinessAction(ActionId.PREPARE_DATA),))
     installation = (facts.core.value or {}).get("installation") if facts.core.ok else None
     if facts.core.ok and isinstance(installation, Mapping):
         source = ((installation.get("data_root") or {}).get("source"))
         if facts.installed and source not in ("product_home", "override"):
             return ReadinessItem("data", ItemGroup.ESSENTIALS, label, True, ReadinessState.ACTION_NEEDED,
-                                 "JARVIS n'utilise pas son dossier habituel.", f"data_root_source: {source}",
+                                 "Maestro n'utilise pas son dossier habituel.", f"data_root_source: {source}",
                                  (ReadinessAction(ActionId.RECHECK),))
     return ReadinessItem("data", ItemGroup.ESSENTIALS, label, True, ReadinessState.READY,
                          "Vos présentations et vos réglages sont rangés dans votre profil Windows.", None)
@@ -240,14 +240,14 @@ def _data_item(facts: ReadinessFacts) -> ReadinessItem:
 def _runtimes_item(facts: ReadinessFacts) -> ReadinessItem | None:
     if not facts.installed:
         return None
-    label = "Composants de JARVIS"
+    label = "Composants de Maestro"
     verify = (ReadinessAction(ActionId.VERIFY_INSTALLATION, primary=False),)
     if ActionId.VERIFY_INSTALLATION.value in facts.running:
         return ReadinessItem("runtimes", ItemGroup.ESSENTIALS, label, True, ReadinessState.IN_PROGRESS,
-                             "Vérification des fichiers de JARVIS…", None)
+                             "Vérification des fichiers de Maestro…", None)
     if facts.integrity is not None and not facts.integrity.ok:
         return ReadinessItem("runtimes", ItemGroup.ESSENTIALS, label, True, ReadinessState.ACTION_NEEDED,
-                             "Des fichiers de JARVIS sont abîmés ou manquants. Relancez l'installation de JARVIS "
+                             "Des fichiers de Maestro sont abîmés ou manquants. Relancez l'installation de Maestro "
                              "pour les réparer : vos présentations sont conservées.", _err(facts.integrity), verify)
     block = ((facts.core.value or {}).get("installation") or {}).get("runtimes") if facts.core.ok else None
     status = block.get("status") if isinstance(block, Mapping) else None
@@ -255,22 +255,22 @@ def _runtimes_item(facts: ReadinessFacts) -> ReadinessItem | None:
         problems = ", ".join(f"{p.get('component')}: {p.get('code')}" for p in block.get("problems") or []
                              if isinstance(p, Mapping))
         return ReadinessItem("runtimes", ItemGroup.ESSENTIALS, label, True, ReadinessState.ACTION_NEEDED,
-                             "Des fichiers de JARVIS manquent. Relancez l'installation de JARVIS pour les remettre : "
+                             "Des fichiers de Maestro manquent. Relancez l'installation de Maestro pour les remettre : "
                              "vos présentations sont conservées.", problems or status, verify)
     if not facts.core.ok:
         return ReadinessItem("runtimes", ItemGroup.ESSENTIALS, label, True, ReadinessState.UNAVAILABLE,
-                             "Vérifiable quand le moteur de JARVIS répond.", _err(facts.core), verify)
+                             "Vérifiable quand le moteur de Maestro répond.", _err(facts.core), verify)
     checked = " Fichiers vérifiés." if facts.integrity is not None else ""
     return ReadinessItem("runtimes", ItemGroup.ESSENTIALS, label, True, ReadinessState.READY,
-                         f"Les composants livrés avec JARVIS sont en place.{checked}", None, verify)
+                         f"Les composants livrés avec Maestro sont en place.{checked}", None, verify)
 
 
 def _brain_item(facts: ReadinessFacts) -> ReadinessItem:
-    label = "Claude, le cerveau de JARVIS"
+    label = "Claude, le cerveau de Maestro"
     brain = facts.brain
     if not brain.found:
         return ReadinessItem("brain", ItemGroup.ESSENTIALS, label, True, ReadinessState.ACTION_NEEDED,
-                             "JARVIS réfléchit avec Claude Code, à installer une fois depuis le site d'Anthropic. "
+                             "Maestro réfléchit avec Claude Code, à installer une fois depuis le site d'Anthropic. "
                              "Revenez ici ensuite.", brain.error or "claude_cli_not_found",
                              (ReadinessAction(ActionId.BRAIN_INSTALL_GUIDE), ReadinessAction(ActionId.RECHECK, False)))
     if brain.sign_in_running:
@@ -316,13 +316,13 @@ def _render_item(facts: ReadinessFacts) -> ReadinessItem:
         # QA runtime m2 : « Prêt » alors que le Node privé manquait. La capacité ne peut pas tourner sans lui, et
         # la réparer ne le remet pas : seule une réinstallation de JARVIS le fait.
         return ReadinessItem("render", ItemGroup.ESSENTIALS, label, True, ReadinessState.ACTION_NEEDED,
-                             "Un composant du moteur de rendu manque. Relancez l'installation de JARVIS pour le "
+                             "Un composant du moteur de rendu manque. Relancez l'installation de Maestro pour le "
                              "remettre : vos présentations sont conservées.", missing,
                              (ReadinessAction(ActionId.VERIFY_INSTALLATION, primary=False),))
     if status in ("ready", "running"):
         if view.get("update_required"):
             return ReadinessItem("render", ItemGroup.ESSENTIALS, label, True, ReadinessState.ACTION_NEEDED,
-                                 "Le moteur de rendu doit être mis à jour pour cette version de JARVIS.", None,
+                                 "Le moteur de rendu doit être mis à jour pour cette version de Maestro.", None,
                                  (ReadinessAction(ActionId.RENDER_UPDATE),))
         return ReadinessItem("render", ItemGroup.ESSENTIALS, label, True, ReadinessState.READY,
                              "Prêt à produire vos vidéos, images et PDF.", None)
@@ -375,7 +375,7 @@ def _render_failure_sentence(code: object) -> str:
     if code.endswith("install_permission_denied"):
         return "Windows a refusé l'écriture du moteur de rendu (antivirus ou dossier protégé) : réessayez la réparation."
     if code.endswith("requirement_missing"):
-        return "Un composant de JARVIS manquait quand le moteur de rendu a été préparé. Réparez-le maintenant."
+        return "Un composant de Maestro manquait quand le moteur de rendu a été préparé. Réparez-le maintenant."
     return "Le moteur de rendu ne fonctionne pas. Une réparation le remet en place sans toucher à vos présentations."
 
 
@@ -442,7 +442,7 @@ def _audio_item(facts: ReadinessFacts) -> ReadinessItem:
                              f"{inputs} micro(s) et {outputs} sortie(s) audio trouvés.", None)
     missing = "aucun micro" if not inputs else "aucune sortie audio"
     return ReadinessItem("audio", ItemGroup.COMPUTER, label, False, ReadinessState.OPTIONAL,
-                         f"Facultatif : {missing} trouvé. Branchez-en un pour parler à JARVIS.", None,
+                         f"Facultatif : {missing} trouvé. Branchez-en un pour parler à Maestro.", None,
                          (ReadinessAction(ActionId.RECHECK),))
 
 
@@ -491,7 +491,7 @@ def _disk_item(facts: ReadinessFacts) -> ReadinessItem:
     gigabytes = f"{free / 1024 ** 3:.1f} Go libres".replace(".", ",")
     if free < DISK_CRITICAL_BYTES:
         return ReadinessItem("disk", ItemGroup.COMPUTER, label, True, ReadinessState.ACTION_NEEDED,
-                             f"Le disque est presque plein ({gigabytes}) : libérez de la place, sinon JARVIS ne pourra "
+                             f"Le disque est presque plein ({gigabytes}) : libérez de la place, sinon Maestro ne pourra "
                              "plus enregistrer.", "disk_critical", (ReadinessAction(ActionId.RECHECK),))
     if free < DISK_LOW_BYTES:
         return ReadinessItem("disk", ItemGroup.COMPUTER, label, False, ReadinessState.OPTIONAL,

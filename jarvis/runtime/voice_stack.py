@@ -153,7 +153,7 @@ OPENAI_REALTIME = VoiceStackSpec(
     input_sample_rate=24000,
     output_sample_rate=24000,
     model_role="realtime",
-    description="Websocket bidirectionnel gpt-realtime. C'est la pile utilisée par JARVIS "
+    description="Websocket bidirectionnel gpt-realtime. C'est la pile utilisée par Maestro "
     "aujourd'hui : voix, outils Core et appel de Claude passent par elle.",
     fields=(
         Field(
@@ -179,7 +179,7 @@ OPENAI_REALTIME = VoiceStackSpec(
             kind="select",
             default="gpt-4o-mini-transcribe",
             source="openai:transcription",
-            hint="Sert à écrire ce que vous dites dans l'historique et à décider si JARVIS est "
+            hint="Sert à écrire ce que vous dites dans l'historique et à décider si Maestro est "
             "concerné. N'affecte pas la réponse audio.",
         ),
         Field(
@@ -204,7 +204,7 @@ OPENAI_REALTIME = VoiceStackSpec(
             label="Annulation d'écho (mode continu)",
             kind="toggle",
             default=True,
-            hint="Retire la voix de JARVIS du micro pour qu'il ne s'entende pas lui-même et que vous "
+            hint="Retire la voix de Maestro du micro pour qu'il ne s'entende pas lui-même et que vous "
             "puissiez le couper en parlant. Sans elle, il faut parler plus fort que lui.",
         ),
         Field(
@@ -214,7 +214,7 @@ OPENAI_REALTIME = VoiceStackSpec(
             default=True,
             hint="Fait patienter à l'oral pendant que le cerveau réfléchit : une phrase courte "
             "après le délai ci-dessous, au plus une par tour, annulée si la réponse arrive "
-            "avant. Coupé, JARVIS reste muet jusqu'à la réponse. Ce réglage passe devant "
+            "avant. Coupé, Maestro reste muet jusqu'à la réponse. Ce réglage passe devant "
             "JARVIS_REFLEX_ENABLED.",
         ),
         Field(
@@ -226,7 +226,7 @@ OPENAI_REALTIME = VoiceStackSpec(
             maximum=10000,
             step=100,
             hint="Mode continu : silence toléré avant que le cerveau réflexe ne parle. Au-delà, "
-            "JARVIS dit brièvement qu'il examine la demande. 0 = jamais. Passe devant "
+            "Maestro dit brièvement qu'il examine la demande. 0 = jamais. Passe devant "
             "JARVIS_REFLEX_DELAY_MS.",
         ),
         Field(
@@ -282,7 +282,7 @@ OPENAI_REALTIME = VoiceStackSpec(
             step=50,
             depends_on="turn_mode",
             depends_values=("auto",),
-            hint="Trop court, JARVIS vous coupe ; trop long, il tarde à répondre.",
+            hint="Trop court, Maestro vous coupe ; trop long, il tarde à répondre.",
         ),
     ),
 )
@@ -328,7 +328,7 @@ GEMINI_LIVE = VoiceStackSpec(
             label="Transcrire les réponses",
             kind="toggle",
             default=True,
-            hint="Écrit dans l'historique ce que JARVIS a dit.",
+            hint="Écrit dans l'historique ce que Maestro a dit.",
         ),
         Field(
             key="vad_start_sensitivity",
@@ -395,7 +395,7 @@ AUTHORIZATION_FIELDS: tuple[Field, ...] = (
         default=ConversationMode.OPEN_ROOM.value,
         options=tuple(item.value for item in ConversationMode),
         option_labels=("Salle ouverte — toute voix (open_room)", "Solo Owner — votre voix seulement (solo_owner)"),
-        hint="Salle ouverte : toute voix captée peut couper JARVIS et devenir un tour, comme avant. "
+        hint="Salle ouverte : toute voix captée peut couper Maestro et devenir un tour, comme avant. "
         "Solo Owner : seule votre voix enrôlée compte. Il exige la conversation continue, le "
         "vérificateur et votre profil vocal ; sinon Voice refuse d'écouter plutôt que de faire semblant.",
     ),

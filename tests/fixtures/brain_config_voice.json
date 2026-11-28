@@ -45,7 +45,7 @@
         "mutability": "required_locked",
         "peer": "speakers",
         "pending": null,
-        "purpose": "Voix de JARVIS vers les haut-parleurs"
+        "purpose": "Voix de Maestro vers les haut-parleurs"
       },
       {
         "applies": "voice_restart",

@@ -141,12 +141,12 @@ INTERACTION_MODES: Mapping[InteractionMode, InteractionModeDescriptor] = Mapping
         InteractionModeDescriptor(
             mode=InteractionMode.ASSISTANT, status=InteractionModeStatus.READY,
             default_disposition=OutputDisposition.VISUAL_AND_VOICE,
-            summary="Assistant ordinaire : JARVIS répond à voix haute et affiche ce qu'il produit.",
+            summary="Assistant ordinaire : Maestro répond à voix haute et affiche ce qu'il produit.",
         ),
         InteractionModeDescriptor(
             mode=InteractionMode.PRESENTATION, status=InteractionModeStatus.READY,
             default_disposition=OutputDisposition.VISUAL_ONLY,
-            summary="Présentation en cours : JARVIS écoute, montre, et ne parle que si la parole apporte quelque chose.",
+            summary="Présentation en cours : Maestro écoute, montre, et ne parle que si la parole apporte quelque chose.",
         ),
         InteractionModeDescriptor(
             mode=InteractionMode.MEETING, status=InteractionModeStatus.PLANNED,
