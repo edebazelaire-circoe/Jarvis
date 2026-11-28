@@ -356,6 +356,14 @@ dépôt effacés, Maestro Session fermée côté serveur ; mode local depuis un 
 | macOS, produit installé | `<JARVIS.app>/Contents/Resources/package/runtime/python/bin/python3 -B -m jarvis launch …` (mêmes arguments ; `docs/macos-portability.md`) |
 | Checkout de développement | `<checkout>/.venv/Scripts/python.exe` (Windows) ou `<checkout>/.venv/bin/python` `-m jarvis launch …`, **dossier courant = le checkout** (sa racine runtime de développement est `./runtime`, sauf `JARVIS_RUNTIME_DIR`), URL locale admise (`http://127.0.0.1:8000`) |
 
+**Racine runtime de l'instance** (où vivent `launcher.json`, le verrou, la boîte du lien et `logs/` ;
+`V2Settings.runtime_root` → `jarvis/data_root.py` `resolve_runtime_root` / `default_runtime_root`) :
+`JARVIS_RUNTIME_DIR` s'il est posé (relatif : au dossier courant) ; sinon, produit installé, la maison du produit
+(`jarvis/installation.py` `ProductHome.runtime`) — Windows `%LOCALAPPDATA%\CIRCOE\Jarvis\runtime\launcher.json`,
+macOS (plan, non construit) `~/Library/Application Support/CIRCOE/Jarvis/runtime/launcher.json` ; sinon, checkout de
+développement, `<dossier courant>/runtime/launcher.json` (le dossier courant est le checkout). Ces dossiers
+`CIRCOE\Jarvis` sont des chemins : ils ne changent pas (règle du nom, PM-D8).
+
 Environnement fourni par Desktop : `JARVIS_SYMPHONIA_LOGIN_LINK_FILE=<fichier 0600 contenant le lien>` (ou
 `JARVIS_SYMPHONIA_LOGIN_LINK`), `JARVIS_LAUNCHER_NOTIFY=stderr` (jamais de boîte de dialogue), au besoin
 `JARVIS_OPEN_BROWSER=0`, et en développement à côté d'un autre Jarvis : `JARVIS_CORE_PORT`, `JARVIS_UI_PORT`,
@@ -435,8 +443,11 @@ identifiant ni chemin d'identifiant), `<code>` étant le code stable (`symphonia
 
 ### 9.4 Fichier d'état
 
-`<racine runtime>/launcher.json`, recopié à l'identique dans `--state-file` quand il est donné, écrit atomiquement,
-effacé à l'arrêt. `schema: "jarvis.launcher-state"`, **`schema_version: 2`** ajoute à la version 1 :
+`<racine runtime>/launcher.json` (racine : § 9.1, « Racine runtime de l'instance »), recopié à l'identique dans
+`--state-file` quand il est donné, écrit atomiquement, effacé à l'arrêt. **Seul le lanceur qui tient l'instance
+écrit** : une invocation de focus (§ 9.2 point 4 : verrou déjà tenu, sortie 0) ne crée ni ne rafraîchit le
+`--state-file` qu'elle reçoit — une copie à part deviendrait périmée (elle garderait par exemple sa dernière `phase`
+après « Quitter Maestro »). Après un focus, Desktop surveille donc le `launcher.json` VIVANT de la racine runtime. `schema: "jarvis.launcher-state"`, **`schema_version: 2`** ajoute à la version 1 :
 
 | Champ | Valeurs |
 | --- | --- |
