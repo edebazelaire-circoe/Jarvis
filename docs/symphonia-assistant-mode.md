@@ -334,8 +334,13 @@ Construit (Slice 05) ; **[éprouvé, Slice 06]** `ready` (nom du PA dans les bul
 
   Le nom du PA (`pa.display_name`) remplace « Maestro » là où la page nommait déjà l'assistant : bulles du Chat et
   ligne « Agent » du sous-menu Maestro de la roue (« Agent : Alfred · prêt », « inaccessible · mode dégradé ») ; sans
-  nom de PA (avant le premier battement, mode local), la page dit « Maestro » (PM-D8). Le code reste `jarvis` et le
-  mot de réveil « Hey Jarvis ». Texte jamais tronqué (repli sur plusieurs lignes).
+  nom de PA (avant le premier battement, mode local), la page dit « Maestro » (PM-D8). Les avis du mode assistant
+  (message direct fermé, architecture vocale verrouillée) disent « votre assistant <nom du PA> », et sans nom
+  « votre assistant Symphonia » (`JarvisAssistantStatus.phrase()`). Le code reste `jarvis` et le
+  mot de réveil « Hey Jarvis ». Texte jamais tronqué (repli sur plusieurs lignes) : la ligne Agent de la roue porte
+  `wrap` (attribut `data-tw-wrap`, propre à elle ; les autres lignes gardent leur ligne unique) et tient deux lignes de
+  nom dans la rangée fixe de la roue (`layoutSubMenu`, rangées égales) — un nom de plus de deux lignes (au-delà d'environ
+  36 caractères avec « Agent : ») déborderait sa rangée.
 
 ## 9. Lancement, focus, amorçage — Desktop
 

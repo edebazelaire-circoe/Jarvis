@@ -226,10 +226,12 @@
       /* Mode assistant Symphonia : la ligne nomme le PA qui répond, pas l'agent local (fermé dans ce mode). Core
          injoignable : l'état de la connexion n'est pas connu, il est dit tel quel. */
       const as=f.assistant,known=ASSISTANT_NOTES[as.connection];
+      /* `wrap` : le nom du PA est choisi dans Symphonia, de longueur libre ; la ligne passe à la ligne au lieu d'être
+         coupée par « … » (jamais de texte tronqué). Les autres lignes gardent leur dessin. */
       agent={label:`Agent : ${as.name||'assistant Symphonia'}`,note:known?known.note:'état inconnu',
         detail:`cerveau principal : votre assistant personnel de Symphonia${as.origin?` (${as.origin})`:''}`
           +`${as.message?` ; ${as.message}`:''} ; l’agent local ne répond pas dans ce mode`,
-        tone:known?known.tone:'unknown'};
+        tone:known?known.tone:'unknown',wrap:true};
     }
     const n=f.subagents;
     const subNote=n===null?'nombre non dit':n===0?'aucun en cours':n===1?'1 en cours':`${n} en cours`;

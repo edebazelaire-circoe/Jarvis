@@ -5052,7 +5052,7 @@ setInterval(tickTimers,1000);
 
 /* --- envoi direct au brain (vue trace du brain) ------------------------------------ */
 function sendBox(){
-  if(assistantLocked())return `<div class="notice" style="margin-top:14px">Mode assistant Symphonia : ${esc(window.JarvisAssistantStatus?JarvisAssistantStatus.name():'l’assistant')} répond par Maestro Core. Le message direct à l’agent local est fermé dans ce mode.</div>`;
+  if(assistantLocked())return `<div class="notice" style="margin-top:14px">Mode assistant Symphonia : ${esc(window.JarvisAssistantStatus?JarvisAssistantStatus.phrase():'votre assistant Symphonia')} répond par Maestro Core. Le message direct à l’agent local est fermé dans ce mode.</div>`;
   return `<div style="margin-top:14px"><textarea id="agentInput" placeholder="Message direct au brain… (Ctrl+Entrée pour envoyer)"></textarea><button class="action" id="sendAgent" style="margin-top:7px">Envoyer</button></div>`}
 function bindSend(after){
   const button=$('#sendAgent'),input=$('#agentInput');
@@ -5291,7 +5291,7 @@ async function voiceArchitectureHtml(){
   /* Mode assistant Symphonia (docs/symphonia-assistant-mode.md § 3) : la voix tourne en continu, chaque phrase part au PA
      par Core ; le choix d'architecture est montré, conservé, mais verrouillé (le serveur refuse un changement, 409). */
   const assistant=SET.data.assistant_containment&&SET.data.assistant_containment.active===true?SET.data.assistant_containment:null;
-  let html=assistant?`<div class="notice" data-assistant-lock>Mode assistant Symphonia : la voix capte et chaque phrase complète part à votre assistant (${esc(window.JarvisAssistantStatus?JarvisAssistantStatus.name():'Symphonia')}) par Maestro Core, en conversation continue. Le choix ci-dessous est conservé et reprendra effet en mode local.</div><fieldset class="assistant-locked" disabled>`:'';
+  let html=assistant?`<div class="notice" data-assistant-lock>Mode assistant Symphonia : la voix capte et chaque phrase complète part à ${esc(window.JarvisAssistantStatus?JarvisAssistantStatus.phrase():'votre assistant Symphonia')} par Maestro Core, en conversation continue. Le choix ci-dessous est conservé et reprendra effet en mode local.</div><fieldset class="assistant-locked" disabled>`:'';
   html+='<h4 class="voice-group">Architecture versionnée</h4>'+arch.filter(item=>item.id==='architecture').map(voiceOptionHtml).join('');
   if(profile)html+=`<div class="hint">${esc(profile.description)}</div>`;
   if(query.compatibility_runtime&&!SET.architectureDirty)html+='<div class="notice">Compatibilité conservée. Enregistrer sans modifier l’architecture garde le fonctionnement actuel.</div><button class="action" data-architecture-activate>Utiliser explicitement cette architecture</button>';

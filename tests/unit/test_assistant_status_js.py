@@ -132,3 +132,35 @@ def test_the_page_serves_the_module_the_chip_and_its_wiring():
     module = MODULE.read_text(encoding="utf-8")
     assert "line-clamp" not in html.split("Mode assistant Symphonia (docs/symphonia-assistant-mode.md § 8)")[1][:1500]
     assert "text-overflow" not in module
+
+
+def test_the_lock_notices_name_the_pa_naturally_even_before_its_name_is_known(tmp_path):
+    """Revue de la Slice 07 : sans nom de PA, l'avis disait « votre assistant (Maestro) par Maestro Core »."""
+
+    got = run(tmp_path, """
+      const before=A.phrase();A.remember(F.ready);const ready=A.phrase();
+      A.remember({...F.degraded,pa:null});const unnamed=A.phrase();A.remember(F.local);const local=A.phrase();
+      out({before,ready,unnamed,local});""")
+    assert got == {"before": "votre assistant Symphonia", "ready": "votre assistant Alfred",
+                   "unnamed": "votre assistant Symphonia", "local": "votre assistant Symphonia"}
+    html = PAGE.read_text(encoding="utf-8")
+    assert "votre assistant (" not in html and "JarvisAssistantStatus.name():'l’assistant'" not in html
+    assert "part à ${esc(window.JarvisAssistantStatus?JarvisAssistantStatus.phrase():'votre assistant Symphonia')} par Maestro Core" in html
+    assert "Mode assistant Symphonia : ${esc(window.JarvisAssistantStatus?JarvisAssistantStatus.phrase():'votre assistant Symphonia')} répond par Maestro Core." in html
+
+
+def test_only_the_assistant_agent_row_of_the_wheel_wraps_instead_of_being_cut(tmp_path):
+    """Le nom du PA est de longueur libre : la ligne Agent passe à la ligne (jamais « … ») ; les autres lignes et la
+    ligne Agent du mode local gardent leur ligne unique."""
+
+    got = run(tmp_path, """
+      const S={voice_state:'idle',voice_online:true,manual_wake_key:'f9',voice_turn_mode:'auto',agent_cli:'claude',
+        agent:{name:'Claude',state:'stopped'},subagents:{active:0}};
+      const lock={active:true,symphonia_origin:'https://symphonia.example.com'};
+      const rows=s=>Object.fromEntries(W.jarvisItemsOf(W.factsOf(s,'ok')).map(r=>[r.id,r.wrap===true]));
+      out({local:rows(S),assistant:rows({...S,assistant:{...F.degraded,pa:null},assistant_containment:lock})});""")
+    assert got["assistant"] == {"voice": False, "wake": False, "agent": True, "subagents": False, "voice_settings": False}
+    assert not any(got["local"].values())
+    wheel = (RUNTIME / "control_center_tool_wheel.js").read_text(encoding="utf-8")
+    assert "if(spec.wrap===true)b.setAttribute('data-tw-wrap','')" in wheel
+    assert ".tw-item[data-tw-wrap] .tw-note{overflow:visible;text-overflow:clip;white-space:normal" in wheel

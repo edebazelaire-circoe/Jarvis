@@ -60,6 +60,9 @@
   let current=null;
   function remember(block){current=isObject(block)?block:null}
   function name(){return (current&&current.mode==='symphonia'&&paName(current))||DEFAULT_NAME}
+  /* Le PA dans une phrase des avis du mode assistant : « votre assistant Alfred » ; sans nom de PA (avant le premier
+     battement prêt) « votre assistant Symphonia », jamais « votre assistant (Maestro) ». */
+  function phrase(){const pa=current&&current.mode==='symphonia'?paName(current):null;return pa?`votre assistant ${pa}`:'votre assistant Symphonia'}
   function block(){return current}
-  root.JarvisAssistantStatus=Object.freeze({project,remember,name,block,paName,span,TITLES,DEFAULT_NAME});
+  root.JarvisAssistantStatus=Object.freeze({project,remember,name,phrase,block,paName,span,TITLES,DEFAULT_NAME});
 })(typeof window!=='undefined'?window:globalThis);

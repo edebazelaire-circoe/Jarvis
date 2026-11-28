@@ -867,10 +867,14 @@ pending start stays visible with the wheel closed. The wheel stores nothing
 else (journal `tool_wheel.status`).
 
 **Submenu entries.** `onSecondary` returns `[{id?, label, disabled?,
-checked?, toggle?, status?, icon?, note?, detail?, tone?:
+checked?, toggle?, status?, wrap?, icon?, note?, detail?, tone?:
 'error'|'wait'|'busy'|'unknown'|'off', menu?, onActivate?(ctx),
 onSecondary?(ctx)}]` (or a promise; « Chargement… » shows while it is
-pending). `status:true` (Slice 04) is a **status row**: a fact, not a command
+pending). `wrap:true` (opt-in, `data-tw-wrap`) lets a label and note of free
+length wrap instead of ending in « … » (never truncated text); rows are equal
+height (`layoutSubMenu`), so two label lines plus the note fit. Only the
+Symphonia assistant Agent row uses it (`docs/symphonia-assistant-mode.md` § 8);
+every other row keeps its single line. `status:true` (Slice 04) is a **status row**: a fact, not a command
 (`data-tw-kind="status"`, `aria-disabled="true"`, still focusable and read in
 full); no tile frame, full-contrast label, the current value as an accent
 note. `tone:'unknown'` marks an unconfirmed fact (dashed tile, « ? » before
