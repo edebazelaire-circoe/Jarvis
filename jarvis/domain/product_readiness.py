@@ -234,7 +234,7 @@ def _data_item(facts: ReadinessFacts) -> ReadinessItem:
                                  "Maestro n'utilise pas son dossier habituel.", f"data_root_source: {source}",
                                  (ReadinessAction(ActionId.RECHECK),))
     return ReadinessItem("data", ItemGroup.ESSENTIALS, label, True, ReadinessState.READY,
-                         "Vos présentations et vos réglages sont rangés dans votre profil Windows.", None)
+                         "Le dossier de vos présentations et de vos réglages est prêt.", None)
 
 
 def _runtimes_item(facts: ReadinessFacts) -> ReadinessItem | None:
