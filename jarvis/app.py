@@ -1341,7 +1341,7 @@ async def _run_voice_v2() -> int:
             raise RuntimeError(
                 "Mode assistant Symphonia : la voix exige la pile OpenAI Realtime (Gemini Live ne sait pas "
                 "interrompre sa sortie audio, elle parlerait par-dessus l'assistant). Choisissez OpenAI Realtime "
-                "(pile de compatibilité) dans Réglages › Avancé & diagnostic › Architecture & compatibilité, puis "
+                "(pile de compatibilité) dans Réglages › Avancé & Diagnostics › Architecture & compatibilité, puis "
                 f"relancez Voice. [{VOICE_STACK_REFUSED}]"
             )
     if not settings.token_file.exists():
