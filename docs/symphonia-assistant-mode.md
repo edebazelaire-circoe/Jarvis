@@ -216,7 +216,9 @@ aucune jarre de cookies, pas d'`Origin`, `X-Maestro-Protocol: 1`), redirections 
    correlation_id, session)`. Échec de transport : un seul nouvel essai immédiat, même `client_request_id` (rejeu
    idempotent côté serveur) ; puis `symphonia_unreachable`. Refus `reregister` : ré-enregistrer puis un seul nouvel
    essai. `TurnDispatched.from_payload(…, expected_session_id=…)` exige l'écho, sinon `protocol_mismatch`.
-3. Sondage `GET …/messages/<turn_id>` toutes les `TURN_POLL_INTERVAL_S` (1 s), `TurnOutcome` :
+3. Sondage `GET …/messages/<turn_id>` : le premier **tout de suite** après l'envoi confirmé, puis toutes les
+   `TURN_POLL_INTERVAL_S` (1 s) — dormir avant le premier ajoutait jusqu'à une seconde à chaque réponse déjà prête
+   (handoff `maestro-latency-navigation-home-app-store`, PM-D3 ; le fil reste « about once a second »). `TurnOutcome` :
    `done` → `COMPLETED` + `SPEECH` du texte `message.content` (rien n'est dit s'il est vide) ;
    `failed` → parole d'erreur + `FAILED` `symphonia_turn_stopped` (`assistant_turn_stopped`) ou `symphonia_turn_failed`
    (le `error.code` du serveur va au diagnostic, jamais dans la parole) ; `turn_not_found` → `symphonia_turn_lost`.
@@ -552,7 +554,7 @@ refusés. Côté serveur, les lignes `maestro action issued` / `settled` (contra
 
 - **Requis** : mode explicite ; refus typés ; aucune réponse locale en mode assistant ; écho de session vérifié ;
   état publié au § 8 ; reprise automatique ; secrets hors de tout enregistrement.
-- **Défaut** : mode local ; bail 60 s, attente 25 s, sondage 1 s, délai du tour 600 s, manifeste = la liste blanche
+- **Défaut** : mode local ; bail 60 s, attente 25 s, sondage du tour immédiat puis toutes les 1 s, délai du tour 600 s, manifeste = la liste blanche
   (`memory_search` quand Core a une mémoire, sinon vide), marge d'échéance d'une action 1 s.
 - **Interdit** : basculer de cerveau sur une panne ; rejouer un tour en local ; un identifiant en argument de
   commande ; suivre une redirection de rachat ; envoyer un jeton à une autre origine que celle configurée ; une jarre

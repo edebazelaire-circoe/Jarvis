@@ -1067,20 +1067,28 @@ class SymphoniaPersonalAssistantBrainBackend:
                 raise _TurnFailed(self._failure_of(error), error.code) from None
 
     async def _follow(self, turn: BrainTurnInput, dispatched: TurnDispatched) -> str:
-        """Sonder l'issue chaque `turn_poll_interval_s` (§ 5.3) jusqu'au délai du tour (§ 5.4)."""
+        """Sonder l'issue (§ 5.3) jusqu'au délai du tour (§ 5.4) : tout de suite, puis chaque `turn_poll_interval_s`.
+
+        Le premier sondage part sans attendre (PM-D3, Slice 01 maestro-latency) : dormir
+        d'abord ajoutait jusqu'à une seconde à chaque réponse déjà prête. La cadence
+        des suivants ne change pas (« about once a second », contrat Symphonia).
+        """
 
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self.timeout_s
         unreachable_since: float | None = None
         path = f"{MESSAGES_PATH}/{quote(dispatched.turn_id, safe='')}"
+        first_poll = True
         while True:
             remaining = deadline - loop.time()
             if remaining <= 0:
                 await self._request_stop(turn, dispatched, cause="timeout")
                 raise _TurnFailed(TurnFailure.TURN_TIMEOUT, "turn_timeout")
-            await asyncio.sleep(min(self._timings.turn_poll_interval_s, remaining))
-            if loop.time() >= deadline:
-                continue
+            if not first_poll:
+                await asyncio.sleep(min(self._timings.turn_poll_interval_s, remaining))
+                if loop.time() >= deadline:
+                    continue
+            first_poll = False
             try:
                 # Borné par ce qui reste du délai du tour : un sondage bloqué ne le prolonge pas.
                 payload = await self.connection.call(
