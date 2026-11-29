@@ -95,7 +95,9 @@ def test_relaxing_the_gate_keeps_every_other_guard(changes, reason):
 
 
 def work(kind="started", correlation="c", work_id="work"):
-    return ProtocolEnvelope(message_type=f"brain.work.{kind}", payload={"conversation_id": "conversation", "correlation_id": correlation, "work_id": work_id})
+    # Core's shape: the correlation travels on the envelope, never in a work payload.
+    return ProtocolEnvelope(message_type=f"brain.work.{kind}", payload={"work_id": work_id},
+                            correlation_id=correlation, conversation_id="conversation")
 
 
 def scheduler(session=None, *, require_work=False):
@@ -434,3 +436,87 @@ def test_an_unsaved_switch_is_not_the_same_as_a_saved_default():
 
     saved = {"voice_stack_settings": {"openai_realtime": {"reflex_enabled": True, "inconnu": 1}}}
     assert voice_stack.stored_for(saved, voice_stack.OPENAI_REALTIME.id) == {"reflex_enabled": True}
+
+
+# ---------------------------------------------------------------------------
+# Core -> ordonnanceur sur le vrai orchestrateur : la corrélation du travail
+# (Slice 01 maestro-latency-navigation-home-app-store, PM-D1)
+# ---------------------------------------------------------------------------
+#
+# Core publie `brain.work.*` avec la corrélation sur l'enveloppe et une charge
+# utile sans `correlation_id`. L'ordonnanceur la lisait dans la charge utile :
+# aucun travail n'était jamais retenu, la raison restait `brain_silent_wait` et
+# un travail déjà terminé ne retenait pas le réflexe (`work_terminal`).
+
+
+async def core_envelopes(tmp_path, kinds):
+    from jarvis.domain.v2 import BrainTurnInput
+    from tests.unit.test_v2_brain_orchestrator import ScriptedBackend, build_orchestrator, drain, wait_idle
+
+    brain, _conversations, events, state, conversation_id = await build_orchestrator(tmp_path, ScriptedBackend(events=kinds))
+    queue = events.subscribe()
+    turn = BrainTurnInput(conversation_id=conversation_id, text="Compare les prix des deux offres")
+    await brain.submit(turn)
+    await wait_idle(brain)
+    await state.close()
+    return conversation_id, turn.correlation_id, drain(queue)
+
+
+async def scheduler_fed_by_core(tmp_path, kinds):
+    """The real envelopes, in Core's order: the turn first, then the reflex request, then the work."""
+    conversation_id, correlation, published = await core_envelopes(tmp_path, kinds)
+    selected = SpeechScheduler(core=EmptyCore(), conversation_id=conversation_id, session=ControllableSession(),
+                               journal=RecordingJournal(), reflex_delay_s=.01)
+    selected._running = True  # The speech source comes from Core's own `brain.turn.accepted` below.
+    first_work = next(index for index, envelope in enumerate(published) if envelope.message_type.startswith("brain.work."))
+    for envelope in published[:first_work]:
+        await selected.handle_core_event(envelope)
+    selected.request_reflex("Compare les prix des deux offres", correlation_id=correlation)
+    for envelope in published[first_work:]:
+        await selected.handle_core_event(envelope)
+    work = [envelope for envelope in published if envelope.message_type.startswith("brain.work.")]
+    # Core's contract, unchanged by this fix: correlation on the envelope only.
+    assert work and all("correlation_id" not in envelope.payload and envelope.correlation_id == correlation
+                        for envelope in work)
+    return selected, correlation
+
+
+async def test_core_work_registers_for_the_reflex_from_the_envelope_correlation(tmp_path):
+    from jarvis.domain.v2 import BrainEventKind
+    selected, correlation = await scheduler_fed_by_core(tmp_path, (BrainEventKind.ACCEPTED,))
+
+    assert list(selected._reflex_work.values()) == [(correlation, True)]
+    due(selected)
+    await selected._maybe_speak_reflex()
+
+    # The PA is still working: one preamble, now for the declared work.
+    assert len(selected.session.reflexes) == 1
+    assert selected._reflex_decisions[correlation].reason == "confirmed_work_wait"
+    await selected.stop()
+
+
+async def test_work_already_terminal_withholds_the_reflex_before_it_starts(tmp_path):
+    from jarvis.domain.v2 import BrainEventKind
+    # Maestro's order: `ACCEPTED`, then `COMPLETED` before the answer's speech request.
+    selected, correlation = await scheduler_fed_by_core(tmp_path, (BrainEventKind.ACCEPTED, BrainEventKind.COMPLETED))
+
+    assert selected._reflex is None, "terminal work invalidated the pending reflex"
+    assert correlation in selected._reflex_terminal
+    invalidations = [event["data"] for event in selected.journal.events
+                     if event["kind"] == "voice.reflex.decided" and event["data"]["phase"] == "invalidate"]
+    assert [item["reason"] for item in invalidations] == ["work_terminal"]
+    await selected._maybe_speak_reflex()
+    assert selected.session.reflexes == []
+    await selected.stop()
+
+
+async def test_an_answer_ready_before_the_deadline_still_means_no_reflex(tmp_path):
+    from jarvis.domain.v2 import BrainEventKind
+    selected, correlation = await scheduler_fed_by_core(
+        tmp_path, (BrainEventKind.ACCEPTED, BrainEventKind.SPEECH, BrainEventKind.COMPLETED))
+
+    assert selected._pending, "the brain's speech is queued"
+    assert selected._reflex is None
+    await selected._maybe_speak_reflex()
+    assert selected.session.reflexes == []
+    await selected.stop()

@@ -42,8 +42,8 @@ async def rig(pipeline, *, declared_work=True):
     scheduler.update_speech_context(context(conversation, "request"))
     scheduler._running = True
     if declared_work:
-        await scheduler.handle_core_event(ProtocolEnvelope(message_type="brain.work.started", payload={
-            "conversation_id": conversation, "correlation_id": "request", "work_id": "work"}))
+        await scheduler.handle_core_event(ProtocolEnvelope(message_type="brain.work.started", payload={"work_id": "work"},
+                                                           correlation_id="request", conversation_id=conversation))
     audio = SoundDeviceRealtimeAudio()
     audio._output = DeviceStream()
     bridge = RealtimeConversationBridge(core=client, session=facade, conversation_id=conversation, audio=audio,
@@ -265,4 +265,45 @@ async def test_an_undeclared_preamble_is_still_dropped_when_the_answer_is_ready(
 
     assert not any(item["type"] == "response.create" for item in wire.sent)
     assert audio._output.writes == []
+    await scheduler.stop()
+
+
+async def test_a_started_reflex_plays_every_item_it_generates_so_only_the_provider_cap_bounds_it(pipeline):
+    """H1 of the Windows report (29 November 2026), reproduced on a synthetic stream.
+
+    One reflex response carrying the same sentence in two audio items: once its first
+    byte is written nothing local stops it (admission WRITTEN keeps admitting), so the
+    whole generation is heard, twice the sentence. The only bound is the provider's
+    `max_output_tokens`, now on the reflex `response.create`; the journal line
+    `voice.assistant.generated` names the case (one output, two items, one repeat).
+    """
+    facade, wire, client, conversation, events, _ = pipeline
+    facade.journal = journal = RecordingJournal()
+    scheduler, audio, bridge = await rig(pipeline)
+    request(scheduler)
+    await scheduler._maybe_speak_reflex()
+    output = scheduler._live_reflex.output_id
+    [create] = [item for item in wire.sent if item["type"] == "response.create"]
+    assert create["response"]["max_output_tokens"] == 120
+
+    sentence = "Je prends un instant pour examiner cela."
+    wire.push(type="response.created", response={"id": "preamble", "metadata": {OUTPUT_ID_METADATA_KEY: output}})
+    for index, item in enumerate(("first", "second")):
+        wire.push(type="response.output_item.added", response_id="preamble", item={"id": item, "type": "message"})
+        wire.push(type="response.output_audio.delta", response_id="preamble", item_id=item, content_index=0,
+                  output_index=index, delta=base64.b64encode(bytes(960)).decode())
+        wire.push(type="response.output_audio_transcript.done", response_id="preamble", item_id=item,
+                  content_index=0, output_index=index, transcript=sentence)
+    wire.push(type="response.done", response={"id": "preamble", "status": "completed", "output": [
+        {"id": item, "type": "message", "role": "assistant", "status": "completed",
+         "content": [{"type": "output_audio", "transcript": sentence}]} for item in ("first", "second")]})
+    for sequence in (1, 2):
+        await bridge._play_audio(sequence, await until(events, "realtime.audio"))
+    await until(events, "realtime.response_done")
+
+    assert sum(len(block) for block in audio._output.writes) == 2 * 960, "both items reached the device"
+    assert scheduler.output_admission(output).state is OutputAdmissionState.WRITTEN
+    [line] = journal.of("voice.assistant.generated")
+    assert (line["data"]["provenance"], line["data"]["audio_items"], line["data"]["repeated_sentences"]) == (
+        "surface.reflex", 2, 1)
     await scheduler.stop()

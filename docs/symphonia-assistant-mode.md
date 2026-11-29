@@ -8,7 +8,7 @@ locaux. Seul l'emplacement `BrainBackend` de Core change d'occupant, et seulemen
 | --- | --- |
 | **Fil (propriétaire)** | dépôt Symphonia, `docs/concepts/maestro-interface.md` : interface `maestro`, protocole `1`, routes, enveloppes, codes de refus. **Cette page ne le recopie pas** : elle dit ce que Jarvis en fait. |
 | **Contrat typé client** | `jarvis/domain/symphonia_assistant.py` (résolveur de mode, états, raisons, enveloppes `to_payload()` / `from_payload()`, règle d'erreur), importé par les Slices 02 et 05 |
-| **Fixtures** | `tests/fixtures/symphonia_assistant/` : copies conformes de celles de Symphonia (`tests/fixtures/maestro_interface/`) + `assistant_status_*.json` (propres à Jarvis). Changer l'un sans l'autre est interdit. |
+| **Fixtures** | `tests/fixtures/symphonia_assistant/` : copies conformes de celles de Symphonia (`tests/fixtures/maestro_interface/`) + `assistant_status_*.json` (propres à Jarvis). Changer l'un sans l'autre est interdit. Activité de la boule (§ 8 bis) : `tests/fixtures/maestro_activity/orb_activity_v1.json`, identique à l'octet au même chemin dans Symphonia. |
 | **Tests** | `tests/unit/test_symphonia_assistant_contract.py` (contrat) ; `tests/unit/test_symphonia_brain_backend.py` (backend, contre le faux serveur `tests/fakes/fake_symphonia.py`) ; `tests/unit/test_symphonia_capabilities.py` (liste blanche, exécuteur, vrai `CoreToolRouter`) ; Slice 05 : `test_symphonia_assistant_containment.py` (§§ 1, 3, 8), `test_product_launcher_assistant.py` (§ 9), `test_assistant_status_js.py` (page) ; Slice 06 : `test_back_brain_protocol.py::test_assistant_mode_refuses_a_back_brain_task_before_reading_or_reserving_anything` (§ 3) |
 | **Origine** | handoff `jarvis-symphonia-pa-integration-v1` (Symphonia), Slice 01 ; décisions PM-D1..PM-D6 |
 | **Statut** | contrat + types + fixtures (01). **Construit (Slice 02)** : le backend et la connexion de Core (`jarvis/adapters/symphonia_brain.py`), la sélection dans `_brain_backend_from_env`, le bloc `assistant` de `/v1/health` — §§ 2, 4-8 et 11, marqués **[construit]**. **Construit (Slice 04)** : les capacités locales (§ 10 : liste blanche `memory_search`, exécution par `CoreToolRouter`, une tâche par action) et leur journal (§ 11), éprouvés contre un vrai Displayer. **Construit (Slice 05)** : ligne de commande (§ 1), containment (§ 3, `jarvis/runtime/assistant_containment.py`), relais `/api/status` et interface (§ 8, `jarvis/runtime/assistant_status.py`, `control_center_assistant.js`), lanceur Desktop (§ 9), exploitation (§ 14). **Slice 06** : route Back Brain de Core refusée (§ 3), PA relu après un changement sur la page Home (§ 4) ; **[éprouvé] de bout en bout** (2026-11-27, vrai Displayer, Jarvis lancé par `launch`, modèle du PA scripté côté serveur) : tour écrit et tour vocal (§ 5), identité du PA (§ 4), capacité locale (§ 10), panne et reprise (§ 4), état publié (§ 8), lancement, focus, arrêt (§ 9), mode local inchangé (§ 1). Le tour avec un VRAI modèle reste dû (compte fournisseur à décider par l'Humain). |
@@ -216,7 +216,11 @@ aucune jarre de cookies, pas d'`Origin`, `X-Maestro-Protocol: 1`), redirections 
    correlation_id, session)`. Échec de transport : un seul nouvel essai immédiat, même `client_request_id` (rejeu
    idempotent côté serveur) ; puis `symphonia_unreachable`. Refus `reregister` : ré-enregistrer puis un seul nouvel
    essai. `TurnDispatched.from_payload(…, expected_session_id=…)` exige l'écho, sinon `protocol_mismatch`.
-3. Sondage `GET …/messages/<turn_id>` toutes les `TURN_POLL_INTERVAL_S` (1 s), `TurnOutcome` :
+3. Sondage `GET …/messages/<turn_id>` : le premier **tout de suite** après l'envoi confirmé, puis toutes les
+   `TURN_POLL_INTERVAL_S` (1 s) — dormir avant le premier ajoutait jusqu'à une seconde à une issue déjà prête
+   (handoff `maestro-latency-navigation-home-app-store`, PM-D3 ; le fil reste « about once a second »). Pour un tour
+   plus long qu'une seconde la phase des sondages suivants est inchangée : l'attente due au sondage reste de 0 à
+   1 s (0,5 s en moyenne). `TurnOutcome` :
    `done` → `COMPLETED` + `SPEECH` du texte `message.content` (rien n'est dit s'il est vide) ;
    `failed` → parole d'erreur + `FAILED` `symphonia_turn_stopped` (`assistant_turn_stopped`) ou `symphonia_turn_failed`
    (le `error.code` du serveur va au diagnostic, jamais dans la parole) ; `turn_not_found` → `symphonia_turn_lost`.
@@ -341,6 +345,60 @@ Construit (Slice 05) ; **[éprouvé, Slice 06]** `ready` (nom du PA dans les bul
   `wrap` (attribut `data-tw-wrap`, propre à elle ; les autres lignes gardent leur ligne unique) et tient deux lignes de
   nom dans la rangée fixe de la roue (`layoutSubMenu`, rangées égales) — un nom de plus de deux lignes (au-delà d'environ
   36 caractères avec « Agent : ») déborderait sa rangée.
+
+## 8 bis. Activité de la boule pour Symphonia Desktop — [construit] (tâche maestro-latency-navigation-home-app-store, Slice 05)
+
+La boule de l'accueil de Symphonia (Desktop) montre **la même activité que la boule de la fenêtre** de Maestro. La
+fenêtre (thème Cosmos, `control_center_work.js`) reçoit deux faits de `GET /api/status` (sondé chaque seconde) :
+`voice_state` et `voice_online`, lus du bus visuel que Voice écrit (`VisualSignalBus` : `<racine runtime>/.voice_state`
+et `.voice_heartbeat`, battement valable 5 s). Le Control Center les publie aussi, seuls, à une adresse légère :
+
+`GET /api/maestro/activity` (`jarvis/runtime/maestro_activity.py`, `MaestroActivity` ; règle de lecture
+`read_voice_signal`, la même fonction que `status()` appelle) :
+
+```json
+{"schema": "maestro.activity", "schema_version": 1, "epoch": "5f0c2b9e…", "seq": 42,
+ "at": 1764403200000, "online": true, "state": "speaking"}
+```
+
+| Champ | Sens |
+| --- | --- |
+| `state` | `idle` \| `sleep` \| `waiting` \| `listening` \| `thinking` \| `speaking` — ce que la boule dessine (un contenu inconnu du fichier devient `idle`, comme `setSnapshot` le fait) ; `idle` quand Voice ne bat plus |
+| `online` | Voice bat (même seuil que `/api/status`) ; `false` = la boule passe au gris (`OFF_COLOR`) |
+| `epoch` | change à chaque démarrage du Control Center |
+| `seq` | +1 chaque fois que la paire (`state`, `online`) lue diffère de la précédente, dans l'époque : un lecteur ordonne ses lectures par (`epoch`, `seq`) sans comparer d'horloges |
+| `at` | instant de la lecture (ms Unix), informatif |
+
+- **Aucun contenu** : ni transcription, ni texte, ni alerte, ni forme d'onde, ni audio, ni nom (épinglé par
+  `tests/unit/test_maestro_activity.py`). **Lecture seule** : la route n'écrit rien (la remise à zéro d'un bus
+  périmé reste à `/api/status`). Rien n'est journalisé par lecture.
+- **Boucle locale seulement** : la route est dans `READ_GUARDED_ROUTES` (Host et `Origin` de boucle locale, au port
+  du Control Center ; jamais `Sec-Fetch-Site: cross-site` ; `Origin: null` refusé). Desktop la lit depuis son main
+  (`node:http`, sans `Origin`) à l'adresse `ui_url` du § 9.4.
+- **Cadence** : le lecteur (Desktop) la sonde toutes les 200 ms **tant que l'accueil de Symphonia la montre**, et
+  jamais sinon ; `launcher.json` (réécrit au plus toutes les 2 s) n'en est pas la source. Côté Symphonia :
+  `docs/concepts/desktop-shell.md` § 15 (action et événement `maestro.activity` du Desktop Bridge).
+- **La boule de la fenêtre lit la même route au même rythme** (« exactement la même activité que dans sa fenêtre ») :
+  `control_center_work.js` (`orbActivity`, exposé `window.JarvisOrbActivity`) la sonde toutes les 200 ms **tant que le
+  thème Cosmos est actif et la page visible** — une lecture à la fois, la suivante 200 ms après le début de la
+  précédente, ordonnées par (`epoch`, `seq`), l'état appliqué une fois par changement. Une lecture de moins d'une
+  seconde porte la boule ; `/api/status` (toujours sondé chaque seconde pour tout le reste) la reprend sinon. Page
+  masquée, autre thème (le circuit imprimé n'en lit rien) : plus aucune lecture rapide ; de retour, elle reprend. Un
+  échec ne casse rien (la boule reste juste par `/api/status`) : un avertissement console par série
+  (`[cosmos] orb_activity_read_failed`), le retour aussi (`orb_activity_recovered`) ; une route absente (404) arrête la
+  lecture rapide (`orb_activity_route_absent`). Mesuré contre un vrai Control Center : voir
+  `tasks/maestro-latency-navigation-home-app-store/slices/05-maestro-activity-bridge/evidence/` côté Symphonia.
+  Épinglé par `tests/unit/test_maestro_activity_window.py`.
+- **Version** : un champ ajouté plus tard reste en version 1 (le lecteur ignore ce qu'il ne connaît pas) ; un champ
+  qui change de sens fait une version 2. Un Jarvis d'avant cette route répond 404 : Desktop dit alors l'activité
+  « inconnue », sans rien simuler.
+- **Fixture partagée** `tests/fixtures/maestro_activity/orb_activity_v1.json`, **identique à l'octet** dans le dépôt
+  Symphonia (même chemin) : le contrat, les exemples d'enveloppe, et le dessin que la boule de l'accueil reprend —
+  couleurs (`STATE_COLORS`, `OFF_COLOR`, anneau de parole, étincelles de réflexion), cibles d'animation (`targets()`),
+  lissage (`1 - exp(-dt·5.5)`, `dt` borné à [1 ms, 50 ms]), règle de mouvement réduit (rotation × 0,22), boule hors
+  ligne à 45 %, mots des états (`control_center_jarvis_wheel.js`). Le test de chaque dépôt épingle la même empreinte
+  SHA-256 ; celui de Jarvis vérifie chaque valeur contre le source Cosmos. Changer le dessin de la boule = changer la
+  fixture des deux côtés.
 
 ## 9. Lancement, focus, amorçage — Desktop
 
@@ -552,7 +610,7 @@ refusés. Côté serveur, les lignes `maestro action issued` / `settled` (contra
 
 - **Requis** : mode explicite ; refus typés ; aucune réponse locale en mode assistant ; écho de session vérifié ;
   état publié au § 8 ; reprise automatique ; secrets hors de tout enregistrement.
-- **Défaut** : mode local ; bail 60 s, attente 25 s, sondage 1 s, délai du tour 600 s, manifeste = la liste blanche
+- **Défaut** : mode local ; bail 60 s, attente 25 s, sondage du tour immédiat puis toutes les 1 s, délai du tour 600 s, manifeste = la liste blanche
   (`memory_search` quand Core a une mémoire, sinon vide), marge d'échéance d'une action 1 s.
 - **Interdit** : basculer de cerveau sur une panne ; rejouer un tour en local ; un identifiant en argument de
   commande ; suivre une redirection de rachat ; envoyer un jeton à une autre origine que celle configurée ; une jarre
@@ -611,6 +669,7 @@ Ce que l'on lit pour diagnostiquer :
 | `core.back_brain.assistant_mode_refused` | Core a refusé de créer une tâche Back Brain (§ 3) : un client à corriger |
 | `settings.assistant_mode_locked` | un changement du cerveau ou de l'architecture vocale refusé (`settings`) |
 | `voice.assistant_mode.contained` / `.stack_refused` | voix composée en `continuous_brain` / refusée (Gemini Live) |
+| `voice.assistant.generated`, `voice.reflex.decided` | ce que la voix a généré pour chaque réponse du PA et chaque réflexe (identifiants, provenance, durée, sans texte par défaut), et la porte du réflexe : [OPERATIONS.md](OPERATIONS.md), « Tracer ce que la voix a généré » (recette Windows comprise) |
 | `ui.assistant_status_unavailable` / `_recovered` | le bloc `assistant` de Core n'a pas pu être relayé (code), puis de nouveau |
 | `launcher.login_link_deposited`, `launcher.already_running`, `launcher.already_running_other_mode`, `launcher.ports_in_use`, `launcher.assistant_status` | lanceur (§ 9) : `trace.jsonl` (préfixe `launcher.`) et `<racine runtime>/logs/launcher.log` (sans préfixe) |
 

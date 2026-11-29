@@ -581,7 +581,11 @@ answering path and the Desktop launch/focus contract:
 `jarvis/adapters/symphonia_brain.py` (`SymphoniaPersonalAssistantBrainBackend`, selected by
 `_brain_backend_from_env` through `resolve_assistant_mode`): its `SymphoniaConnection` is
 started with Core (`start_connection`), keeps the session cookie in memory and the Maestro
-Session alive by long-poll, and feeds `/v1/health` (`assistant_status`).
+Session alive by long-poll, and feeds `/v1/health` (`assistant_status`). For Symphonia
+Desktop's home-page orb, the Control Center also publishes the two facts its own Cosmos
+orb draws (`voice_state`, `voice_online`, read by the same rule as `/api/status`) in a
+versioned, content-free, loopback-only envelope: `GET /api/maestro/activity`
+(`jarvis/runtime/maestro_activity.py`, contract § 8 bis of symphonia-assistant-mode.md).
 
 Each brain turn carries an optional `context` field on that route: the surface's
 addressing verdict (`addressed` / `uncertain`), the public working state, as

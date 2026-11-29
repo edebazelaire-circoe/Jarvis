@@ -1263,7 +1263,8 @@ async def _run_voice_v2() -> int:
     from jarvis.v2_config import (DEFAULT_REFLEX_DELAY_MS, REFLEX_DELAY_SETTING, REFLEX_ENABLED_SETTING,
                                  V2Settings, VoiceArchitecture, parse_voice_arch,
                                  recommended_realtime_model, reflex_delay_s, reflex_enabled,
-                                 reflex_requires_confirmed_work)
+                                 reflex_max_output_tokens, reflex_requires_confirmed_work,
+                                 voice_trace_text_enabled)
     from jarvis.runtime.voice_composition import resolve_voice_composition
     from jarvis.domain.voice_architecture import DuplexVoiceConfig, FrontBrainVoiceConfig, VoiceConfigError
     settings = V2Settings.load()
@@ -1484,6 +1485,8 @@ async def _run_voice_v2() -> int:
                 vad_threshold=stack_values.get("vad_threshold"),
                 vad_prefix_padding_ms=stack_values.get("vad_prefix_padding_ms"),
                 vad_silence_duration_ms=stack_values.get("vad_silence_duration_ms"),
+                reflex_max_output_tokens=reflex_output_cap,
+                trace_text=trace_text,
             )
             if direct_conversation and isinstance(composition.selection.config, FrontBrainVoiceConfig):
                 from jarvis.runtime.front_brain_factory import attach_front_brain
@@ -1597,6 +1600,27 @@ async def _run_voice_v2() -> int:
         journal.emit("voice.reflex.setting_invalid", str(exc), level="warning",
                      data={"code": "reflex_setting_invalid"})
         ack_delay_s, reflex_require_work = DEFAULT_REFLEX_DELAY_MS / 1000.0, False
+    # Plafond de jetons du réflexe (calibrage, `JARVIS_REFLEX_MAX_OUTPUT_TOKENS`) : lu une fois, avant
+    # la première session (`realtime_factory`). Illisible : le défaut de l'adaptateur, dit au journal.
+    try:
+        reflex_output_cap = reflex_max_output_tokens()
+    except ConfigurationError as exc:
+        journal.emit("voice.reflex.setting_invalid", str(exc), level="warning",
+                     data={"code": "reflex_setting_invalid", "setting": "JARVIS_REFLEX_MAX_OUTPUT_TOKENS"})
+        reflex_output_cap = None
+    # Diagnostic local : le texte généré dans `voice.assistant.generated`. Illisible : désactivé, et dit.
+    try:
+        trace_text = voice_trace_text_enabled()
+    except ConfigurationError as exc:
+        journal.emit("voice.trace_text.setting_invalid", str(exc), level="warning",
+                     data={"code": "voice_trace_text_setting_invalid", "setting": "JARVIS_VOICE_TRACE_TEXT"})
+        trace_text = False
+    if trace_text:
+        # Dit une fois, au démarrage : tant que ce réglage reste actif, le journal contient ce que la voix a dit.
+        from jarvis.runtime.voice_generation_trace import GENERATED_KIND, TEXT_LIMIT
+        journal.emit("voice.trace_text.enabled", "Texte généré par la voix journalisé (diagnostic local)",
+                     level="warning", data={"setting": "JARVIS_VOICE_TRACE_TEXT", "limit_chars": TEXT_LIMIT,
+                                            "kind": GENERATED_KIND})
     authorization, authorization_error = _conversation_authorization(overrides, journal)
     from jarvis.runtime.voice_metrics import VoiceSessionMetricRecorder
     metric_components = [{
@@ -1799,6 +1823,10 @@ async def _run_voice_v2() -> int:
             # surface est bornée aux réflexes et son catalogue d'outils est vide
             # (Décision 34).
             "surface_reflex_only": continuous_brain,
+            # Plafond de jetons du réflexe envoyé au fournisseur ; None = défaut de l'adaptateur.
+            "reflex_max_output_tokens": reflex_output_cap,
+            # Texte généré dans `voice.assistant.generated` (diagnostic local, désactivé par défaut).
+            "voice_trace_text": trace_text,
             "input_sample_rate": stack.input_sample_rate,
             "output_sample_rate": stack.output_sample_rate,
         },

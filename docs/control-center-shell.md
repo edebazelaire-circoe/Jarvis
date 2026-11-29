@@ -42,6 +42,13 @@ the right in circuit-board, top-right row in Cosmos; panel, pills, banner and
 toasts offset accordingly) and each theme had its own stacking ranks. Every
 later slice would have had to place each surface twice.
 
+The Cosmos orb's state does not wait for the page's 1 s `/api/status` beat:
+while Cosmos is active and the page visible it reads `GET /api/maestro/activity`
+every 200 ms (`orbActivity` in `control_center_work.js`), the cadence Symphonia
+Desktop's home-page orb reads it at, so both orbs change together
+([symphonia-assistant-mode.md](symphonia-assistant-mode.md) § 8 bis). The
+circuit-board theme and everything else on the page keep the 1 s beat.
+
 Since Slice 01 **the Cosmos zone geometry is the base geometry of both
 themes**, written once in `control_center.html` with the tokens below. A theme
 is a **skin** only: colours, borders, radii, blur, fonts, icons. The Cosmos

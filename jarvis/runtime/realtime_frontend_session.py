@@ -30,6 +30,9 @@ from jarvis.domain.voice_frontend import (
     VoiceAudioChunk, VoiceContextMessage, VoiceContextRole, VoiceCorrelation, VoiceFrontendConfig,
     VoiceOperation, VoiceOperationStatus, VoiceReflexRequest, VoiceStopReason, VoiceTextUpdate, VoiceToolResult, VoiceConversationRequest,
 )
+from jarvis.runtime.voice_generation_trace import (
+    GENERATED_FAILED_KIND, GENERATED_KIND, PROVENANCE_CONVERSATION, PROVENANCE_REFLEX, VoiceGenerationTrace,
+)
 from jarvis.runtime.voice_observations import VoiceObservationDispatcher
 from jarvis.runtime.voice_playback_manifest import VoicePlaybackManifests
 from jarvis.domain.voice_playback import VoiceAudioPart, VoiceDevicePlaybackProof, VoicePlaybackManifest
@@ -38,9 +41,13 @@ from jarvis.domain.voice_playback import VoiceAudioPart, VoiceDevicePlaybackProo
 class RealtimeFrontendSession:
     canonical_history = True
 
-    def __init__(self, frontend: OpenAIRealtimeFrontend, session_id: str, *, prompt_evidence=None) -> None:
+    def __init__(self, frontend: OpenAIRealtimeFrontend, session_id: str, *, prompt_evidence=None,
+                 trace_text: bool = False) -> None:
         self.frontend = frontend
         self.session_id = session_id
+        # `voice.assistant.generated` : ce que le fournisseur a généré, réponse et réflexe
+        # (Slice 01 maestro-latency). Texte seulement en diagnostic local (`JARVIS_VOICE_TRACE_TEXT`).
+        self._generation_trace = VoiceGenerationTrace(include_text=trace_text)
         self._dispatcher: VoiceObservationDispatcher | None = None
         self._outputs: OrderedDict[str, VoiceCorrelation] = OrderedDict()
         self._pending_users: OrderedDict[str, object] = OrderedDict()
@@ -75,6 +82,7 @@ class RealtimeFrontendSession:
         # n'offre plus `back_brain_delegate` et aucun contrôleur ne peut soumettre de travail à Core.
         delegation = bool(settings.pop("back_brain_delegation", True)) or not conversational
         prompt_overrides = settings.pop("prompt_overrides", None)
+        trace_text = bool(settings.pop("trace_text", False))
         if conversational and "voice_ledger" not in context:
             # Legacy history can contain intended partial assistant text. Until
             # canonical evidence exists, do not present it as heard context.
@@ -122,6 +130,7 @@ class RealtimeFrontendSession:
             frontend,
             str(uuid.uuid4()),
             prompt_evidence=evidence,
+            trace_text=trace_text,
         )
         if voice_alone_evidence is not None:
             facade.prompt_applications.append(voice_alone_evidence)
@@ -209,6 +218,7 @@ class RealtimeFrontendSession:
             provider_input_id=input_item_ids[-1])
         if self._back_brain is not None:
             self._back_brain.reserve(correlation, source)
+        self._generation_trace.register(output_id, PROVENANCE_CONVERSATION)
         result = await self.frontend.request_conversation(VoiceConversationRequest(selected), operation=self._operation(correlation))
         self._require(result)
         return str(result.output_id)
@@ -247,16 +257,24 @@ class RealtimeFrontendSession:
             source_correlation_id=request.correlation_id, backend_work_id=request.work_id)
         if self._dispatcher is not None:
             await self._dispatcher.register_speech(correlation, request.text)
+        # Registered before the send when the output is reserved, so no provider event outruns it.
+        provenance = request.provenance.value
+        self._generation_trace.register(output_id, provenance, requested_text=request.text)
         result = await self.frontend.append_spoken_result(VoiceTextUpdate(request.text), operation=self._operation(correlation))
         self._require(result)
+        if result.output_id != output_id:
+            self._generation_trace.register(str(result.output_id), provenance, requested_text=request.text)
         self._flush_prompt_evidence()
         return str(result.output_id)
 
     async def speak_reflex(self, *, transcript: str, avoid=(), output_id: str | None = None, correlation_id: str | None = None) -> str:
         correlation = VoiceCorrelation(self.session_id, output_id=output_id, source_correlation_id=correlation_id,
                                        turn_id=self._source_turns.get(correlation_id))
+        self._generation_trace.register(output_id, PROVENANCE_REFLEX)
         result = await self.frontend.request_reflex(VoiceReflexRequest(transcript, tuple(avoid)), operation=self._operation(correlation))
         self._require(result)
+        if result.output_id != output_id:
+            self._generation_trace.register(str(result.output_id), PROVENANCE_REFLEX)
         self._flush_prompt_evidence()
         return str(result.output_id)
 
@@ -382,7 +400,25 @@ class RealtimeFrontendSession:
             for extent in manifest.parts:
                 self._remember_conversation_reference(extent.part.item_id, source.intent_epoch)
 
+    def _trace_generation(self, event) -> None:
+        """Write `voice.assistant.generated` at a provider `response.done`; never touches speech."""
+        try:
+            data = self._generation_trace.observe(event)
+            if data is not None and self.journal is not None:
+                self.journal.emit(GENERATED_KIND, "Assistant generation finished",
+                                  data={"conversation_id": self.conversation_id, **data})
+        except Exception as exc:  # noqa: BLE001 - capture: a failing trace computation must not stop speech
+            # A failing journal write itself is not caught here: it propagates like every other journal
+            # write of this facade (`voice.realtime.usage`, `voice.prompt`).
+            if self.journal is None:
+                return  # intentional: no journal attached yet, there is nowhere to say it and speech must go on
+            self.journal.emit(GENERATED_FAILED_KIND, "Assistant generation not traced", level="warning",
+                              data={"conversation_id": self.conversation_id, "session_id": self.session_id,
+                                    "output_id": event.correlation.output_id, "code": "generation_trace_failed",
+                                    "exception_type": type(exc).__name__})
+
     def _observe(self, event) -> None:
+        self._trace_generation(event)
         if self._back_brain is not None:
             self._back_brain.observe(event)
         if self.analysis is not None:

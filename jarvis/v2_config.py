@@ -225,6 +225,50 @@ def reflex_delay_s(stored: object = None) -> float:
     return value / 1000.0
 
 
+REFLEX_MAX_OUTPUT_TOKENS_ENV = "JARVIS_REFLEX_MAX_OUTPUT_TOKENS"
+
+
+def reflex_max_output_tokens() -> int | None:
+    """Plafond de jetons du réflexe imposé au fournisseur ; None = le défaut de l'adaptateur.
+
+    Le défaut et sa justification vivent avec le seul fournisseur qui l'applique
+    (`openai_realtime.REFLEX_MAX_OUTPUT_TOKENS`, 120 jetons ≈ 5 s au plus) : cette
+    variable n'est qu'un réglage de calibrage, pour corriger la valeur sur poste
+    sans changer le code si la mesure (`voice.assistant.generated`) le demande.
+    """
+
+    # Import local : la borne appartient à l'adaptateur, et la configuration ne doit pas le charger au démarrage.
+    from jarvis.adapters.openai_realtime import MAX_OUTPUT_TOKENS_LIMIT
+
+    raw = os.getenv(REFLEX_MAX_OUTPUT_TOKENS_ENV)
+    if raw is None or not raw.strip():
+        return None
+    refused = f"{REFLEX_MAX_OUTPUT_TOKENS_ENV} must be an integer from 1 to {MAX_OUTPUT_TOKENS_LIMIT}"
+    try:
+        value = int(raw.strip())
+    except ValueError as exc:
+        raise ConfigurationError(refused) from exc
+    if not 1 <= value <= MAX_OUTPUT_TOKENS_LIMIT:
+        raise ConfigurationError(refused)
+    return value
+
+
+# -- Diagnostic local de la voix ----------------------------------------------
+#
+# `voice.assistant.generated` (`jarvis/runtime/voice_generation_trace.py`) ne porte
+# par défaut que des identifiants, des comptes et des durées. Ce réglage, local et
+# explicite, y ajoute le texte généré (600 caractères au plus) le temps d'un
+# diagnostic : à activer pour une capture, puis à retirer, et à supprimer la trace
+# qui en résulte (`docs/OPERATIONS.md`, « Tracer ce que la voix a généré »).
+VOICE_TRACE_TEXT_ENV = "JARVIS_VOICE_TRACE_TEXT"
+
+
+def voice_trace_text_enabled() -> bool:
+    """Le texte généré par la voix entre-t-il dans le journal ? Non, sauf `JARVIS_VOICE_TRACE_TEXT=1`."""
+
+    return _bool_env(VOICE_TRACE_TEXT_ENV, False)
+
+
 def reflex_requires_confirmed_work() -> bool:
     """Retour arrière : n'autoriser le réflexe qu'avec un travail attesté.
 

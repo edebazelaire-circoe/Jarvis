@@ -1698,7 +1698,8 @@ Main environment overrides:
 | `JARVIS_VOICE_ARCH` | `legacy` (default, computed) or `continuous_brain`; see "Deux architectures vocales" below. The **Architecture** choice of the Control Center (tab Mode vocal) takes precedence; this variable only applies while that choice is left on "Par défaut" |
 | `JARVIS_REFLEX_ENABLED` | cerveau réflexe du mode continu : `1` (défaut) ou `0`. La case **Cerveau réflexe (mode continu)** des réglages Voice passe devant ; la variable ne s'applique que tant que cette case n'a jamais été enregistrée |
 | `JARVIS_REFLEX_DELAY_MS` | silence toléré avant que le réflexe parle ; défaut 1200. `0` = jamais. Le champ **Délai avant accusé de réception** du Control Center passe devant |
-| `JARVIS_REFLEX_REQUIRE_WORK` | retour arrière : `1` n'autorise le réflexe que si Core a publié un `brain.work.started` corrélé. Défaut `0` depuis la remise en route du 18 septembre 2026 — cette exigence rendait le réflexe muet dès que le cerveau répondait sans déclarer de travail de fond |
+| `JARVIS_REFLEX_MAX_OUTPUT_TOKENS` | calibrage du plafond de sortie du réflexe envoyé au fournisseur (`max_output_tokens`, entier de 1 à 4096) ; absent : 120 (un réflexe lent de dix mots passe, une génération qui s'emballe s'arrête vers 5 s ; `REFLEX_MAX_OUTPUT_TOKENS`). Lu au démarrage de Voice ; illisible : le défaut, et `voice.reflex.setting_invalid`. Voir « Le cerveau réflexe » |
+| `JARVIS_REFLEX_REQUIRE_WORK` | retour arrière : `1` n'autorise le réflexe que si Core a publié un `brain.work.started` corrélé. Défaut `0` depuis la remise en route du 18 septembre 2026 — cette exigence rendait le réflexe muet dès que le cerveau répondait sans déclarer de travail de fond (et toujours, jusqu'au correctif de corrélation du 29 novembre 2026 : voir « Le cerveau réflexe ») |
 | `JARVIS_ACTIVE_TIMEOUT_S` | useful-inactivity timeout of an ACTIVE voice session; default 90. `0` = jamais : seule la touche de réveil (F9) ou « Jarvis mute » met fin à la conversation. Toute autre valeur doit être >= 5. Le champ « Délai d'inactivité » des réglages du Control Center passe devant |
 | `JARVIS_AGENT_CLI` | `claude` (default) or `codex` |
 | `JARVIS_CLAUDE_MODEL` | model passed to `claude --model`; empty means the CLI default |
@@ -1710,6 +1711,7 @@ Main environment overrides:
 | `JARVIS_CONFIRMATION_TIMEOUT_S` | pending write confirmation expiry |
 | `JARVIS_LOG_LEVEL` | diagnostic level |
 | `JARVIS_LOG_CONTENT` | opt-in raw content logging; default false |
+| `JARVIS_VOICE_TRACE_TEXT` | diagnostic local : `1` ajoute le texte généré (600 caractères au plus) à `voice.assistant.generated` ; défaut `0`, lu au démarrage de Voice. À retirer après la capture |
 | `JARVIS_AUDIO_SAMPLE_RATE` | microphone capture sample rate |
 | `JARVIS_AUDIO_INPUT_DEVICE` | explicit input device name (exact/substring match; missing configured device fails clearly) |
 | `JARVIS_AUDIO_OUTPUT_DEVICE` | explicit output device name or PortAudio index for Realtime Voice |
@@ -1748,6 +1750,9 @@ they do not have the same privacy behaviour.
   the Control Center **TRC** panel is built on reading it back. Nothing leaves the
   machine, and `runtime/` is outside the repository. The latency telemetry added on
   top of this journal carries identifiers, types and durations only - never text.
+  `voice.assistant.generated` (what the voice generated, reflex and answer) carries no
+  text either, unless the local diagnostic `JARVIS_VOICE_TRACE_TEXT=1` is set (600
+  characters at most; see « Tracer ce que la voix a généré »).
 - **Raw agent reasoning** (Decision 43): the local CLI agent's reasoning is kept on
   this machine on purpose. `jarvis/runtime/claude_local.py:477` journals every raw
   `stream-json` event - `thinking` blocks included - into `runtime/trace.jsonl`, and
@@ -4619,7 +4624,13 @@ d'accusé. Le déclencheur est le silence, pas une déclaration de travail : le
 cerveau répond le plus souvent lui-même, sans tâche de fond, et exiger un
 `brain.work.started` corrélé l'a laissé muet du 13 au 18 septembre 2026
 (51 décisions `work_unconfirmed` dans `runtime/trace.jsonl`, aucun réflexe
-prononcé).
+prononcé). Précision du 29 novembre 2026 : jusque-là, l'ordonnanceur lisait la
+corrélation d'un `brain.work.*` dans sa charge utile, où Core ne la met pas (elle est
+sur l'enveloppe) ; **aucun** travail n'était donc jamais retenu, avec ou sans tâche de
+fond. Corrigé (`SpeechScheduler.handle_core_event`) : un travail déclaré donne la raison
+`confirmed_work_wait` au lieu de `brain_silent_wait`, et un travail déjà terminé retient
+le réflexe avant qu'il ne parte (`work_terminal`) — en mode Maestro, Core publie
+`brain.work.completed` juste avant la parole de la réponse.
 
 Ce qui l'empêche de parler à contretemps n'a pas changé : une réponse du cerveau
 déjà prête annule le préambule avant qu'il ne commence à jouer
@@ -4636,6 +4647,24 @@ et `JARVIS_REFLEX_DELAY_MS`, puis les défauts (activé, 1200 ms). Un délai de 
 ou la case décochée rendent le silence complet. `JARVIS_REFLEX_REQUIRE_WORK=1`
 restaure l'ancienne porte. Le mode `legacy` n'a pas de réflexe : il reçoit
 toujours un délai nul.
+
+**Longueur bornée par le fournisseur** (handoff `maestro-latency-navigation-home-app-store`,
+Slice 01, PM-D1). Le `response.create` du réflexe porte `max_output_tokens`
+(`REFLEX_MAX_OUTPUT_TOKENS`, `jarvis/adapters/openai_realtime.py`) : 120 jetons. L'audio
+assistant coûte 1 jeton par 50 ms chez OpenAI (20 jetons/s) et la transcription se paie
+dans les mêmes jetons (environ 1,8 par mot) : le réflexe conforme le plus long, dix mots
+au débit lent de la persona (« grave, posé », environ 2,2 mots/s, soit 4,5 s), coûte
+environ 109 jetons et passe avec 10 % de marge ; une génération qui s'emballe s'arrête
+vers 5 s d'audio. Avant ce plafond, seule la consigne bornait la
+longueur, et un réflexe de 16,4 s a été entendu sous Windows le 29 novembre 2026 ; un
+réflexe lancé n'est jamais coupé et la réponse utile attend sa fin. Atteint, le
+plafond arrête la génération (`status: incomplete` dans `voice.assistant.generated`,
+ci-dessous). La valeur est **dérivée, pas mesurée** : `JARVIS_REFLEX_MAX_OUTPUT_TOKENS`
+(entier de 1 à 4096, lu au démarrage de Voice et repris dans `voice.stack`) la corrige
+sur poste ; illisible, le défaut s'applique et `voice.reflex.setting_invalid` le dit.
+La parole du cerveau n'est **jamais** plafonnée : la réponse utile n'est pas raccourcie.
+La consigne du réflexe reprend la persona pour le timbre, **sans** sa règle « une à trois
+phrases » (`PERSONA_LENGTH_RULE`), et demande une seule phrase, dite une seule fois.
 
 ### Basculer, et revenir
 
@@ -4716,6 +4745,174 @@ transport n'y est donc jamais compté. La dernière n'est pas émise pour un tra
 en échec ou annulé — une panne n'est pas une durée d'exécution. Ces évènements ne
 portent que des identifiants : `LatencyTracker` fabrique lui-même son message à
 partir du nom de la mesure, un appelant ne peut pas y glisser de transcription.
+
+### Tracer ce que la voix a généré : `voice.assistant.generated`
+
+Une ligne par réponse du fournisseur (`response.done`), pour la réponse utile **et**
+pour le réflexe, sur le chemin OpenAI canonique (`RealtimeFrontendSession`, donc le
+mode Maestro) ; écrite par `jarvis/runtime/voice_generation_trace.py` (handoff
+`maestro-latency-navigation-home-app-store`, Slice 01, PM-D2). Elle dit ce que le
+fournisseur a **généré**, pas ce que l'utilisateur a entendu : l'entendu reste la
+preuve du périphérique (`audio.drain_result`) et le registre de Core. GPT-Live (pas de
+`response.done`) et Gemini (chemin historique, ligne `voice.assistant`) n'en ont pas.
+
+| Champ | Sens |
+| --- | --- |
+| `output_id`, `response_id` | la sortie locale réservée et la réponse du fournisseur : **une ligne = une génération** |
+| `speech_id`, `correlation_id`, `turn_id`, `work_id` | la demande de parole du cerveau (absente pour un réflexe), le tour, le travail |
+| `item_id`, `content_index` | la première partie audio ; `parts` les détaille toutes (`chars`, `words` par partie, 16 au plus) |
+| `provenance` | `brain.speech` (réponse), `surface.reflex` (réflexe), `system.notification` (accueil), `surface.conversation`, `surface.unrequested` (réponse que JARVIS n'a pas demandée) |
+| `status`, `inventory` | statut du fournisseur (`completed`, `incomplete` quand le plafond du réflexe coupe, `cancelled`) ; `final` = inventaire du `response.done`, `stream` = ce que le flux a montré (réponse coupée) |
+| `audio_items`, `audio_parts` | éléments et parties audio de la génération (normalement 1) |
+| `chars`, `words`, `repeated_sentences` | longueur du texte généré, et phrases dites plus d'une fois dans **cette** génération (comparées normalisées) ; `null` sans transcription |
+| `requested_chars`, `requested_words` | longueur et nombre de mots du texte que le cerveau a demandé de dire (réponse seulement) |
+| `audio_ms`, `audio_bytes` | audio reçu du fournisseur pour cette sortie (PCM 24 kHz) |
+| `output_tokens` | jetons de sortie de cette réponse (différence des compteurs de session) |
+| `monotonic_ms` | horloge monotone du processus Voice à la réception du `response.done` |
+| `text_included`, `text`, `text_truncated` | le texte généré, parties séparées par « ` \| ` », **seulement** avec le diagnostic local (ci-dessous), 600 caractères au plus |
+
+**Confidentialité.** Par défaut la ligne ne porte aucun texte : identifiants, comptes et
+durées. `JARVIS_VOICE_TRACE_TEXT=1` (réglage local du processus Voice, désactivé par
+défaut, lu au démarrage) y ajoute le texte généré ; Voice le dit alors une fois au
+démarrage (`voice.trace_text.enabled`, `warning`) et `voice.stack` porte
+`voice_trace_text: true`. Ce texte est ce que JARVIS a dit, réponses du PA comprises :
+l'activer le temps d'une capture, puis le retirer, et supprimer la trace capturée.
+Une valeur illisible laisse le texte hors du journal (`voice.trace_text.setting_invalid`).
+
+#### Capturer un avant/après sous Windows (recette HV-01)
+
+1. **Préparer.** Voix en mode Maestro, version *avant* (commit précédant la Slice 01, sans
+   `voice.assistant.generated`) puis version *après*, même poste, même micro, mêmes
+   réglages. Pour voir le texte, ajouter `JARVIS_VOICE_TRACE_TEXT=1` au `.env` du dépôt
+   (ou à l'environnement du processus Voice) **et** redémarrer la voix (aucun agent ne le
+   fait seul). Vérifier au journal `voice.trace_text.enabled` et, dans `voice.stack`,
+   `reflex_max_output_tokens` (`null` = 120) et `voice_trace_text`.
+2. **Jouer** les tours de HV-01 : plusieurs tours courts (une vingtaine si possible, pour
+   que p95 veuille dire quelque chose), un long, puis une interruption de Maestro pendant
+   qu'il parle. Noter l'heure de début **en UTC** (les `ts` du journal sont en UTC).
+3. **Extraire** de `<racine runtime>\trace.jsonl` (checkout de développement :
+   `<dépôt>\runtime\`, produit installé : voir [local-data.md](local-data.md)) :
+
+   ```powershell
+   $kinds = 'voice.reflex.decided','voice.reflex.started','voice.assistant.generated',
+            'audio.drain_result','voice.speech.completed','voice.barge_in',
+            'voice.input_submitted','voice.latency.brain_turn_accepted',
+            'voice.latency.output_first_write','voice.latency.first_brain_audio',
+            'core.brain.latency.work_completed',
+            'core.brain.symphonia.turn_dispatched','core.brain.symphonia.turn_completed'
+   Get-Content .\runtime\trace.jsonl | ForEach-Object { $_ | ConvertFrom-Json } |
+     Where-Object { $kinds -contains $_.kind } |
+     ForEach-Object { '{0} {1} {2}' -f $_.ts, $_.kind, ($_.data | ConvertTo-Json -Compress -Depth 5) }
+   ```
+
+   (`core.brain.symphonia.*` est écrit par Core, dans le même `trace.jsonl` quand les
+   processus partagent leur racine runtime.)
+4. **Lire, par tour** (`correlation_id`) :
+   - **même phrase deux fois dans une génération** : **une seule** ligne
+     `voice.assistant.generated` `surface.reflex` pour ce tour, avec
+     `repeated_sentences ≥ 1`, ou `audio_items ≥ 2`, ou `audio_ms` sans rapport avec
+     `words` (un réflexe de dix mots dure 3 à 4 s) ; avec le texte : la phrase y figure
+     deux fois (` | ` sépare deux éléments audio) ;
+   - **deux sorties** : **deux** lignes, deux `output_id` et deux `response_id`. Même
+     `correlation_id` : deux réflexes pour un tour (ne doit pas arriver, `already_used`) ;
+     deux `correlation_id` rapprochés : la phrase de la personne a été coupée en deux tours
+     par le VAD (deux `core.brain.symphonia.turn_dispatched`) ;
+   - **générée une fois, entendue deux fois** : une ligne, et pour le même `output_id`
+     `audio.drain_result.written_bytes` supérieur à `audio_bytes` : JARVIS a écrit deux
+     fois ; égal : c'est le périphérique ou le pilote qui rejoue la fin du tampon, ce
+     qu'aucun journal ne prouve — seul un enregistrement de la sortie le montre ;
+   - **réponse utile qui accuse elle-même réception** : ligne `brain.speech` dont `words`
+     dépasse `requested_words` d'**au moins deux** mots — un écart d'un mot, ou sur les
+     seuls `chars`, vient souvent d'un nombre ou d'un sigle lu en toutes lettres et n'est
+     pas un signal. Le soupçon ne se **confirme** qu'avec le diagnostic de texte : `text`
+     commence par des mots absents de la réponse du PA telle que la page Home l'affiche
+     (la surface a ajouté un accusé). Si la réponse affichée commence elle-même par un
+     accusé, c'est la rédaction du PA (Symphonia), pas la voix ;
+   - **plafond** : réflexe `status: incomplete`, `output_tokens` proche de 120 — la
+     génération s'emballait et a été arrêtée. Un réflexe normal (dix mots au plus) coupé
+     ainsi demande d'augmenter `JARVIS_REFLEX_MAX_OUTPUT_TOKENS` ;
+   - **porte du réflexe** : `voice.reflex.decided` dit désormais `confirmed_work_wait`
+     quand le PA travaille, et `work_terminal` quand sa réponse était prête avant le
+     départ du réflexe (avant le correctif : toujours `brain_silent_wait`).
+
+   Pour la version *avant*, sans `voice.assistant.generated`, la durée d'un réflexe se lit
+   dans `audio.drain_result.written_bytes` de son `output_id` (`voice.reflex.started`),
+   divisé par 48 000 octets par seconde — quand la ligne existe : `audio.drain_result`
+   n'est écrit que pour une sortie complète et non interrompue.
+5. **Mesurer** les délais, avant puis après, sur les mêmes tours : p50, p95, min, max et
+   effectif de chaque mesure. Copier ce script hors du dépôt, puis le lancer avec l'heure
+   UTC de début de la séance :
+
+   ```powershell
+   @'
+   import json, math, sys
+   from datetime import datetime
+
+   path, since = sys.argv[1], (sys.argv[2] if len(sys.argv) > 2 else "")
+   series, commit = {}, None
+
+   def add(name, value):
+       if isinstance(value, (int, float)) and not isinstance(value, bool):
+           series.setdefault(name, []).append(float(value))
+
+   with open(path, encoding="utf-8") as lines:
+       for line in lines:
+           try:
+               row = json.loads(line)
+           except ValueError:
+               continue
+           if not row.get("ts") or str(row["ts"]) < since:
+               continue
+           kind, data = row.get("kind"), row.get("data") or {}
+           at = datetime.fromisoformat(row["ts"]).timestamp() * 1000
+           if kind == "voice.input_submitted":
+               commit = at
+           elif kind == "voice.latency.output_first_write" and commit is not None:
+               label = "du reflexe" if data.get("source") == "surface.reflex" else "de la reponse"
+               add("fin de tour VAD -> 1er son " + label, at - commit)
+           elif kind == "voice.latency.brain_turn_accepted":
+               add("transcription -> tour accepte par Core", data.get("elapsed_ms"))
+           elif kind == "core.brain.latency.work_completed":
+               add("aller-retour du PA vu par Core", data.get("elapsed_ms"))
+           elif kind == "voice.latency.first_brain_audio":
+               add("reponse demandee -> 1er son de la reponse", data.get("elapsed_ms"))
+           elif kind == "voice.assistant.generated" and data.get("provenance") == "surface.reflex":
+               add("duree audio d'un reflexe", data.get("audio_ms"))
+
+   def rank(values, q):
+       ordered = sorted(values)
+       return ordered[max(0, math.ceil(q * len(ordered)) - 1)]
+
+   for name, values in sorted(series.items()):
+       print(f"{name}: n={len(values)} p50={rank(values, .5):.0f} p95={rank(values, .95):.0f} "
+             f"min={min(values):.0f} max={max(values):.0f} ms")
+   '@ | Set-Content -Encoding utf8 $env:TEMP\jarvis-latence.py
+   .\.venv\Scripts\python.exe $env:TEMP\jarvis-latence.py .\runtime\trace.jsonl 2026-11-29T13:05
+   ```
+
+   Ce que chaque ligne mesure (toutes sur l'horloge d'une même machine) :
+
+   | Mesure | Lignes | Lecture |
+   | --- | --- | --- |
+   | fin de tour VAD → 1er son du réflexe | `voice.input_submitted` → `voice.latency.output_first_write` `source: surface.reflex` | délai du réflexe ressenti, sans le silence du VAD |
+   | fin de tour VAD → 1er son de la réponse | `voice.input_submitted` → `voice.latency.output_first_write` `source: brain.speech` | délai de la réponse utile ressenti, sans le silence du VAD |
+   | transcription → tour accepté par Core | `voice.latency.brain_turn_accepted` (`elapsed_ms`) | transcription et admission locales |
+   | aller-retour du PA vu par Core | `core.brain.latency.work_completed` (`elapsed_ms`, `work_id` `brain-turn:<correlation_id>`) | envoi à Symphonia, PA, sondage du tour jusqu'à `done` ; à recouper avec `core.brain.symphonia.turn_dispatched` → `turn_completed` (même `correlation_id`) |
+   | réponse demandée → 1er son de la réponse | `voice.latency.first_brain_audio` (`elapsed_ms`) | attente derrière un réflexe qui joue, plus la lecture par le fournisseur |
+   | durée audio d'un réflexe | `voice.assistant.generated` `surface.reflex` (`audio_ms`) | version *après* seulement (*avant* : `audio.drain_result`, ci-dessus) |
+
+   La fin réelle de la parole précède la fin de tour VAD du silence configuré
+   (`vad_silence_duration_ms`, 1 500 ms par défaut, inchangé par cette Slice) : l'ajouter
+   pour un délai « fin de parole → son ». L'appariement prend la dernière fin de tour VAD
+   avant chaque premier son : une interruption ou un segment ambiant entre les deux
+   fausse la mesure de ce tour-là, à écarter. Comparer les p50/p95 *avant* et *après*
+   sur des tours comparables ; ne rien conclure d'un effectif de quelques tours.
+6. **Nettoyer** : retirer `JARVIS_VOICE_TRACE_TEXT`, redémarrer la voix, supprimer ou
+   archiver hors partage la trace capturée avec ce réglage. Ce qui peut être transmis,
+   c'est l'**extraction** des étapes 3 et 5 (les lignes filtrées ci-dessus et les
+   chiffres), prise **sans** ce réglage : le `trace.jsonl` complet contient, par
+   conception, du texte prononcé et transcrit (`voice.transcript`, `voice.speech.*` :
+   jusqu'à 300 caractères), même sans diagnostic.
 
 ### Ce qui n'est pas vérifié
 

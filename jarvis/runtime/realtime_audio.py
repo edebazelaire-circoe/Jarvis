@@ -4731,7 +4731,8 @@ class RealtimeConversationBridge:
             text = str(event.payload.get("text") or "").strip()
             speech_id = str(event.payload.get("speech_id") or "")
             if getattr(self.session, "canonical_history", False):
-                # Generation is recorded by the canonical facade. No second
+                # Generation is recorded by the canonical facade (Core ledger,
+                # and the `voice.assistant.generated` journal line). No second
                 # assistant-history writer and no declaration that text played.
                 if text and not speech_id and self.continuous:
                     self._recent_reflexes.append(text)

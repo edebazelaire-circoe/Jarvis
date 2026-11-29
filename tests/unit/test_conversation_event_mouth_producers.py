@@ -247,8 +247,8 @@ async def test_a_spoken_reflex_is_an_instant_joined_to_its_journal_line():
     scheduler._running = True
     from jarvis.domain.v2 import ProtocolEnvelope
 
-    await scheduler.handle_core_event(ProtocolEnvelope(message_type="brain.work.started", payload={
-        "conversation_id": "conversation", "correlation_id": "c", "work_id": "work"}))
+    await scheduler.handle_core_event(ProtocolEnvelope(message_type="brain.work.started", payload={"work_id": "work"},
+                                                       correlation_id="c", conversation_id="conversation"))
     scheduler.request_reflex("Compare les prix", correlation_id="c")
     scheduler._reflex.due = asyncio.get_running_loop().time() - .001
     scheduler._reflex.next_check = scheduler._reflex.due

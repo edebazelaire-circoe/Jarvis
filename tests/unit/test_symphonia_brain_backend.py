@@ -18,6 +18,7 @@ formes des fixtures. Ce que ces tests tiennent (`docs/symphonia-assistant-mode.m
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 import inspect
 import json
 from pathlib import Path
@@ -105,13 +106,14 @@ STATE = BrainWorkingState(conversation_id="conv-1")
 
 
 def backend_for(server: FakeSymphonia, tmp_path: Path, *, environ: dict[str, str] | None = None, link: bool = True,
-                timeout_s: float = 5.0) -> tuple[SymphoniaPersonalAssistantBrainBackend, Journal]:
+                timeout_s: float = 5.0, timings: SymphoniaTimings = TIMINGS,
+                ) -> tuple[SymphoniaPersonalAssistantBrainBackend, Journal]:
     env = dict(environ or {})
     if link:
         env.setdefault(LOGIN_LINK_ENV, server.mint_link())
     config = resolve_assistant_mode(environ={ASSISTANT_MODE_ENV: "symphonia", SYMPHONIA_URL_ENV: server.origin})
     backend = SymphoniaPersonalAssistantBrainBackend(config=config, runtime_root=tmp_path / "runtime", environ=env,
-                                                     timeout_s=timeout_s, timings=TIMINGS, jitter=lambda: 0.0)
+                                                     timeout_s=timeout_s, timings=timings, jitter=lambda: 0.0)
     journal = Journal()
     backend.attach_diagnostics(journal)
     return backend, journal
@@ -518,6 +520,43 @@ async def test_a_cancelled_turn_asks_symphonia_to_stop_that_turn_then_propagates
     assert symphonia.stops == [{"session_id": symphonia.conversation_id, "turn_id": turn.turn_id}]
     assert turn.stopped
     assert journal.of("turn_stop_requested")[0]["outcome"] == "requested"
+
+
+def turn_polls(server: FakeSymphonia) -> list[dict]:
+    return [item for item in server.requests
+            if item["method"] == "GET" and item["path"].startswith("/api/assistant/threads/main/messages/")]
+
+
+async def test_the_first_poll_leaves_at_once_then_the_cadence_is_unchanged(symphonia, tmp_path):
+    """PM-D3 (Slice 01 maestro-latency) : plus de sommeil avant le premier `GET …/messages/<turn_id>`.
+
+    Intervalle de sondage volontairement long (0,6 s) : un PA déjà prêt est lu par le
+    tout premier sondage, sans l'attendre ; un PA qui répond après le premier sondage est
+    relu un intervalle plus tard, pas plus tôt.
+    """
+
+    slow_cadence = replace(TIMINGS, turn_poll_interval_s=0.6)
+    backend, _journal = backend_for(symphonia, tmp_path, timings=slow_cadence)
+    loop = asyncio.get_running_loop()
+    try:
+        await connected(backend)
+        started = loop.time()
+        ready = await backend.run_turn(a_turn(correlation_id="ready"), STATE, RecordingSink())
+        ready_elapsed = loop.time() - started
+
+        symphonia.default_script = TurnScript(delay_s=0.2)
+        polls_before = len(turn_polls(symphonia))
+        started = loop.time()
+        later = await backend.run_turn(a_turn(correlation_id="later"), STATE, RecordingSink())
+        later_elapsed = loop.time() - started
+    finally:
+        await backend.close()
+
+    assert ready.status is BrainRunStatus.COMPLETED and later.status is BrainRunStatus.COMPLETED
+    assert polls_before == 1, "an answer already there is read by the very first poll"
+    assert ready_elapsed < 0.6, f"the first poll waited for the interval ({ready_elapsed:.2f} s)"
+    assert len(turn_polls(symphonia)) - polls_before == 2, "pending at once, then done one interval later"
+    assert later_elapsed >= 0.6, "the cadence after the first poll is unchanged"
 
 
 async def test_a_turn_past_its_deadline_is_stopped_and_fails_as_a_timeout(symphonia, tmp_path):

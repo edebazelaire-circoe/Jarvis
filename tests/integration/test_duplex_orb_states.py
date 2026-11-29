@@ -410,9 +410,9 @@ async def settle(bridge) -> None:
 
 
 def brain_event(kind: str, work_id: str, correlation: str = "live:conversation:d1") -> ProtocolEnvelope:
-    return ProtocolEnvelope(message_type=f"brain.work.{kind}", payload={
-        "conversation_id": "conversation", "correlation_id": correlation, "work_id": work_id,
-    })
+    # Core's shape: the correlation is on the envelope, the work payload carries the work id.
+    return ProtocolEnvelope(message_type=f"brain.work.{kind}", payload={"work_id": work_id},
+                            correlation_id=correlation, conversation_id="conversation")
 
 
 def scheduler_for(session, runtime) -> SpeechScheduler:
