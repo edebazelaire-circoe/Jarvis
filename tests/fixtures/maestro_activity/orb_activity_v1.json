@@ -1,0 +1,54 @@
+{
+  "fixture": "maestro.activity orb, version 1",
+  "about": "Shared by Jarvis (tests/fixtures/maestro_activity/) and Symphonia (tests/fixtures/maestro_activity/), byte-identical: change both or neither. Source of truth: Jarvis control_center_work.js (Cosmos orb) and jarvis/runtime/maestro_activity.py. Contract: Jarvis docs/symphonia-assistant-mode.md section 8 bis; Symphonia docs/concepts/desktop-shell.md section 15.",
+  "contract": {
+    "schema": "maestro.activity",
+    "schema_version": 1,
+    "route": "/api/maestro/activity",
+    "payload_keys": ["schema", "schema_version", "epoch", "seq", "at", "online", "state"],
+    "voice_heartbeat_max_age_s": 5.0
+  },
+  "states": ["idle", "sleep", "waiting", "listening", "thinking", "speaking"],
+  "words": {
+    "idle": "Veille",
+    "sleep": "Sommeil",
+    "waiting": "Attente",
+    "listening": "Écoute",
+    "thinking": "Réflexion",
+    "speaking": "Parole"
+  },
+  "colors": {
+    "idle": [104, 128, 158],
+    "sleep": [128, 134, 142],
+    "waiting": [67, 170, 255],
+    "listening": [70, 247, 164],
+    "speaking": [255, 151, 61],
+    "thinking": [175, 88, 255]
+  },
+  "off_color": [128, 134, 142],
+  "speaking_ring_color": [72, 181, 255],
+  "thinking_spark_color": [230, 194, 255],
+  "targets": {
+    "offline": {"speed": 0.035, "pulseHz": 0.14, "pulseAmp": 0.025, "glow": 0.18, "listening": 0, "talking": 0, "circuit": 0},
+    "idle": {"speed": 0.1, "pulseHz": 0.24, "pulseAmp": 0.07, "glow": 0.58, "listening": 0, "talking": 0, "circuit": 0},
+    "sleep": {"speed": 0.1, "pulseHz": 0.24, "pulseAmp": 0.07, "glow": 0.58, "listening": 0, "talking": 0, "circuit": 0},
+    "waiting": {"speed": 0.1, "pulseHz": 0.24, "pulseAmp": 0.07, "glow": 0.58, "listening": 0, "talking": 0, "circuit": 0},
+    "listening": {"speed": 0.22, "pulseHz": 0.65, "pulseAmp": 0.08, "glow": 0.82, "listening": 1, "talking": 0, "circuit": 0},
+    "speaking": {"speed": 0.32, "pulseHz": 1.05, "pulseAmp": 0.16, "glow": 1.0, "listening": 0, "talking": 1, "circuit": 0},
+    "thinking": {"speed": 1.05, "pulseHz": 1.85, "pulseAmp": 0.24, "glow": 1.28, "listening": 0, "talking": 0, "circuit": 1}
+  },
+  "initial": {
+    "state": "idle",
+    "online": false,
+    "current": {"speed": 0.1, "pulseHz": 0.24, "pulseAmp": 0.07, "glow": 0.56, "listening": 0, "talking": 0, "circuit": 0}
+  },
+  "easing": {"rate_per_s": 5.5, "min_dt_s": 0.001, "max_dt_s": 0.05},
+  "offline_master": 0.45,
+  "reduced_motion_rotation_factor": 0.22,
+  "max_device_pixel_ratio": 2,
+  "ticks": {"thinking": 64, "other": 40},
+  "payload_examples": {
+    "speaking": {"schema": "maestro.activity", "schema_version": 1, "epoch": "5f0c2b9e7a4d4c1f8e3b6a2d9c7e1f40", "seq": 42, "at": 1764403200000, "online": true, "state": "speaking"},
+    "voice_offline": {"schema": "maestro.activity", "schema_version": 1, "epoch": "5f0c2b9e7a4d4c1f8e3b6a2d9c7e1f40", "seq": 43, "at": 1764403260000, "online": false, "state": "idle"}
+  }
+}

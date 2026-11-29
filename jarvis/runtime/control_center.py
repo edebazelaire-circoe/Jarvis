@@ -143,6 +143,7 @@ from jarvis.runtime.presentation_studio_relay import (
 from jarvis.runtime.presentation_studio_explorer_commands import PresentationStudioExplorerRoutes
 from jarvis.runtime.dossier_navigation import GUARDED_PREFIXES as DOSSIER_GUARDED_PREFIXES, PAGE_TOKEN_MARKER as DOSSIER_PAGE_TOKEN_MARKER, DossierNavigationRoutes
 from jarvis.runtime.presentation_studio_turn import AddressedTurnTracker
+from jarvis.runtime.maestro_activity import ROUTE as MAESTRO_ACTIVITY_ROUTE, MaestroActivity, read_voice_signal
 from jarvis.runtime.memory_relay import MEMORY_BRAIN_GUARDED_PREFIXES, MemoryBrainRelayRoutes
 from jarvis.runtime.workspace_relay import GUARDED_PREFIXES as WORKSPACE_GUARDED_PREFIXES, WorkspaceRelayRoutes
 from jarvis.runtime.core_sessions import CoreSessionTransport, is_unsupported
@@ -348,7 +349,10 @@ READ_GUARDED_ROUTES = (CONVERSATIONS_ROUTE, TESTLAB_ROUTE, BAREHANDS_COMMANDS_RO
                        # rien à lire pour une page étrangère (DNS rebinding, O1 de la revue de la Slice 07).
                        PRODUCT_ROUTE_PREFIX,
                        # « Signaler un problème » (V1.2 Slice 07) : paquets de diagnostic et leur envoi.
-                       SUPPORT_ROUTE_PREFIX)
+                       SUPPORT_ROUTE_PREFIX,
+                       # Activité de la boule pour Symphonia Desktop (§ 8 bis de docs/symphonia-assistant-mode.md) :
+                       # aucun contenu, mais réservée à la boucle locale comme le contrat le promet (DNS rebinding).
+                       MAESTRO_ACTIVITY_ROUTE)
 #: Corps de `POST /api/agent/bindings/activate` : une liaison sérialisée, bornée.
 AGENT_BINDING_MAX_BYTES = 8 * 1024
 #: Adoption de la liaison foreground au démarrage : Core peut démarrer après
@@ -1329,6 +1333,9 @@ class ControlCenter:
         assistant_status: AssistantStatusView | None = None,
     ) -> None:
         self.runtime_root = runtime_root
+        #: Activité de la boule pour Symphonia Desktop (`maestro_activity.py`, contrat `maestro.activity` v1) : la
+        #: même règle de lecture du bus visuel que `status()`, une époque par instance de ce Control Center.
+        self.maestro_activity_view = MaestroActivity(runtime_root, max_age_s=VOICE_HEARTBEAT_MAX_AGE_S)
         #: Mode assistant Symphonia (`docs/symphonia-assistant-mode.md` § 3), résolu une fois par `jarvis.app` ; absent :
         #: mode local, exactement le Control Center d'avant. En mode assistant l'agent local ne répond jamais.
         self.assistant = assistant if assistant is not None else AssistantModeConfig()
@@ -1626,6 +1633,7 @@ class ControlCenter:
         self._app.add_routes([
             web.get("/", self.index),
             web.get("/api/status", self.status),
+            web.get(MAESTRO_ACTIVITY_ROUTE, self.maestro_activity),
             web.post("/api/live/stop", self.live_stop),
             web.post("/api/live/acknowledge-closed", self.live_acknowledge_closed),
             web.get("/api/trace", self.trace),
@@ -2925,25 +2933,25 @@ class ControlCenter:
             return None
         return f"{request.scheme}://{request.host}{REMOTION_STAGE_ROUTE}"
 
+    async def maestro_activity(self, request: web.Request) -> web.Response:
+        """`GET /api/maestro/activity` : l'état de la boule, sans contenu (`maestro_activity.py`, § 8 bis).
+
+        Gardée par `_origin_guard` (`READ_GUARDED_ROUTES`). Lue par le main de Symphonia Desktop toutes les 200 ms
+        tant que l'accueil de Symphonia la montre : rien n'est journalisé par lecture, rien n'est écrit.
+        """
+
+        del request
+        return web.json_response(self.maestro_activity_view.snapshot(), headers={"Cache-Control": "no-store"})
+
     async def status(self, request: web.Request) -> web.Response:
         del request
-        voice_state = "idle"
-        voice_online = False
         settings = self._settings()
-        heartbeat_path = self.runtime_root / ".voice_heartbeat"
-        try:
-            heartbeat_at = float(heartbeat_path.read_text(encoding="utf-8").strip())
-            heartbeat_age = max(0.0, time.time() - heartbeat_at)
-            voice_online = heartbeat_age <= VOICE_HEARTBEAT_MAX_AGE_S
-        except (OSError, ValueError):
-            pass
+        # La même règle que `GET /api/maestro/activity` (`read_voice_signal`) : la boule de la fenêtre et celle de
+        # l'accueil de Symphonia lisent les mêmes deux faits.
+        signal = read_voice_signal(self.runtime_root, max_age_s=VOICE_HEARTBEAT_MAX_AGE_S)
+        voice_state, voice_online = signal.state, signal.online
         state_path = self.runtime_root / ".voice_state"
-        if voice_online:
-            try:
-                voice_state = state_path.read_text(encoding="utf-8").strip() or "idle"
-            except OSError:
-                pass
-        else:
+        if not voice_online:
             stale_paths = (
                 state_path,
                 self.runtime_root / ".voice_alert",
