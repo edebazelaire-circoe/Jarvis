@@ -225,6 +225,30 @@ def reflex_delay_s(stored: object = None) -> float:
     return value / 1000.0
 
 
+REFLEX_MAX_OUTPUT_TOKENS_ENV = "JARVIS_REFLEX_MAX_OUTPUT_TOKENS"
+
+
+def reflex_max_output_tokens() -> int | None:
+    """Plafond de jetons du réflexe imposé au fournisseur ; None = le défaut de l'adaptateur.
+
+    Le défaut et sa justification vivent avec le seul fournisseur qui l'applique
+    (`openai_realtime.REFLEX_MAX_OUTPUT_TOKENS`, 100 jetons ≈ 4 s) : cette
+    variable n'est qu'un réglage de calibrage, pour corriger la valeur sur poste
+    sans changer le code si la mesure (`voice.assistant.generated`) le demande.
+    """
+
+    raw = os.getenv(REFLEX_MAX_OUTPUT_TOKENS_ENV)
+    if raw is None or not raw.strip():
+        return None
+    try:
+        value = int(raw.strip())
+    except ValueError as exc:
+        raise ConfigurationError(f"{REFLEX_MAX_OUTPUT_TOKENS_ENV} must be an integer from 1 to 4096") from exc
+    if not 1 <= value <= 4096:
+        raise ConfigurationError(f"{REFLEX_MAX_OUTPUT_TOKENS_ENV} must be an integer from 1 to 4096")
+    return value
+
+
 def reflex_requires_confirmed_work() -> bool:
     """Retour arrière : n'autoriser le réflexe qu'avec un travail attesté.
 

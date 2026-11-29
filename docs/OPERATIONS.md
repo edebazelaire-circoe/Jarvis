@@ -1698,6 +1698,7 @@ Main environment overrides:
 | `JARVIS_VOICE_ARCH` | `legacy` (default, computed) or `continuous_brain`; see "Deux architectures vocales" below. The **Architecture** choice of the Control Center (tab Mode vocal) takes precedence; this variable only applies while that choice is left on "Par défaut" |
 | `JARVIS_REFLEX_ENABLED` | cerveau réflexe du mode continu : `1` (défaut) ou `0`. La case **Cerveau réflexe (mode continu)** des réglages Voice passe devant ; la variable ne s'applique que tant que cette case n'a jamais été enregistrée |
 | `JARVIS_REFLEX_DELAY_MS` | silence toléré avant que le réflexe parle ; défaut 1200. `0` = jamais. Le champ **Délai avant accusé de réception** du Control Center passe devant |
+| `JARVIS_REFLEX_MAX_OUTPUT_TOKENS` | calibrage du plafond de sortie du réflexe envoyé au fournisseur (`max_output_tokens`, entier de 1 à 4096) ; absent : 100 (≈ 4 s, `REFLEX_MAX_OUTPUT_TOKENS`). Lu au démarrage de Voice ; illisible : le défaut, et `voice.reflex.setting_invalid`. Voir « Le cerveau réflexe » |
 | `JARVIS_REFLEX_REQUIRE_WORK` | retour arrière : `1` n'autorise le réflexe que si Core a publié un `brain.work.started` corrélé. Défaut `0` depuis la remise en route du 18 septembre 2026 — cette exigence rendait le réflexe muet dès que le cerveau répondait sans déclarer de travail de fond |
 | `JARVIS_ACTIVE_TIMEOUT_S` | useful-inactivity timeout of an ACTIVE voice session; default 90. `0` = jamais : seule la touche de réveil (F9) ou « Jarvis mute » met fin à la conversation. Toute autre valeur doit être >= 5. Le champ « Délai d'inactivité » des réglages du Control Center passe devant |
 | `JARVIS_AGENT_CLI` | `claude` (default) or `codex` |
@@ -4636,6 +4637,21 @@ et `JARVIS_REFLEX_DELAY_MS`, puis les défauts (activé, 1200 ms). Un délai de 
 ou la case décochée rendent le silence complet. `JARVIS_REFLEX_REQUIRE_WORK=1`
 restaure l'ancienne porte. Le mode `legacy` n'a pas de réflexe : il reçoit
 toujours un délai nul.
+
+**Longueur bornée par le fournisseur** (handoff `maestro-latency-navigation-home-app-store`,
+Slice 01, PM-D1). Le `response.create` du réflexe porte `max_output_tokens`
+(`REFLEX_MAX_OUTPUT_TOKENS`, `jarvis/adapters/openai_realtime.py`) : 100 jetons, soit
+environ 4 s d'audio (1 jeton par 50 ms d'audio assistant chez OpenAI) plus la
+transcription d'une phrase de dix mots. Avant ce plafond, seule la consigne bornait la
+longueur, et un réflexe de 16,4 s a été entendu sous Windows le 29 novembre 2026 ; un
+réflexe lancé n'est jamais coupé et la réponse utile attend sa fin. Atteint, le
+plafond arrête la génération (`status: incomplete` dans `voice.assistant.generated`,
+ci-dessous). La valeur est **dérivée, pas mesurée** : `JARVIS_REFLEX_MAX_OUTPUT_TOKENS`
+(entier de 1 à 4096, lu au démarrage de Voice et repris dans `voice.stack`) la corrige
+sur poste ; illisible, le défaut s'applique et `voice.reflex.setting_invalid` le dit.
+La parole du cerveau n'est **jamais** plafonnée : la réponse utile n'est pas raccourcie.
+La consigne du réflexe reprend la persona pour le timbre, **sans** sa règle « une à trois
+phrases » (`PERSONA_LENGTH_RULE`), et demande une seule phrase, dite une seule fois.
 
 ### Basculer, et revenir
 
