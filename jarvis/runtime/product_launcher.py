@@ -26,8 +26,16 @@ Le raccourci du menu Démarrer lance `runtime\\python\\pythonw.exe -B -m jarvis 
    depuis la Slice 05 de presentation-edition-v1-2 : micro et séance fermés par `voice.close()`) ; passé
    `STOP_GRACE_S`, `terminate` puis le Job ferme le reste (Remotion, CLI, MCP).
 
-`launch` ne sert qu'au produit installé : sans marqueur (checkout de développement), il refuse
-(`not_installed_product`) au lieu de démarrer sur les ports et les données du JARVIS de développement.
+`launch` sert au produit installé ; sans marqueur (checkout de développement), il refuse (`not_installed_product`)
+au lieu de démarrer sur les ports et les données du JARVIS de développement — **sauf en mode assistant Symphonia**.
+
+Mode assistant Symphonia (`--mode symphonia-assistant --symphonia-url <origine>`, contrat Desktop :
+`docs/symphonia-assistant-mode.md` § 9) : le mode est résolu ici (refus → sortie 2), un checkout de développement est
+admis, le lien de connexion (`JARVIS_SYMPHONIA_LOGIN_LINK[_FILE]`, jamais en argument) est déposé dans la boîte
+`<runtime>/symphonia-login-link` et retiré de l'environnement des enfants, une seconde invocation dans le même mode
+rouvre la page et sort en 0 (autre mode : 4), un Core déjà à l'écoute hors lanceur donne 3 (`ports_in_use`), chaque
+enfant reçoit le mode explicite (`AssistantModeConfig.to_environment()`), `launcher.json` (v2 : `phase`, `assistant`,
+`assistant_mode`) est recopié dans `--state-file`. Tout échec finit stderr par `jarvis-launch: <code>: <message>`.
 
 Variables (tests, administration) : `JARVIS_LAUNCH_VOICE=0` (pas de Voix), `JARVIS_LAUNCHER_START_TIMEOUT_S`,
 plus celles de Core et du Control Center, transmises telles quelles.
@@ -41,6 +49,7 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import tempfile
@@ -50,7 +59,12 @@ import urllib.error
 import urllib.request
 import webbrowser
 
+from jarvis.domain.symphonia_assistant import (
+    LOGIN_LINK_ENV, LOGIN_LINK_FILE_ENV, AssistantMode, AssistantModeConfig, AssistantModeError, WireError,
+    login_link_inbox, login_link_token, resolve_assistant_mode,
+)
 from jarvis.installation import Installation, InstallMode, detect_installation
+from jarvis.runtime.assistant_status import LOCAL_BLOCK, assistant_block_from_health
 from jarvis.runtime.stop_request import STOP_REQUEST_ENV
 
 STATE_FILE = "launcher.json"
@@ -75,7 +89,24 @@ VOICE_GATE_EVERY_S = 1.0
 #: (une Voix qui sortirait 0 en boucle ne tourne pas sans fin).
 VOICE_CLEAN_EXITS_MAX = 10
 CREATE_NO_WINDOW = 0x08000000
-TITLE = "JARVIS"
+TITLE = "Maestro"
+#: `launcher.json` v2 (`docs/symphonia-assistant-mode.md` § 9.4) : `phase`, `assistant` (bloc de Core), `assistant_mode`.
+STATE_SCHEMA_VERSION = 2
+PHASE_STARTING, PHASE_RUNNING, PHASE_STOPPING = "starting", "running", "stopping"
+#: Relecture du bloc `assistant` de Core par la veille (au plus toutes les 2 s).
+ASSISTANT_REFRESH_S = 2.0
+#: Sonde « un Core répond déjà » (lock libre, mode assistant) : connexion TCP bornée.
+PORT_PROBE_TIMEOUT_S = 0.5
+
+#: Codes de sortie du contrat Desktop (§ 9.3).
+EXIT_OK = 0
+EXIT_FAILED = 1
+EXIT_REFUSED = 2
+EXIT_PORTS_IN_USE = 3
+EXIT_OTHER_MODE = 4
+EXIT_INTERRUPTED = 130
+#: Dernière ligne de stderr d'un échec : `jarvis-launch: <code>: <message>`.
+STDERR_PREFIX = "jarvis-launch"
 
 
 class LaunchError(RuntimeError):
@@ -89,6 +120,19 @@ class LaunchError(RuntimeError):
 
 def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def report_exit(exit_code: int, code: str, message: str) -> int:
+    """Dernière ligne de stderr d'un échec (contrat Desktop § 9.3) : `jarvis-launch: <code>: <message>`, une ligne,
+    sans identifiant. Rend `exit_code`. Sans stderr (`pythonw.exe`) : rien, l'avis visible et le journal restent."""
+
+    line = f"{STDERR_PREFIX}: {code}: {' '.join(str(message).split())}"
+    if sys.stderr is not None:
+        try:
+            print(line, file=sys.stderr, flush=True)
+        except (OSError, ValueError):
+            pass  # argued: a closed stderr leaves the exit code, the notice and launcher.log as the record
+    return exit_code
 
 
 # ---------------------------------------------------------------------- avis visibles et durables
@@ -282,15 +326,24 @@ class LaunchPlan:
     env: dict[str, str]
     start_timeout_s: float = DEFAULT_START_TIMEOUT_S
     open_browser: bool = True
+    #: Mode transmis à chaque enfant (`to_environment()`), publié dans `launcher.json` (`assistant_mode`).
+    assistant: AssistantModeConfig = field(default_factory=AssistantModeConfig)
+    #: `--state-file` : copie conforme de `launcher.json` (Desktop), effacée à l'arrêt.
+    state_file: Path | None = None
 
 
-def plan_from_environment(environ: Mapping[str, str] | None = None) -> LaunchPlan:
+def plan_from_environment(environ: Mapping[str, str] | None = None, *, assistant: AssistantModeConfig | None = None,
+                          state_file: Path | None = None) -> LaunchPlan:
     from jarvis.v2_config import V2Settings
 
     env = dict(os.environ if environ is None else environ)
     settings = V2Settings.load()
     ui_port = int(env.get("JARVIS_UI_PORT") or 17654)
-    base = {**env, "PYTHONIOENCODING": "utf-8"}
+    mode = assistant if assistant is not None else AssistantModeConfig()
+    # Le lien de connexion ne voyage jamais dans l'environnement d'un enfant : le lanceur l'a déposé dans la boîte de
+    # Core (`deposit_login_link`). Le mode, lui, est toujours explicite (§ 1), y compris `local`.
+    base = {key: value for key, value in env.items() if key not in (LOGIN_LINK_ENV, LOGIN_LINK_FILE_ENV)}
+    base = {**base, "PYTHONIOENCODING": "utf-8", **mode.to_environment()}
     roles = [Role("core", ("core",), True), Role("ui", ("control-center",), True, {"JARVIS_OPEN_BROWSER": "0"})]
     if str(env.get("JARVIS_LAUNCH_VOICE", "1")).strip().lower() not in {"0", "false", "no", "off"}:
         roles.append(Role("voice", ("voice",), False))
@@ -302,7 +355,8 @@ def plan_from_environment(environ: Mapping[str, str] | None = None) -> LaunchPla
     return LaunchPlan(python=sys.executable, runtime_root=settings.runtime_root,
                       core_url=f"http://{settings.core_host}:{settings.core_port}",
                       ui_url=f"http://127.0.0.1:{ui_port}/", token_file=settings.token_file, roles=roles, env=base,
-                      start_timeout_s=timeout if timeout > 0 else DEFAULT_START_TIMEOUT_S, open_browser=opened)
+                      start_timeout_s=timeout if timeout > 0 else DEFAULT_START_TIMEOUT_S, open_browser=opened,
+                      assistant=mode, state_file=state_file)
 
 
 def default_voice_gate(runtime_root: Path, *, running: bool = False) -> Any:
@@ -351,24 +405,63 @@ class Launcher:
         self.process_ref = own_process_ref()
         self.voice_gate = voice_gate or (lambda running: default_voice_gate(plan.runtime_root, running=running))
         self._voice_checked_at = float("-inf")
+        #: `launcher.json` v2 (§ 9.4). `assistant` : le bloc de Core relayé tel quel ; en mode local, `{"mode":
+        #: "local"}` d'emblée ; en mode assistant, `None` tant que Core n'a pas répondu (Desktop attend `ready`).
+        self.phase = PHASE_STARTING
+        self.assistant_block: dict[str, Any] | None = None if plan.assistant.is_symphonia else dict(LOCAL_BLOCK)
+        self._assistant_checked_at = float("-inf")
+        self._state_file_written = False
 
     # ------------------------------------------------------------------ état publié
 
     def write_state(self) -> None:
         # `process_ref` (`pid:heure de création`, I-009 point 2) : un lecteur ne prend jamais un PID réemployé après un
         # plantage du lanceur pour un JARVIS ouvert (`launcher_alive`).
-        state = {"schema": STATE_SCHEMA, "schema_version": 1, "pid": os.getpid(), "process_ref": self.process_ref,
-                 "started_at": utc_now(), "ui_url": self.plan.ui_url,
+        mode = self.plan.assistant
+        state = {"schema": STATE_SCHEMA, "schema_version": STATE_SCHEMA_VERSION, "pid": os.getpid(),
+                 "process_ref": self.process_ref, "started_at": utc_now(), "ui_url": self.plan.ui_url,
+                 "phase": self.phase, "assistant": self.assistant_block,
+                 # Le mode CONFIGURÉ de ce lanceur (ce que ses enfants ont reçu) : une seconde invocation compare son
+                 # mode à celui-ci (§ 9.2 point 4) même avant que Core ait publié son bloc.
+                 "assistant_mode": {"mode": mode.mode.value, "symphonia_origin": mode.symphonia_origin},
                  "roles": {role.name: {"pid": getattr(role.process, "pid", None), "abandoned": role.abandoned,
                                        "last_exit": role.last_exit, "held": role.held,
                                        "running": role.process is not None and role.process.returncode is None}
                            for role in self.plan.roles}}
+        text = json.dumps(state, indent=2) + "\n"
         temp = self.state_path.with_name(STATE_FILE + ".tmp")
-        temp.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+        temp.write_text(text, encoding="utf-8")
         os.replace(temp, self.state_path)
+        if self.plan.state_file is not None:
+            self._write_state_file(text)
+
+    def _write_state_file(self, text: str) -> None:
+        """Copie conforme dans `--state-file`, atomique. La première écriture qui échoue arrête le lancement (Desktop
+        n'aurait aucun moyen de savoir que JARVIS tourne) ; une suivante est dite et n'arrête rien."""
+
+        target = self.plan.state_file
+        assert target is not None
+        temp = target.with_name(target.name + ".tmp")
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            temp.write_text(text, encoding="utf-8")
+            os.replace(temp, target)
+        except OSError as exc:
+            if not self._state_file_written:
+                raise LaunchError("state_file_unwritable", "Le fichier d'état demandé (--state-file) ne peut pas être "
+                                  "écrit.", f"{type(exc).__name__}: {exc}") from exc
+            self.log.emit("state_file_failed", f"--state-file non mis à jour : {type(exc).__name__}", level="warning")
+            return
+        self._state_file_written = True
 
     def clear_state(self) -> None:
-        for path in (self.state_path, self.stop_path):
+        paths = [self.state_path, self.stop_path]
+        if self.plan.state_file is not None:
+            paths.append(self.plan.state_file)
+        if self.plan.assistant.is_symphonia:
+            # Un lien que Core n'a pas consommé ne sert plus à rien une fois cette instance arrêtée : jamais laissé.
+            paths.append(login_link_inbox(self.plan.runtime_root))
+        for path in paths:
             try:
                 path.unlink()
             except FileNotFoundError:
@@ -400,19 +493,20 @@ class Launcher:
             process = self.spawn(argv, env=env, stdin=subprocess.DEVNULL, stdout=role.log,
                                  stderr=subprocess.STDOUT, creationflags=flags, **session)
         except OSError as exc:
-            raise LaunchError("child_unstartable", f"JARVIS n'a pas pu démarrer ({role.name}).",
+            raise LaunchError("child_unstartable", f"Maestro n'a pas pu démarrer ({role.name}).",
                               f"{type(exc).__name__}: {exc}") from exc
         if tree is not None:
             try:
                 tree.attach_and_resume(process.pid)
             except OSError as exc:
                 process.kill()
-                raise LaunchError("child_uncontained", f"JARVIS n'a pas pu démarrer ({role.name}).",
+                raise LaunchError("child_uncontained", f"Maestro n'a pas pu démarrer ({role.name}).",
                                   f"job object: {exc}") from exc
         role.process, role.tree = process, tree
         self.log.emit("child_started", f"{role.name} lancé", role=role.name, pid=process.pid)
 
-    def wait_ready(self, role: Role, url: str, *, headers: Callable[[], Mapping[str, str]] | None = None) -> None:
+    def wait_ready(self, role: Role, url: str, *, headers: Callable[[], Mapping[str, str]] | None = None) -> Any:
+        """Attendre que `url` réponde 2xx ; rend le corps lu (celui de `/v1/health` porte le bloc `assistant`)."""
         deadline = self.clock() + self.plan.start_timeout_s
         started = self.clock()
         last: Any = None
@@ -427,9 +521,9 @@ class Launcher:
             ok, last = self.probe(url, headers=headers() if headers else None)
             if ok:
                 self.log.emit("child_ready", f"{role.name} prêt en {self.clock() - started:.1f} s", role=role.name)
-                return
+                return last
             self.sleep(POLL_S)
-        raise LaunchError("start_timeout", f"JARVIS n'a pas démarré en {self.plan.start_timeout_s:.0f} secondes ({role.name}).",
+        raise LaunchError("start_timeout", f"Maestro n'a pas démarré en {self.plan.start_timeout_s:.0f} secondes ({role.name}).",
                           f"last probe: {last!r}"[:300])
 
     def _log_path(self, role: Role) -> Path:
@@ -438,9 +532,9 @@ class Launcher:
     def _exit_sentence(self, role: Role) -> str:
         text = tail(self._log_path(role), 40)
         if "cannot bind" in text or "Errno 10048" in text or "address already in use" in text.lower():
-            return ("JARVIS est peut-être déjà ouvert, ou une autre application utilise son port. "
-                    "Fermez-la puis relancez JARVIS.")
-        return f"Une partie de JARVIS ({role.name}) s'est arrêtée au démarrage."
+            return ("Maestro est peut-être déjà ouvert, ou une autre application utilise son port. "
+                    "Fermez-la puis relancez Maestro.")
+        return f"Une partie de Maestro ({role.name}) s'est arrêtée au démarrage."
 
     def core_headers(self) -> dict[str, str]:
         try:
@@ -464,8 +558,10 @@ class Launcher:
 
     def start_all(self) -> None:
         core, ui = self.plan.roles[0], self.plan.roles[1]
+        # Publié dès le début (`phase: starting`) : une seconde invocation sait qu'une instance démarre, et dans quel mode.
+        self.write_state()
         self.start_role(core)
-        self.wait_ready(core, self.plan.core_url + "/v1/health", headers=self.core_headers)
+        self.take_assistant(self.wait_ready(core, self.plan.core_url + "/v1/health", headers=self.core_headers))
         self.start_role(ui)
         self.wait_ready(ui, self.plan.ui_url + "api/status")
         for role in self.plan.roles[2:]:
@@ -473,17 +569,53 @@ class Launcher:
                 self.sync_voice(role, force=True)
             else:
                 self.start_role(role)
+        self.phase = PHASE_RUNNING
         self.write_state()
+        self.log.emit("running", "JARVIS démarré", phase=self.phase, assistant_mode=self.plan.assistant.mode.value)
         if self.plan.open_browser:
             self.open_url(self.plan.ui_url)
         else:
             self.log.emit("browser_not_opened", "page non ouverte (JARVIS_OPEN_BROWSER=0)", url=self.plan.ui_url)
+
+    # ------------------------------------------------------------------ bloc `assistant` de Core (§ 8, § 9.4)
+
+    def take_assistant(self, body: Any) -> bool:
+        """Relayer le bloc `assistant` d'un corps de `/v1/health` (mode assistant seulement) ; vrai s'il a changé.
+
+        Corps illisible ou bloc absent : le dernier bloc connu reste publié (jamais un état inventé)."""
+
+        if not self.plan.assistant.is_symphonia:
+            return False
+        try:
+            health = json.loads(body) if isinstance(body, (bytes, str)) else None
+        except ValueError:
+            health = None
+        block, problem = assistant_block_from_health(health)
+        if problem is not None:
+            return False
+        if block == self.assistant_block:
+            return False
+        before = (self.assistant_block or {}).get("connection")
+        self.assistant_block = block
+        self.log.emit("assistant_status", f"Symphonia : {block.get('connection')}", previous=before,
+                      connection=block.get("connection"), reason=block.get("reason"))
+        return True
+
+    def refresh_assistant(self, *, force: bool = False) -> None:
+        now = self.clock()
+        if not self.plan.assistant.is_symphonia or (not force and now - self._assistant_checked_at < ASSISTANT_REFRESH_S):
+            return
+        self._assistant_checked_at = now
+        ok, body = self.probe(self.plan.core_url + "/v1/health", headers=self.core_headers())
+        if ok and self.take_assistant(body):
+            self.write_state()
 
     def watch(self) -> int:
         while not self.stopping:
             if self.stop_requested():
                 self.log.emit("stop_requested", "Arrêt demandé (Quitter JARVIS)")
                 return 0
+            self.refresh_assistant()
             for role in self.plan.roles:
                 if role.name == "voice":
                     self.sync_voice(role)
@@ -523,7 +655,7 @@ class Launcher:
                 self._close_tree(role)
                 if not self.may_restart(role):
                     if role.essential:
-                        raise LaunchError("child_crash_loop", f"JARVIS s'est arrêté : {role.name} redémarrait sans cesse.",
+                        raise LaunchError("child_crash_loop", f"Maestro s'est arrêté : {role.name} redémarrait sans cesse.",
                                           tail(self._log_path(role), 12))
                     role.abandoned = True
                     self.log.emit("child_abandoned", f"{role.name} abandonné après {MAX_RESTARTS} arrêts", level="warning",
@@ -657,6 +789,12 @@ class Launcher:
 
     def stop_all(self) -> None:
         self.stopping = True
+        if self.phase != PHASE_STOPPING and self.state_path.exists():
+            self.phase = PHASE_STOPPING
+            try:
+                self.write_state()
+            except (OSError, LaunchError) as exc:
+                self.log.emit("state_write_failed", f"phase « stopping » non publiée : {exc}", level="warning")
         order = [role for role in self.plan.roles if role.name != "core"] + [r for r in self.plan.roles if r.name == "core"]
         for role in order:
             self.stop_role(role)
@@ -680,10 +818,10 @@ class Launcher:
         except LaunchError as exc:
             self.log.emit("failed", str(exc), level="error", code=exc.code, detail=exc.detail[:2000])
             self.notify(TITLE, f"{exc}\n\nDétails : {self.plan.runtime_root / LOG_DIR / 'launcher.log'}")
-            return 1
+            return report_exit(EXIT_FAILED, exc.code, str(exc))
         except KeyboardInterrupt:
             self.log.emit("interrupted", "Arrêt par Ctrl+C")
-            return 130
+            return report_exit(EXIT_INTERRUPTED, "interrupted", "Arrêt par Ctrl+C")
         finally:
             self.stop_all()
             self.clear_state()
@@ -715,39 +853,199 @@ def reopen_running(runtime_root: Path, *, open_url: Callable[[str], Any]) -> boo
     return False
 
 
-def main(*, notify: Callable[[str, str], None] = default_notify, environ: Mapping[str, str] | None = None) -> int:
-    """Point d'entrée de `python -m jarvis launch`. Ne lève jamais : chaque refus est vu et écrit."""
+# ---------------------------------------------------------------------- mode assistant Symphonia (contrat Desktop § 9)
+
+
+def running_mode(runtime_root: Path) -> tuple[str, str | None] | None:
+    """`(mode, origine)` de l'instance qui tient le verrou, lu dans son `launcher.json` ; `None` si illisible.
+
+    v2 : `assistant_mode` (le mode configuré), sinon le bloc `assistant` publié ; v1 (lanceur d'avant la Slice 05) :
+    le mode local, seul mode qui existait."""
 
     try:
-        installation = detect_installation(os.environ if environ is None else environ)
-        if installation.mode is not InstallMode.INSTALLED:
+        state = json.loads((runtime_root / STATE_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(state, dict):
+        return None
+    for key in ("assistant_mode", "assistant"):
+        block = state.get(key)
+        if isinstance(block, dict) and block.get("mode") in (AssistantMode.LOCAL.value, AssistantMode.SYMPHONIA.value):
+            origin = block.get("symphonia_origin")
+            return block["mode"], origin if isinstance(origin, str) else None
+    if state.get("schema_version") == 1:
+        return AssistantMode.LOCAL.value, None
+    return None
+
+
+def same_mode(running: tuple[str, str | None], config: AssistantModeConfig) -> bool:
+    return running[0] == config.mode.value and (not config.is_symphonia or running[1] == config.symphonia_origin)
+
+
+def deposit_login_link(runtime_root: Path, environ: Mapping[str, str], log: LauncherLog) -> Path | None:
+    """Déposer le lien de connexion dans la boîte de Core (`<runtime>/symphonia-login-link`, § 2 et § 9.2 point 3).
+
+    Source : `JARVIS_SYMPHONIA_LOGIN_LINK`, sinon le fichier `JARVIS_SYMPHONIA_LOGIN_LINK_FILE` (effacé après le
+    dépôt). Écriture atomique, droits du seul utilisateur. Jamais copié ailleurs, jamais journalisé ni dit (ni le lien,
+    ni le chemin du fichier). Rien à déposer : `None`. Lien illisible ou mal formé : `LaunchError` (sortie 2).
+    """
+
+    inline = str(environ.get(LOGIN_LINK_ENV) or "").strip()
+    source = str(environ.get(LOGIN_LINK_FILE_ENV) or "").strip()
+    if not inline and not source:
+        return None
+    if inline:
+        text, origin = inline, "env"
+    else:
+        try:
+            text, origin = Path(source).read_text(encoding="utf-8").strip(), "file"
+        except (OSError, UnicodeDecodeError) as exc:
+            raise LaunchError("login_link_unreadable", f"Le fichier du lien de connexion ({LOGIN_LINK_FILE_ENV}) est "
+                              "illisible.", type(exc).__name__) from exc
+    try:
+        login_link_token(text)
+    except WireError as exc:
+        raise LaunchError(exc.code, "Le lien de connexion Symphonia fourni n'est pas un lien de connexion valable.",
+                          exc.code) from exc
+    inbox = login_link_inbox(runtime_root)
+    inbox.parent.mkdir(parents=True, exist_ok=True)
+    temp = inbox.with_name(f"{inbox.name}.{os.getpid()}.tmp")
+    try:
+        temp.unlink(missing_ok=True)
+        handle = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            stream.write(text + "\n")
+        os.replace(temp, inbox)
+    except OSError as exc:
+        temp.unlink(missing_ok=True)
+        raise LaunchError("login_link_undeposited", "Le lien de connexion n'a pas pu être remis à Maestro.",
+                          type(exc).__name__) from exc
+    if origin == "file":
+        try:
+            Path(source).unlink()
+        except OSError as exc:
+            log.emit("login_link_source_kept", f"fichier source du lien non effacé ({type(exc).__name__})",
+                     level="warning")
+    log.emit("login_link_deposited", "Lien de connexion Symphonia remis à Core", source=origin)
+    return inbox
+
+
+def withdraw_login_link(inbox: Path | None, log: LauncherLog) -> None:
+    """Retirer un lien déposé que personne ne consommera (autre mode, ports occupés) : aucun secret ne traîne."""
+
+    if inbox is None:
+        return
+    try:
+        inbox.unlink(missing_ok=True)
+    except OSError as exc:
+        log.emit("login_link_withdraw_failed", f"lien déposé non retiré ({type(exc).__name__})", level="warning")
+
+
+def port_open(host: str, port: int, *, timeout_s: float = PORT_PROBE_TIMEOUT_S) -> bool:
+    """Vrai si quelque chose accepte une connexion TCP sur `host:port` (boucle locale)."""
+
+    try:
+        with socket.create_connection((host, port), timeout=timeout_s):
+            return True
+    except OSError:
+        return False
+
+
+def busy_ports(plan: LaunchPlan, probe: Callable[[str, int], bool] = port_open) -> list[str]:
+    """`["core 127.77.0.1:17653", …]` : les ports du plan déjà occupés (Jarvis lancé hors lanceur, autre application)."""
+
+    from urllib.parse import urlsplit
+
+    busy = []
+    for name, url in (("core", plan.core_url), ("ui", plan.ui_url)):
+        parts = urlsplit(url)
+        if parts.hostname and parts.port and probe(parts.hostname, parts.port):
+            busy.append(f"{name} {parts.hostname}:{parts.port}")
+    return busy
+
+
+def main(*, notify: Callable[[str, str], None] = default_notify, environ: Mapping[str, str] | None = None,
+         cli_mode: str | None = None, cli_url: str | None = None, state_file: str | None = None,
+         open_url: Callable[[str], Any] = webbrowser.open, port_probe: Callable[[str, int], bool] = port_open,
+         launcher_factory: Callable[..., Any] | None = None) -> int:
+    """Point d'entrée de `python -m jarvis launch`. Ne lève jamais : chaque refus est vu, écrit, et code la sortie.
+
+    Sorties (§ 9.3) : 0 ouvert / déjà ouvert dans le même mode / arrêt propre ; 1 échec du lancement ; 2 configuration
+    refusée (en mode local, un refus garde la sortie 1 d'avant) ; 3 `ports_in_use` ; 4 `already_running_other_mode` ;
+    130 Ctrl+C.
+    """
+
+    env = os.environ if environ is None else environ
+    try:
+        assistant = resolve_assistant_mode(cli_mode=cli_mode, cli_url=cli_url, environ=env)
+    except AssistantModeError as exc:
+        where = fallback_log(exc)
+        notify(TITLE, f"Maestro ne peut pas démarrer : {exc}\n\nDétails : {where}")
+        return report_exit(EXIT_REFUSED, exc.code, str(exc))
+    refused_exit = EXIT_REFUSED if assistant.is_symphonia else EXIT_FAILED
+    try:
+        installation = detect_installation(env)
+        if installation.mode is not InstallMode.INSTALLED and not assistant.is_symphonia:
             # Revue m5 : sans marqueur, `launch` visait les ports et les données du JARVIS de développement (sur ce
-            # poste, celui de l'utilisateur : Errno 10048 en boucle). Le développement garde ses propres commandes.
+            # poste, celui de l'utilisateur : Errno 10048 en boucle). Le développement garde ses propres commandes ;
+            # le mode assistant Symphonia, lui, est admis depuis un checkout (Desktop en développement, § 9.1).
             raise LaunchError("not_installed_product",
-                              "ce dossier n'est pas un JARVIS installé (marqueur du produit absent). Ouvrez JARVIS "
+                              "ce dossier n'est pas un Maestro installé (marqueur du produit absent). Ouvrez Maestro "
                               "depuis le menu Démarrer ; en développement, lancez « python -m jarvis core » et "
                               "« python -m jarvis control-center ».", str(installation.code_root))
         created = ensure_home(installation)
-        plan = plan_from_environment(environ)
-    except Exception as exc:  # noqa: BLE001 - surfaced: visible notice + %TEMP% log, then exit 1
+        plan = plan_from_environment(environ, assistant=assistant,
+                                     state_file=Path(state_file).expanduser().resolve() if state_file else None)
+    except Exception as exc:  # noqa: BLE001 - surfaced: visible notice + %TEMP% log, then a coded exit
         where = fallback_log(exc)
-        notify(TITLE, f"JARVIS ne peut pas démarrer : {exc}\n\nDétails : {where}")
-        return 1
+        notify(TITLE, f"Maestro ne peut pas démarrer : {exc}\n\nDétails : {where}")
+        return report_exit(refused_exit, getattr(exc, "code", None) or "launch_refused", str(exc))
     from jarvis.runtime.journal import RuntimeJournal
 
     plan.runtime_root.mkdir(parents=True, exist_ok=True)
     log = LauncherLog(plan.runtime_root / LOG_DIR / "launcher.log", RuntimeJournal(plan.runtime_root))
-    log.emit("start", "Lanceur démarré", mode=installation.mode.value, created=created, pid=os.getpid())
+    log.emit("start", "Lanceur démarré", mode=installation.mode.value, created=created, pid=os.getpid(),
+             assistant_mode=assistant.mode.value, symphonia_origin=assistant.symphonia_origin,
+             mode_source=assistant.source, state_file=plan.state_file is not None)
+    deposited: Path | None = None
+    if assistant.is_symphonia:
+        try:
+            deposited = deposit_login_link(plan.runtime_root, env, log)
+        except LaunchError as exc:
+            log.emit("refused", str(exc), level="error", code=exc.code, detail=exc.detail[:200])
+            notify(TITLE, f"Maestro ne peut pas démarrer : {exc}")
+            return report_exit(EXIT_REFUSED, exc.code, str(exc))
     lock = InstanceLock(plan.runtime_root / LOCK_FILE)
     if not lock.acquire():
-        reopened = reopen_running(plan.runtime_root, open_url=webbrowser.open if plan.open_browser else (lambda _url: None))
+        running = running_mode(plan.runtime_root)
+        if assistant.is_symphonia and running is not None and not same_mode(running, assistant):
+            withdraw_login_link(deposited, log)
+            message = (f"Maestro est déjà ouvert dans un autre mode ({running[0]}"
+                       f"{' · ' + running[1] if running[1] else ''}) : fermez-le (Quitter Maestro) puis relancez.")
+            log.emit("already_running_other_mode", message, level="warning", running_mode=running[0],
+                     running_origin=running[1])
+            notify(TITLE, message)
+            return report_exit(EXIT_OTHER_MODE, "already_running_other_mode", message)
+        reopened = reopen_running(plan.runtime_root, open_url=open_url if plan.open_browser else (lambda _url: None))
         opened = reopened and plan.open_browser
+        # Même mode (ou instance encore en démarrage, `launcher.json` illisible) : la page est rouverte, le lien déposé
+        # renouvelle la session de l'instance en cours (son Core consomme la boîte), sortie 0.
         log.emit("already_running", "JARVIS est déjà ouvert : page rouverte" if opened else
                  "JARVIS est déjà ouvert (page non rouverte : JARVIS_OPEN_BROWSER=0)" if reopened else "JARVIS démarre déjà",
-                 reopened=opened)
-        return 0
+                 reopened=opened, login_link_renewed=deposited is not None)
+        return EXIT_OK
     try:
-        return Launcher(plan, log=log, notify=notify).run()
+        if assistant.is_symphonia:
+            busy = busy_ports(plan, port_probe)
+            if busy:
+                withdraw_login_link(deposited, log)
+                message = (f"Un Maestro lancé hors de ce lanceur, ou une autre application, occupe déjà ses ports "
+                           f"({', '.join(busy)}) : fermez-le puis relancez.")
+                log.emit("ports_in_use", message, level="error", ports=busy)
+                notify(TITLE, message)
+                return report_exit(EXIT_PORTS_IN_USE, "ports_in_use", message)
+        factory = launcher_factory or Launcher
+        return factory(plan, log=log, notify=notify, open_url=open_url).run()
     finally:
         lock.release()
         log.emit("exit", "Lanceur arrêté")

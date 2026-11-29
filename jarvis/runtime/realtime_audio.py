@@ -3791,7 +3791,7 @@ class RealtimeConversationBridge:
     #: ce qui est garanti, et comment en sortir.
     OWNER_LOST_MESSAGE = (
         "Mode Solo Owner suspendu : le vérificateur de locuteur ne répond plus. Par sécurité, plus rien "
-        "de ce que capte le micro n'est transmis, et la session vocale se désactive. Réveillez JARVIS "
+        "de ce que capte le micro n'est transmis, et la session vocale se désactive. Réveillez Maestro "
         "pour réessayer ; si cela se répète, repassez conversation_mode sur open_room et relancez Voice."
     )
 

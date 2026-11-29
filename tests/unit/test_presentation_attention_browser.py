@@ -390,7 +390,7 @@ def test_la_carte_s_ouvre_sur_ses_preuves(tmp_path):
     assert sources[0]["text"] == "Rapport trimestriel 2026"
     # Une référence interne n'est pas un lien mort : elle est montrée en clair.
     assert sources[1]["href"] == "" and sources[1]["text"] == "Bilan interne"
-    assert "Jarvis ne le dira pas de lui-même" in opened["bodyText"]
+    assert "Maestro ne le dira pas de lui-même" in opened["bodyText"]
 
 
 def test_la_confiance_est_montree_en_mots_jamais_en_chiffres(tmp_path):

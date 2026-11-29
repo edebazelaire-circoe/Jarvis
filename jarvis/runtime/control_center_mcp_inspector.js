@@ -35,7 +35,7 @@ const JarvisMcpInspectorCore=(function(){
      Miroir des énumérations du contrat (§4). Une valeur inconnue de cet écran
      s'affiche telle quelle, jamais maquillée en une valeur connue. */
   const SIDE_EFFECTS=Object.freeze({
-    read:{label:'Lecture',tone:'quiet',means:'ne change aucun état de Jarvis, de Core ni externe.'},
+    read:{label:'Lecture',tone:'quiet',means:'ne change aucun état de Maestro, de Core ni externe.'},
     write:{label:'Écriture',tone:'on',means:'change un état que la même surface sait remettre (masquer ↔ réafficher, réglage ↔ réglage).'},
     destructive:{label:'Destructif',tone:'bad',means:'retire ou écrase un état que la surface ne sait pas restaurer.'},
   });
@@ -44,13 +44,13 @@ const JarvisMcpInspectorCore=(function(){
     single_command:{label:'Une commande',means:'une commande de scène Core : tout ou rien, une révision au plus.'},
     atomic_batch:{label:'Lot atomique',means:'une commande de sélection sur un ensemble : tout ou rien, une révision au plus.'},
     single_request:{label:'Une requête',means:'une requête au Control Center (réglage relu après écriture, commande Bare Hands répondue par la page).'},
-    external:{label:'Externe',means:'aucune garantie de Jarvis.'},
+    external:{label:'Externe',means:'aucune garantie de Maestro.'},
   });
   const STATES=Object.freeze({
     advertised:{label:'Annoncé',tone:'ok',means:'annoncé au brain en cours'},
     configured:{label:'Configuré',tone:'on',means:'déclaré au prochain lancement du brain'},
     disabled:{label:'Désactivé',tone:'off',means:'ne sera pas déclaré au prochain lancement'},
-    known:{label:'Connu',tone:'off',means:'défini dans le code ; sa déclaration n’est pas prouvable par Jarvis'},
+    known:{label:'Connu',tone:'off',means:'défini dans le code ; sa déclaration n’est pas prouvable par Maestro'},
   });
   const FORMATS=Object.freeze({
     structured:'Résultat structuré (structuredContent), décrit par le schéma ci-dessous.',
@@ -183,7 +183,7 @@ const JarvisMcpInspectorCore=(function(){
   }
   function conditionText(server){
     const facts=server.availability||{};
-    if(server.registration==='operator')return 'enregistré par l’opérateur, hors de Jarvis';
+    if(server.registration==='operator')return 'enregistré par l’opérateur, hors de Maestro';
     if(!server.condition)return 'toujours déclaré (aucun interrupteur)';
     const value=facts.condition_value===true?'activé':facts.condition_value===false?'désactivé':'inconnu';
     return `${server.condition} : ${value}`;

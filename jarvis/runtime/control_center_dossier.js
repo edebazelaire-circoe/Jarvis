@@ -125,7 +125,7 @@
   body.append(org,work,ctx);
   const foot=el('footer','dsr-foot');
   const status=el('span','dsr-status');status.id='dsrStatus';status.setAttribute('role','status');status.setAttribute('aria-live','polite');
-  const hint=el('span','dsr-hint','Demandez aussi à Jarvis : « ouvre le compte rendu dans le Dossier ».');
+  const hint=el('span','dsr-hint','Demandez aussi à Maestro : « ouvre le compte rendu dans le Dossier ».');
   foot.append(status,hint);
   const announce=el('div','sr');announce.id='dsrAnnounce';announce.setAttribute('aria-live','polite');
   host.append(head,notice,body,foot,announce);
@@ -232,7 +232,7 @@
       const b=btn('dsr-tab-btn','',{role:'tab','aria-selected':S.active===id?'true':'false','data-tab':id,'data-fk':`tab:${id}`,
         tabindex:S.active===id?'0':'-1',title:label});
       b.appendChild(icon(iconName,14));b.appendChild(el('span','dsr-tab-label',label));
-      if(jarvis){const j=el('span','dsr-by','Jarvis');j.title='Ouvert à la demande de Jarvis';b.appendChild(j)}
+      if(jarvis){const j=el('span','dsr-by','Maestro');j.title='Ouvert à la demande de Maestro';b.appendChild(j)}
       wrap.appendChild(b);
       if(closable){const x=btn('dsr-tab-x','',{'data-close':id,'aria-label':`Fermer ${label}`,'data-fk':`x:${id}`});x.appendChild(icon('close',12));wrap.appendChild(x)}
       return wrap;
@@ -306,10 +306,10 @@
         else lead.appendChild(el('p','dsr-quiet',d.error?`${d.error.title}.`:''));
         lead.appendChild(btn('dsr-link','Lire le résumé complet',{'data-open':summary.entry_id}));
         ensureDoc(summary);
-      }else lead.appendChild(el('p','dsr-quiet','Pas encore de résumé du Board (summary.md). Jarvis l’écrit quand le travail avance ; vous pouvez aussi le lui demander.'));
+      }else lead.appendChild(el('p','dsr-quiet','Pas encore de résumé du Board (summary.md). Maestro l’écrit quand le travail avance ; vous pouvez aussi le lui demander.'));
       pane.appendChild(lead);
       if(!l.entries.length){
-        pane.appendChild(el('p','dsr-empty','Ce Dossier est vide. Rangez un objet du Board (roue › Sélection › Ranger dans le Dossier), ou demandez à Jarvis d’y écrire une note.'));
+        pane.appendChild(el('p','dsr-empty','Ce Dossier est vide. Rangez un objet du Board (roue › Sélection › Ranger dans le Dossier), ou demandez à Maestro d’y écrire une note.'));
         return pane;
       }
       pane.appendChild(el('h4','dsr-h4','Modifié récemment'));
@@ -368,7 +368,7 @@
       else if(t.t==='strong')parent.appendChild(el('strong','',t.v));
       else if(t.t==='em')parent.appendChild(el('em','',t.v));
       else if(t.t==='code')parent.appendChild(el('code','',t.v));
-      else if(t.t==='link'){const a=el('a','',t.v);a.href=t.href;a.target='_blank';a.rel='noopener noreferrer';a.title=`${t.href} — s’ouvre dans un onglet ; Jarvis ne l’a pas visité`;parent.appendChild(a)}
+      else if(t.t==='link'){const a=el('a','',t.v);a.href=t.href;a.target='_blank';a.rel='noopener noreferrer';a.title=`${t.href} — s’ouvre dans un onglet ; Maestro ne l’a pas visité`;parent.appendChild(a)}
     }
   }
   function renderBlocks(parent,blocks){
@@ -398,7 +398,7 @@
     meta.push(e.source==='memory'?'mémoire du Board':'registre');
     const m=el('p','dsr-doc-meta',meta.join(' · '));
     const tab=S.tabs.find(t=>t.entryId===entryId);
-    if(tab&&tab.opener==='jarvis'){const j=el('span','dsr-by','Ouvert par Jarvis');m.appendChild(document.createTextNode(' '));m.appendChild(j)}
+    if(tab&&tab.opener==='jarvis'){const j=el('span','dsr-by','Ouvert par Maestro');m.appendChild(document.createTextNode(' '));m.appendChild(j)}
     dh.appendChild(m);
     const bar=el('div','dsr-actions');bar.setAttribute('role','toolbar');bar.setAttribute('aria-label',`Actions sur ${titleOf(e.entry_id)}`);
     const action=(act,label,cap,extra)=>{
@@ -506,7 +506,7 @@
       const a=el('a','dsr-btn','Ouvrir le PDF dans un onglet');a.href=C.PATHS.payload(d.artifactId);a.target='_blank';a.rel='noopener';box.appendChild(a);return box;
     }
     if(d.mode==='link'){
-      box.appendChild(el('p','dsr-quiet','Lien déposé sur le Board ; Jarvis ne l’a pas visité.'));
+      box.appendChild(el('p','dsr-quiet','Lien déposé sur le Board ; Maestro ne l’a pas visité.'));
       /* Seul un lien http(s) devient cliquable ; un autre schéma s'affiche en texte (Slice 08, QA S07 3). */
       const href=C.safeLinkUrl(d.url);
       if(!href){box.appendChild(el('p','dsr-url',d.url));box.appendChild(el('p','dsr-quiet','Adresse non http(s) : elle n’est pas ouverte d’ici.'));
@@ -591,7 +591,7 @@
     if(e.source==='memory')add('Taille',C.formatBytes(e.size));
     if(e.source==='artifact'){add('Ajouté',C.absoluteTime(e.added_at));add('Provenance',e.provenance)}
     ctx.appendChild(dl);
-    ctx.appendChild(el('p','dsr-quiet','Jarvis peut lire ce document à la demande. L’interface ne sait pas s’il l’a lu pendant ce tour : elle ne le prétend pas.'));
+    ctx.appendChild(el('p','dsr-quiet','Maestro peut lire ce document à la demande. L’interface ne sait pas s’il l’a lu pendant ce tour : elle ne le prétend pas.'));
     const det=el('details','dsr-adv');det.open=S.advanced;
     const sum=el('summary','','Détails techniques');sum.dataset.fk='adv';det.appendChild(sum);
     if(S.advanced){
@@ -732,7 +732,7 @@
     const r=C.openTab(S.tabs,entry.entry_id,{opener,at,active:S.active==='browse'?null:S.active});
     if(r.full){
       const guard=C.editGuard({dirtyCount:S.tabs.length,tabsFull:true});
-      S.notice={tone:'warn',text:`${opener==='jarvis'?'Jarvis voulait ouvrir':'Impossible d’ouvrir'} « ${entry.title||'ce document'} » : ${guard.reason}. Enregistrez ou abandonnez une modification, puis réessayez.`};
+      S.notice={tone:'warn',text:`${opener==='jarvis'?'Maestro voulait ouvrir':'Impossible d’ouvrir'} « ${entry.title||'ce document'} » : ${guard.reason}. Enregistrez ou abandonnez une modification, puis réessayez.`};
       log('warn','dossier.open_refused',{code:guard.code,opener,tabs:S.tabs.length});
       render();say(S.notice.text);
       return {ok:false,code:guard.code,reason:guard.reason};
@@ -746,7 +746,7 @@
     ensureDoc(entry);
     render();
     if(focus){const t=host.querySelector(`[data-fk="title:${CSS.escape(entry.entry_id)}"]`);if(t)t.focus({preventScroll:true})}
-    say(`${entry.title||'Document'} ouvert${opener==='jarvis'?' à la demande de Jarvis':''}.`);
+    say(`${entry.title||'Document'} ouvert${opener==='jarvis'?' à la demande de Maestro':''}.`);
     return {ok:true};
   }
   function openById(id){
@@ -818,7 +818,7 @@
     if(out.kind==='saved'){
       d.edit=null;
       await loadDoc(e);
-      setDoc(id,{flash:{tone:out.ledgerFailed?'warn':'ok',text:out.ledgerFailed?'Enregistré, mais non inscrit au journal d’activité.':'Enregistré. Jarvis lira cette version.'}});
+      setDoc(id,{flash:{tone:out.ledgerFailed?'warn':'ok',text:out.ledgerFailed?'Enregistré, mais non inscrit au journal d’activité.':'Enregistré. Maestro lira cette version.'}});
       loadList();
       say('Enregistré.');return;
     }
@@ -1191,7 +1191,7 @@
       const guard=C.editGuard({dirtyCount:hasDirtyEdit()?1:0,boardId:S.open?S.boardId:null,targetBoardId:command.board_id,
         tabsFull:S.open&&S.boardId===command.board_id&&tabsWouldBeFull(wanted.entry_id)});
       if(!guard.ok){
-        S.notice={tone:'warn',text:`Jarvis voulait ouvrir « ${wanted.title||'une entrée'} » : ${guard.reason}. Votre modification est gardée.`};
+        S.notice={tone:'warn',text:`Maestro voulait ouvrir « ${wanted.title||'une entrée'} » : ${guard.reason}. Votre modification est gardée.`};
         render();say(S.notice.text);
         return {state:'refused',code:guard.code,reason:guard.reason};
       }

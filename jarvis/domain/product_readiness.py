@@ -18,14 +18,23 @@ Chaque ligne (`ReadinessItem`) dit :
 
 Le rapport n'est « prêt » que si chaque ligne requise l'est (`ready`). Il ne devine jamais : un fait non
 relevé (Core injoignable, sonde en échec) rend la ligne `unavailable` avec sa cause, jamais `ready`.
+
+En mode assistant Symphonia (`ReadinessFacts.assistant` présent, `docs/symphonia-assistant-mode.md` § 3), le cerveau
+est le PA de Symphonia : la ligne « Claude, le cerveau de Maestro » n'existe pas (ni connexion, ni installation, ni
+choix d'un cerveau local) ; « Symphonia, le cerveau de Maestro » la remplace et suit le bloc `assistant` de Core.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from enum import StrEnum
 from typing import Any
+
+from jarvis.domain.symphonia_assistant import (
+    DEGRADED_MESSAGES, AssistantConnectionStatus, AssistantMode, ConnectionState, WireError,
+)
 
 SCHEMA = "jarvis.product-readiness"
 SCHEMA_VERSION = 1
@@ -178,7 +187,8 @@ class ReadinessFacts:
     connectors: Probe
     #: Vue publique de la capacité `remotion` (`GET /v1/local-capabilities/remotion`).
     render: Probe
-    brain: BrainFacts
+    #: La CLI Claude Code ; `None` en mode assistant Symphonia, où elle n'est jamais sondée (voir `assistant`).
+    brain: BrainFacts | None
     #: Libellé du navigateur de rendu (`chrome 1xx`, `edge …`) ou `None` s'il manque.
     browser: Probe
     #: `{"inputs": n, "outputs": n}`.
@@ -195,6 +205,16 @@ class ReadinessFacts:
     running: Mapping[str, float] = field(default_factory=dict)
     #: Projection Off / Sleep / Active de la voix (`voice_lifecycle.project`, `docs/voice-lifecycle.md`).
     voice: Probe = field(default_factory=lambda: Probe(error="voice_lifecycle_unavailable"))
+    #: Mode assistant Symphonia (`docs/symphonia-assistant-mode.md` § 3) : le bloc `assistant` de `GET /v1/health`
+    #: relayé par `assistant_block_from_health` (comme `/api/status` et `launcher.json`), ou le code qui l'empêche.
+    #: `None` = mode local : la ligne « Claude » d'aujourd'hui. Présent : aucune ligne de cerveau local, la ligne
+    #: « Symphonia » à sa place.
+    assistant: Probe | None = None
+
+
+#: Code du relais (`jarvis.runtime.assistant_status.MODE_MISMATCH`, épinglé par `test_product_readiness.py`) : Core
+#: tourne en mode local derrière un Control Center en mode assistant.
+ASSISTANT_MODE_MISMATCH = "assistant_status_mode_mismatch"
 
 
 # ---------------------------------------------------------------------- assemblage
@@ -205,49 +225,49 @@ def _err(probe: Probe) -> str:
 
 
 def _core_item(facts: ReadinessFacts) -> ReadinessItem:
-    label = "Moteur de JARVIS"
+    label = "Moteur de Maestro"
     if not facts.core.ok:
         return ReadinessItem("core", ItemGroup.ESSENTIALS, label, True, ReadinessState.UNAVAILABLE,
-                             "Le moteur de JARVIS ne répond pas. Il redémarre en général seul ; sinon, quittez puis "
-                             "relancez JARVIS.", _err(facts.core), (ReadinessAction(ActionId.RECHECK),))
+                             "Le moteur de Maestro ne répond pas. Il redémarre en général seul ; sinon, quittez puis "
+                             "relancez Maestro.", _err(facts.core), (ReadinessAction(ActionId.RECHECK),))
     health = facts.core.value or {}
     if not health.get("ready"):
         return ReadinessItem("core", ItemGroup.ESSENTIALS, label, True, ReadinessState.IN_PROGRESS,
-                             "Le moteur de JARVIS démarre.", str(health.get("detail") or health.get("status") or ""),
+                             "Le moteur de Maestro démarre.", str(health.get("detail") or health.get("status") or ""),
                              (ReadinessAction(ActionId.RECHECK),))
     return ReadinessItem("core", ItemGroup.ESSENTIALS, label, True, ReadinessState.READY,
-                         "Le moteur de JARVIS fonctionne.", None)
+                         "Le moteur de Maestro fonctionne.", None)
 
 
 def _data_item(facts: ReadinessFacts) -> ReadinessItem:
-    label = "Dossier de JARVIS"
+    label = "Dossier de Maestro"
     if facts.layout_missing:
         missing = ", ".join(facts.layout_missing)
         return ReadinessItem("data", ItemGroup.ESSENTIALS, label, True, ReadinessState.ACTION_NEEDED,
-                             "Le dossier où JARVIS range vos présentations n'est pas complet.",
+                             "Le dossier où Maestro range vos présentations n'est pas complet.",
                              f"layout_incomplete: {missing}", (ReadinessAction(ActionId.PREPARE_DATA),))
     installation = (facts.core.value or {}).get("installation") if facts.core.ok else None
     if facts.core.ok and isinstance(installation, Mapping):
         source = ((installation.get("data_root") or {}).get("source"))
         if facts.installed and source not in ("product_home", "override"):
             return ReadinessItem("data", ItemGroup.ESSENTIALS, label, True, ReadinessState.ACTION_NEEDED,
-                                 "JARVIS n'utilise pas son dossier habituel.", f"data_root_source: {source}",
+                                 "Maestro n'utilise pas son dossier habituel.", f"data_root_source: {source}",
                                  (ReadinessAction(ActionId.RECHECK),))
     return ReadinessItem("data", ItemGroup.ESSENTIALS, label, True, ReadinessState.READY,
-                         "Vos présentations et vos réglages sont rangés dans votre profil Windows.", None)
+                         "Le dossier de vos présentations et de vos réglages est prêt.", None)
 
 
 def _runtimes_item(facts: ReadinessFacts) -> ReadinessItem | None:
     if not facts.installed:
         return None
-    label = "Composants de JARVIS"
+    label = "Composants de Maestro"
     verify = (ReadinessAction(ActionId.VERIFY_INSTALLATION, primary=False),)
     if ActionId.VERIFY_INSTALLATION.value in facts.running:
         return ReadinessItem("runtimes", ItemGroup.ESSENTIALS, label, True, ReadinessState.IN_PROGRESS,
-                             "Vérification des fichiers de JARVIS…", None)
+                             "Vérification des fichiers de Maestro…", None)
     if facts.integrity is not None and not facts.integrity.ok:
         return ReadinessItem("runtimes", ItemGroup.ESSENTIALS, label, True, ReadinessState.ACTION_NEEDED,
-                             "Des fichiers de JARVIS sont abîmés ou manquants. Relancez l'installation de JARVIS "
+                             "Des fichiers de Maestro sont abîmés ou manquants. Relancez l'installation de Maestro "
                              "pour les réparer : vos présentations sont conservées.", _err(facts.integrity), verify)
     block = ((facts.core.value or {}).get("installation") or {}).get("runtimes") if facts.core.ok else None
     status = block.get("status") if isinstance(block, Mapping) else None
@@ -255,22 +275,22 @@ def _runtimes_item(facts: ReadinessFacts) -> ReadinessItem | None:
         problems = ", ".join(f"{p.get('component')}: {p.get('code')}" for p in block.get("problems") or []
                              if isinstance(p, Mapping))
         return ReadinessItem("runtimes", ItemGroup.ESSENTIALS, label, True, ReadinessState.ACTION_NEEDED,
-                             "Des fichiers de JARVIS manquent. Relancez l'installation de JARVIS pour les remettre : "
+                             "Des fichiers de Maestro manquent. Relancez l'installation de Maestro pour les remettre : "
                              "vos présentations sont conservées.", problems or status, verify)
     if not facts.core.ok:
         return ReadinessItem("runtimes", ItemGroup.ESSENTIALS, label, True, ReadinessState.UNAVAILABLE,
-                             "Vérifiable quand le moteur de JARVIS répond.", _err(facts.core), verify)
+                             "Vérifiable quand le moteur de Maestro répond.", _err(facts.core), verify)
     checked = " Fichiers vérifiés." if facts.integrity is not None else ""
     return ReadinessItem("runtimes", ItemGroup.ESSENTIALS, label, True, ReadinessState.READY,
-                         f"Les composants livrés avec JARVIS sont en place.{checked}", None, verify)
+                         f"Les composants livrés avec Maestro sont en place.{checked}", None, verify)
 
 
 def _brain_item(facts: ReadinessFacts) -> ReadinessItem:
-    label = "Claude, le cerveau de JARVIS"
+    label = "Claude, le cerveau de Maestro"
     brain = facts.brain
     if not brain.found:
         return ReadinessItem("brain", ItemGroup.ESSENTIALS, label, True, ReadinessState.ACTION_NEEDED,
-                             "JARVIS réfléchit avec Claude Code, à installer une fois depuis le site d'Anthropic. "
+                             "Maestro réfléchit avec Claude Code, à installer une fois depuis le site d'Anthropic. "
                              "Revenez ici ensuite.", brain.error or "claude_cli_not_found",
                              (ReadinessAction(ActionId.BRAIN_INSTALL_GUIDE), ReadinessAction(ActionId.RECHECK, False)))
     if brain.sign_in_running:
@@ -291,6 +311,68 @@ def _brain_item(facts: ReadinessFacts) -> ReadinessItem:
     version = f" (Claude Code {brain.version})" if brain.version else ""
     return ReadinessItem("brain", ItemGroup.ESSENTIALS, label, True, ReadinessState.READY,
                          f"Connecté avec {how}{version}.", None)
+
+
+def _elapsed(start: datetime | None, now: datetime | None) -> str:
+    """« depuis 7 s » / « depuis 2 min 05 s » (format de `elapsed` côté page), vide sans instants comparables."""
+
+    if start is None or now is None or now.tzinfo is None:
+        return ""
+    seconds = int((now - start).total_seconds())
+    if seconds < 0:
+        return ""
+    return f" (depuis {seconds} s)" if seconds < 60 else f" (depuis {seconds // 60} min {seconds % 60:02d} s)"
+
+
+def _assistant_item(facts: ReadinessFacts, now: datetime | None) -> ReadinessItem:
+    """Mode assistant Symphonia : le cerveau de Maestro est le PA de Symphonia (`docs/symphonia-assistant-mode.md` § 3).
+
+    La ligne suit le bloc `assistant` que Core publie (§ 4, § 8), sans rien recalculer : `ready` → Prêt avec le nom du
+    PA ; `connecting` / `reconnecting` → En cours ; `degraded` → À faire avec la phrase de Core pour sa raison
+    (`DEGRADED_MESSAGES`, la même que la puce rouge et la parole d'erreur) et « Vérifier à nouveau » seulement : la
+    reprise est celle de Core, rien ne se connecte ni ne se choisit d'ici."""
+
+    label = "Symphonia, le cerveau de Maestro"
+    recheck = (ReadinessAction(ActionId.RECHECK),)
+    probe = facts.assistant if facts.assistant is not None else Probe(error="assistant_status_absent")
+    if not facts.core.ok:
+        return ReadinessItem("symphonia", ItemGroup.ESSENTIALS, label, True, ReadinessState.UNAVAILABLE,
+                             "Vérifiable quand le moteur de Maestro répond.", _err(facts.core), recheck)
+    mismatch = ReadinessItem("symphonia", ItemGroup.ESSENTIALS, label, True, ReadinessState.ACTION_NEEDED,
+                             "Le moteur de Maestro ne tourne pas en mode assistant Symphonia : quittez puis relancez "
+                             "Maestro.", ASSISTANT_MODE_MISMATCH, recheck)
+    if not probe.ok:
+        if probe.error == ASSISTANT_MODE_MISMATCH:
+            return mismatch
+        return ReadinessItem("symphonia", ItemGroup.ESSENTIALS, label, True, ReadinessState.UNAVAILABLE,
+                             "L'état de la connexion à Symphonia n'a pas pu être lu.", _err(probe), recheck)
+    try:
+        status = AssistantConnectionStatus.from_payload(probe.value)
+    except WireError as exc:
+        return ReadinessItem("symphonia", ItemGroup.ESSENTIALS, label, True, ReadinessState.UNAVAILABLE,
+                             "L'état de la connexion à Symphonia n'a pas pu être lu.",
+                             f"assistant_status_block_invalid: {exc}"[:300], recheck)
+    if status.mode is AssistantMode.LOCAL:
+        return mismatch
+    since = _elapsed(status.since, now)
+    if status.connection is ConnectionState.READY:
+        return ReadinessItem("symphonia", ItemGroup.ESSENTIALS, label, True, ReadinessState.READY,
+                             f"Votre assistant {status.pa_display_name} répond depuis Symphonia.", None)
+    if status.connection is ConnectionState.CONNECTING:
+        return ReadinessItem("symphonia", ItemGroup.ESSENTIALS, label, True, ReadinessState.IN_PROGRESS,
+                             f"Connexion à votre assistant Symphonia en cours{since}.", None,
+                             (ReadinessAction(ActionId.RECHECK, False),))
+    if status.connection is ConnectionState.RECONNECTING:
+        return ReadinessItem("symphonia", ItemGroup.ESSENTIALS, label, True, ReadinessState.IN_PROGRESS,
+                             f"Connexion à Symphonia interrompue : reprise automatique en cours{since}.", None,
+                             (ReadinessAction(ActionId.RECHECK, False),))
+    # `degraded` : le contrat typé garantit une raison ; la phrase est celle que Core publie (`DEGRADED_MESSAGES`).
+    reason = status.reason
+    message = status.message or (DEGRADED_MESSAGES[reason] if reason is not None else "")
+    attempts = f" · {status.attempts} tentative{'s' if status.attempts > 1 else ''}" if status.attempts else ""
+    return ReadinessItem("symphonia", ItemGroup.ESSENTIALS, label, True, ReadinessState.ACTION_NEEDED, message,
+                         f"{reason.value if reason else 'degraded'}{attempts}{since} · {status.symphonia_origin}",
+                         recheck)
 
 
 _RENDER_RUNNING = {ActionId.RENDER_INSTALL.value: "Préparation du moteur de rendu…",
@@ -316,13 +398,13 @@ def _render_item(facts: ReadinessFacts) -> ReadinessItem:
         # QA runtime m2 : « Prêt » alors que le Node privé manquait. La capacité ne peut pas tourner sans lui, et
         # la réparer ne le remet pas : seule une réinstallation de JARVIS le fait.
         return ReadinessItem("render", ItemGroup.ESSENTIALS, label, True, ReadinessState.ACTION_NEEDED,
-                             "Un composant du moteur de rendu manque. Relancez l'installation de JARVIS pour le "
+                             "Un composant du moteur de rendu manque. Relancez l'installation de Maestro pour le "
                              "remettre : vos présentations sont conservées.", missing,
                              (ReadinessAction(ActionId.VERIFY_INSTALLATION, primary=False),))
     if status in ("ready", "running"):
         if view.get("update_required"):
             return ReadinessItem("render", ItemGroup.ESSENTIALS, label, True, ReadinessState.ACTION_NEEDED,
-                                 "Le moteur de rendu doit être mis à jour pour cette version de JARVIS.", None,
+                                 "Le moteur de rendu doit être mis à jour pour cette version de Maestro.", None,
                                  (ReadinessAction(ActionId.RENDER_UPDATE),))
         return ReadinessItem("render", ItemGroup.ESSENTIALS, label, True, ReadinessState.READY,
                              "Prêt à produire vos vidéos, images et PDF.", None)
@@ -375,7 +457,7 @@ def _render_failure_sentence(code: object) -> str:
     if code.endswith("install_permission_denied"):
         return "Windows a refusé l'écriture du moteur de rendu (antivirus ou dossier protégé) : réessayez la réparation."
     if code.endswith("requirement_missing"):
-        return "Un composant de JARVIS manquait quand le moteur de rendu a été préparé. Réparez-le maintenant."
+        return "Un composant de Maestro manquait quand le moteur de rendu a été préparé. Réparez-le maintenant."
     return "Le moteur de rendu ne fonctionne pas. Une réparation le remet en place sans toucher à vos présentations."
 
 
@@ -442,7 +524,7 @@ def _audio_item(facts: ReadinessFacts) -> ReadinessItem:
                              f"{inputs} micro(s) et {outputs} sortie(s) audio trouvés.", None)
     missing = "aucun micro" if not inputs else "aucune sortie audio"
     return ReadinessItem("audio", ItemGroup.COMPUTER, label, False, ReadinessState.OPTIONAL,
-                         f"Facultatif : {missing} trouvé. Branchez-en un pour parler à JARVIS.", None,
+                         f"Facultatif : {missing} trouvé. Branchez-en un pour parler à Maestro.", None,
                          (ReadinessAction(ActionId.RECHECK),))
 
 
@@ -491,7 +573,7 @@ def _disk_item(facts: ReadinessFacts) -> ReadinessItem:
     gigabytes = f"{free / 1024 ** 3:.1f} Go libres".replace(".", ",")
     if free < DISK_CRITICAL_BYTES:
         return ReadinessItem("disk", ItemGroup.COMPUTER, label, True, ReadinessState.ACTION_NEEDED,
-                             f"Le disque est presque plein ({gigabytes}) : libérez de la place, sinon JARVIS ne pourra "
+                             f"Le disque est presque plein ({gigabytes}) : libérez de la place, sinon Maestro ne pourra "
                              "plus enregistrer.", "disk_critical", (ReadinessAction(ActionId.RECHECK),))
     if free < DISK_LOW_BYTES:
         return ReadinessItem("disk", ItemGroup.COMPUTER, label, False, ReadinessState.OPTIONAL,
@@ -518,14 +600,17 @@ def _export_item(facts: ReadinessFacts) -> ReadinessItem:
                          f"{name} sera créé à votre premier export.", None)
 
 
-def assemble(facts: ReadinessFacts) -> list[ReadinessItem]:
-    """Les lignes du rapport, dans l'ordre de lecture (indispensable, comptes, poste)."""
+def assemble(facts: ReadinessFacts, *, now: datetime | None = None) -> list[ReadinessItem]:
+    """Les lignes du rapport, dans l'ordre de lecture (indispensable, comptes, poste). `now` : instant du relevé (durée
+    d'une connexion à Symphonia en cours)."""
 
     items: list[ReadinessItem] = [_core_item(facts), _data_item(facts)]
     runtimes = _runtimes_item(facts)
     if runtimes is not None:
         items.append(runtimes)
-    items += [_brain_item(facts), _render_item(facts), _browser_item(facts)]
+    # Mode assistant : aucune ligne de cerveau local (ni Claude, ni connexion, ni choix), Symphonia à sa place.
+    brain = _brain_item(facts) if facts.assistant is None else _assistant_item(facts, now)
+    items += [brain, _render_item(facts), _browser_item(facts)]
     items += _connector_items(facts)
     items += [_audio_item(facts), _voice_item(facts), _disk_item(facts), _export_item(facts)]
     return items
@@ -533,13 +618,18 @@ def assemble(facts: ReadinessFacts) -> list[ReadinessItem]:
 
 def report_payload(facts: ReadinessFacts, *, checked_at: str, onboarding: Mapping[str, Any],
                    launcher: Mapping[str, Any] | None = None) -> dict[str, Any]:
-    """Charge de `GET /api/product/readiness`."""
+    """Charge de `GET /api/product/readiness`. `assistant_mode` : la page tient un chapeau neutre sur la suite (pas
+    « votre première présentation ») quand le cerveau est le PA de Symphonia."""
 
-    items = assemble(facts)
+    try:
+        now: datetime | None = datetime.fromisoformat(checked_at)
+    except (TypeError, ValueError):
+        now = None  # intentional: only the « depuis N s » of a connection in progress needs it; the report stands
+    items = assemble(facts, now=now)
     blocking = [item for item in items if item.blocking]
     edition = (facts.edition.value or {}).get("edition") if facts.edition.ok else None
     return {"schema": SCHEMA, "schema_version": SCHEMA_VERSION, "checked_at": checked_at,
-            "edition": edition, "installed": facts.installed,
+            "edition": edition, "installed": facts.installed, "assistant_mode": facts.assistant is not None,
             "ready": not blocking, "blocking_count": len(blocking),
             "blocking": [item.item_id for item in blocking],
             "groups": [{"group": group.value, "label": GROUP_LABELS[group]} for group in ItemGroup],

@@ -11,7 +11,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 PUBLIC_INSTANT = {"user.transcript.accepted": "Utilisateur", "brain.message.published": "Brain",
-                  "mouth.reflex.started": "Jarvis (réflexe)"}
+                  "mouth.reflex.started": "Maestro (réflexe)"}
 MOUTH_CLOSES = {"mouth.speech.completed": "completed", "mouth.speech.interrupted": "interrupted",
                 "mouth.speech.superseded": "superseded", "mouth.speech.expired": "expired",
                 "mouth.speech.failed": "failed"}
@@ -83,7 +83,7 @@ def plain_body(raw_events: list[dict]) -> list[str]:
                     notes.append(f"interrompu après {dur(p)} entendues" if ok else "interrompu, durée entendue inconnue")
                 elif st in NOTE:
                     notes.append(NOTE[st])
-            items.append([t(e["occurred_at"]), e["event_id"], "Jarvis", notes, text, e.get("correlation_id"), et])
+            items.append([t(e["occurred_at"]), e["event_id"], "Maestro", notes, text, e.get("correlation_id"), et])
         elif et in PUBLIC_CLOSES and e["span_id"] not in opens:
             first = min(closes[e["span_id"]], key=key)
             if first is not e:
@@ -95,7 +95,7 @@ def plain_body(raw_events: list[dict]) -> list[str]:
                 ok = not isinstance(p, bool) and isinstance(p, (int, float)) and p >= 0
                 notes.append(f"interrompu après {dur(p)} entendues" if ok else "interrompu, durée entendue inconnue")
             started = t(e["started_at"]) if e.get("started_at") else t(e["occurred_at"])
-            items.append([started, e["event_id"], "Jarvis", notes, e.get("content"), e.get("correlation_id"), et])
+            items.append([started, e["event_id"], "Maestro", notes, e.get("content"), e.get("correlation_id"), et])
     items.sort(key=lambda i: (i[0], i[1]))
     out, last, day = [], {}, None
     for started, _, label, notes, text, corr, et in items:

@@ -539,7 +539,7 @@ def test_one_category_tree_visible_keyboard_and_switching(tmp_path, shots):
         k("Escape"), k("Escape"), _tree(),
     ]})
     jarvis, back, capture, dossier, opened, closed = (v[4], v[7], v[12], v[17], v[18], v[21])
-    assert jarvis["open"] and jarvis["subs"] == 1 and jarvis["head"] == "État de Jarvis"
+    assert jarvis["open"] and jarvis["subs"] == 1 and jarvis["head"] == "État de Maestro"
     # Slice 04 : JARVIS est branché (`control_center_jarvis_wheel.js`) — trois lignes d'état, deux portes.
     assert [i["id"] for i in jarvis["items"]] == ["voice", "wake", "agent", "subagents", "voice_settings"]
     assert [i["disabled"] for i in jarvis["items"]] == ["true", "true", "true", None, None]

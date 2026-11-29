@@ -243,7 +243,7 @@ def test_every_management_code_reads_as_a_french_sentence(tmp_path):
         assert view["code"] == code and view["title"] != "Échec de l’opération", code
         assert view["title"] != code and view["hint"], code
     required = {v["code"]: v for v in views}
-    assert required["mcp_plugin_internal_error"]["title"] == "Erreur interne de JARVIS"
+    assert required["mcp_plugin_internal_error"]["title"] == "Erreur interne de Maestro"
     assert required["mcp_vault_unavailable"]["title"] == "Coffre de secrets indisponible"
     assert required["mcp_plugin_reauthorization_required"]["title"] == "Nouvelle autorisation nécessaire"
     assert required["mcp_endpoint_forbidden"]["title"] == "Adresse interdite"
@@ -252,7 +252,7 @@ def test_every_management_code_reads_as_a_french_sentence(tmp_path):
 def test_an_error_block_shows_title_server_message_code_status_and_recourse(tmp_path, api):
     html = run_node(tmp_path, "return P.errorHtml({code:D.core_down[1].error.code,status:D.core_down[0],"
                               "message:D.core_down[1].error.message})", api)
-    assert 'role="alert"' in html and "Cœur de JARVIS injoignable" in html
+    assert 'role="alert"' in html and "Cœur de Maestro injoignable" in html
     assert "core_unreachable · HTTP 503" in html and ">Réessayer</button>" in html
     assert "Exposition interne reste utilisable" in html
 
@@ -743,13 +743,13 @@ def test_core_down_shows_the_coded_error_and_retry_reloads(tmp_path, api):
     answer = run_node(tmp_path, DOM_STUB + """
       serve('GET /api/mcp/plugins',D.core_down,D.final_list);
       W.select('plugins');await settle();
-      const r={alert:html().includes('role="alert"')&&html().includes('Cœur de JARVIS injoignable')&&html().includes('core_unreachable · HTTP 503'),
+      const r={alert:html().includes('role="alert"')&&html().includes('Cœur de Maestro injoignable')&&html().includes('core_unreachable · HTTP 503'),
         status:pick('mcppStatusLabel').textContent,tone:pick('mcppStatus').dataset.tone,
         logged:logs.some(l=>l.includes('mcp.plugins.action_failed')&&l.includes('core_unreachable'))};
       click('mcpp-retry-list');await settle();
       r.after=(html().match(/class="mcpp-card"/g)||[]).length;r.tone=[r.tone,pick('mcppStatus').dataset.tone];
       return r""", api)
-    assert answer["alert"] is True and answer["status"] == "Cœur de JARVIS injoignable" and answer["logged"] is True
+    assert answer["alert"] is True and answer["status"] == "Cœur de Maestro injoignable" and answer["logged"] is True
     assert answer["after"] == len(api["final_list"][1]["plugins"]) and answer["tone"] == ["bad", "live"]
 
 
@@ -1055,7 +1055,7 @@ def test_the_server_message_is_escaped_in_an_error_block(tmp_path):
 def test_an_error_block_leads_with_the_french_title_and_folds_the_technical_detail(tmp_path, api):
     html = run_node(tmp_path, "return P.errorHtml({code:D.core_down[1].error.code,status:D.core_down[0],"
                               "message:D.core_down[1].error.message})", api)
-    title, hint, retry = html.index("Cœur de JARVIS injoignable"), html.index("Exposition interne"), html.index(">Réessayer<")
+    title, hint, retry = html.index("Cœur de Maestro injoignable"), html.index("Exposition interne"), html.index(">Réessayer<")
     details = html.index('<details class="mcpp-tech"><summary>Détail technique</summary>')
     assert title < hint < retry < details  # titre, recours, action ; le technique ensuite
     assert html.index(api["core_down"][1]["error"]["message"][:20]) > details

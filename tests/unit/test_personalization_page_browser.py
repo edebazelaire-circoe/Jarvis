@@ -69,7 +69,7 @@ async def test_la_carte_ouvre_une_page_rectangulaire_sans_citation(served):
         assert geo["view"] == "perso" and geo["shell"] == "none", (w, geo)
         assert len(geo["cards"]) == 5 and geo["inside"] and not geo["hscroll"], (w, geo)
         assert not geo["quote"], w
-        assert geo["profile"] and geo["profile"]["avatar"] and "Jarvis Classique" in geo["profile"]["name"], (w, geo)
+        assert geo["profile"] and geo["profile"]["avatar"] and "Maestro Classique" in geo["profile"]["name"], (w, geo)
         assert got(step, "legacy") == {"css": [], "dom": []}, w
         if w >= 1000:
             assert geo["leftEdge"] and geo["rightEdge"] and geo["bottomEdge"] >= 1, (w, geo)
@@ -173,7 +173,7 @@ async def test_un_profil_se_cree_se_choisit_et_se_supprime(served):
         wait("document.querySelector('[data-card-status=voice]').dataset.kind==='ok'"),
         click("#persoProfileBtn"),
         click("[data-perso-profile=classic]"),
-        wait("document.getElementById('persoProfileBtn').textContent.includes('Jarvis Classique')"),
+        wait("document.getElementById('persoProfileBtn').textContent.includes('Maestro Classique')"),
         eval_("({inherit:document.getElementById('persoTrait_response_verbosity').closest('.perso-trait').hasAttribute('data-inherit'),"
               "voice:document.getElementById('persoVoice').value,menu:!document.getElementById('persoProfileMenu').hidden})", "classic"),
         click("#persoProfileBtn"),

@@ -52,7 +52,7 @@ const JarvisRemotionStudioCore=(function(){
   });
   const STOP_REASON=Object.freeze({
     user:'Fermé à votre demande.',idle_timeout:'Arrêté automatiquement : plus aucune fenêtre ni activité.',
-    core_stopped:'Arrêté avec Jarvis.',capability_change:'Arrêté avant un changement de l’environnement Remotion.',restart:'Relancé.',
+    core_stopped:'Arrêté avec Maestro.',capability_change:'Arrêté avant un changement de l’environnement Remotion.',restart:'Relancé.',
   });
   /* Codes de Core (`docs/remotion-studio.md` §7), en phrases. Un code inconnu s'affiche tel quel. */
   const ERRORS=Object.freeze({
@@ -65,7 +65,7 @@ const JarvisRemotionStudioCore=(function(){
     remotion_studio_start_failed:'Remotion Studio n’a pas démarré. Son journal dit pourquoi.',
     remotion_studio_start_timeout:'Remotion Studio n’a pas répondu dans le délai (2 min). Réessayez.',
     remotion_studio_health_failed:'Remotion Studio ne répond plus ; il a été arrêté. Rouvrez-le.',
-    remotion_studio_process_exited:'Le processus de Remotion Studio a disparu (fermé hors de Jarvis ou plantage). Rouvrez-le.',
+    remotion_studio_process_exited:'Le processus de Remotion Studio a disparu (fermé hors de Maestro ou plantage). Rouvrez-le.',
     remotion_studio_stop_failed:'Remotion Studio n’a pas pu être arrêté : un processus peut rester actif. Réessayez la fermeture.',
     remotion_studio_sync_failed:'La scène n’a pas pu être rafraîchie dans Remotion Studio.',
     remotion_studio_store_failed:'L’état de Remotion Studio n’a pas pu être lu ou écrit sur le disque.',
@@ -99,9 +99,9 @@ const JarvisRemotionStudioCore=(function(){
   const MASTER_KIND='variant_master';
   const PROJECT_ACK_FIELD='acknowledge_unsandboxed_project';
   const PRESENTATIONS='/api/presentation-studio/presentations';
-  const ORIGIN_LABEL=Object.freeze({base:'livrée avec Jarvis',custom:'créée sur ce poste',fork:'dérivée d’une autre scène (fork)',
+  const ORIGIN_LABEL=Object.freeze({base:'livrée avec Maestro',custom:'créée sur ce poste',fork:'dérivée d’une autre scène (fork)',
     revision:'nouvelle version d’une scène',base_edit:'modification d’une scène de base'});
-  const ACTOR_LABEL=Object.freeze({user:'vous',brain:'un agent de Jarvis',system:'Jarvis (système)'});
+  const ACTOR_LABEL=Object.freeze({user:'vous',brain:'un agent de Maestro',system:'Maestro (système)'});
   /* Contenu de la confirmation : le risque nommé, la provenance de LA version, un avertissement renforcé si elle n'a pas été écrite par
      l'utilisateur (agent, système, import) ou si sa provenance est inconnue. `provenance` : `publication.provenance` de Core, ou null. */
   function confirmSpec(scene,provenance,kind){
@@ -110,7 +110,7 @@ const JarvisRemotionStudioCore=(function(){
     const origin=known&&provenance.origin;
     const own=actor==='user';
     const lines=[
-      ['Sans bac à sable : ','la scène s’exécute dans votre navigateur avec les droits d’une page web, pas dans le lecteur isolé de Jarvis.'],
+      ['Sans bac à sable : ','la scène s’exécute dans votre navigateur avec les droits d’une page web, pas dans le lecteur isolé de Maestro.'],
       ['Même origine que l’API de Remotion Studio : ','elle peut appeler cette API (lecture de sa copie de travail).'],
       ['Données : ','sa source et ses paramètres peuvent sortir de ce poste (Remotion Studio bloque les connexions, mais pas tous les canaux d’un navigateur).'],
       ['Version : ',`${scene.label||scene.id}`],
@@ -167,7 +167,7 @@ const JarvisRemotionStudioCore=(function(){
     const n=Number(project&&project.sceneCount)||list.length;
     const lines=[
       ['Vidéo entière : ',String(project&&project.label||'')],
-      ['Sans bac à sable : ',`${n} scène${n>1?'s vont':' va'} tourner hors du bac à sable, dans Remotion Studio : dans votre navigateur avec les droits d’une page web, pas dans le lecteur isolé de Jarvis.`],
+      ['Sans bac à sable : ',`${n} scène${n>1?'s vont':' va'} tourner hors du bac à sable, dans Remotion Studio : dans votre navigateur avec les droits d’une page web, pas dans le lecteur isolé de Maestro.`],
       ['Même origine que l’API de Remotion Studio : ','chaque scène peut appeler cette API (lecture de sa copie de travail).'],
       ['Données : ','leurs sources et leurs paramètres peuvent sortir de ce poste (Remotion Studio bloque les connexions, mais pas tous les canaux d’un navigateur).'],
       ['Versions : ',String(project&&project.versions||'')],

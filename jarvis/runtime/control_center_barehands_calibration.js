@@ -1164,7 +1164,7 @@
        redimensionnement. Ce qui change est le nombre d'**écrans**, pas le
        nombre d'étapes. */
     Object.freeze({id:BH.STAGE.DRAG,title:'Manipulation de fenêtre',
-      instruction:'Une vraie fenêtre JARVIS est posée au centre. On va l’attraper par ses bords — d’une main, des deux, puis la déposer ailleurs.',
+      instruction:'Une vraie fenêtre Maestro est posée au centre. On va l’attraper par ses bords — d’une main, des deux, puis la déposer ailleurs.',
       hold:false,needs:1,practice:true,
       subs:Object.freeze([
         Object.freeze({id:BH.STAGE.DRAG,mode:'move',needs:1,

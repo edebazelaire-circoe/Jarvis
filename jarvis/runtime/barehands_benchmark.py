@@ -324,7 +324,7 @@ def normalize(payload: Any) -> dict[str, Any]:
     version = payload.get("schemaVersion")
     if version is not None and (isinstance(version, bool) or _number(version) != SCHEMA_VERSION):
         _reject("barehands_schema_version_unsupported",
-                f"Résultat de banc en version {_describe(version)} ; ce Jarvis lit la version {SCHEMA_VERSION}.")
+                f"Résultat de banc en version {_describe(version)} ; ce Maestro lit la version {SCHEMA_VERSION}.")
     if payload.get("kind") is not None and payload.get("kind") != "benchmark_result":
         _reject("barehands_benchmark_invalid", "Résultat : kind vaut « benchmark_result ».")
     seed = _integer(payload.get("seed"), "barehands_benchmark_seed_invalid", "seed", 0, SEED_MAX)

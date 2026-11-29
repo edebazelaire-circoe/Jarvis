@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 import hashlib
 import json
+import os
 
 from jarvis.domain.voice_architecture import DuplexVoiceConfig, FrontBrainVoiceConfig, VoiceConfigError, VoiceModelRef
 from jarvis.runtime.back_brain_delegation import delegation_enabled
@@ -39,9 +40,25 @@ class VoiceComposition:
 
 
 def resolve_voice_composition(settings, *, environ=None) -> VoiceComposition:
+    """La composition que la Voix démarrera avec ces réglages, dans l'environnement de ce processus.
+
+    Mode assistant Symphonia (`JARVIS_ASSISTANT_MODE`, `docs/symphonia-assistant-mode.md` § 3) : la composition est
+    **forcée** en compatibilité `continuous_brain` sans délégation (`assistant_containment.contained_voice_settings`),
+    quel que soit le choix enregistré ou `JARVIS_VOICE_ARCH`. Un seul point pour tous les lecteurs (Voix, Control
+    Center, graphe d'architecture, bascule de Voix) : l'identité publiée par la Voix et celle que la page calcule restent
+    égales, aucune bascule fantôme n'est demandée. Un mode illisible lève (`AssistantModeError`, une
+    `ConfigurationError`).
+    """
+    from jarvis.runtime.assistant_containment import contained_voice_settings, process_assistant_mode
+
+    env = os.environ if environ is None else environ
+    contained = process_assistant_mode(env).is_symphonia
+    if contained:
+        settings = contained_voice_settings(settings)
     selection = load_voice_architecture(settings, environ=environ)
     if selection.uses_compatibility_runtime:
-        return VoiceComposition(selection, selection.compatibility.stack_id)
+        return VoiceComposition(selection, selection.compatibility.stack_id,
+                                back_brain_delegation=not contained)
     config = selection.config
     if isinstance(config, DuplexVoiceConfig):
         if config.conversation_model != VoiceModelRef("openai", "gpt-live-1"):

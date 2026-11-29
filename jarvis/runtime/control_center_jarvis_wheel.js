@@ -86,7 +86,26 @@
         state:typeof agent.state==='string'?agent.state:'',model:typeof agent.model==='string'?agent.model:''}),
       subagents:active,
       lifecycle:isObject(status.voice_lifecycle)?status.voice_lifecycle:null,
+      assistant:assistantFactsOf(status),
     });
+  }
+
+  /* Mode assistant Symphonia (docs/symphonia-assistant-mode.md § 8) : le cerveau principal est le PA. Faits lus du
+     battement, tels que Core les publie (`assistant`) ; `null` en mode local (la ligne Agent reste celle de l'agent). */
+  const ASSISTANT_NOTES=Object.freeze({
+    ready:Object.freeze({note:'prêt',tone:undefined}),
+    connecting:Object.freeze({note:'connexion…',tone:'busy'}),
+    reconnecting:Object.freeze({note:'reconnexion…',tone:'busy'}),
+    degraded:Object.freeze({note:'inaccessible · mode dégradé',tone:'error'}),
+  });
+  function assistantFactsOf(status){
+    const contained=isObject(status.assistant_containment)&&status.assistant_containment.active===true;
+    const block=isObject(status.assistant)&&status.assistant.mode==='symphonia'?status.assistant:null;
+    if(!contained&&!block)return null;
+    const pa=block&&isObject(block.pa)&&typeof block.pa.display_name==='string'?block.pa.display_name.trim():'';
+    const origin=(block&&block.symphonia_origin)||(contained&&status.assistant_containment.symphonia_origin)||'';
+    return Object.freeze({name:pa,connection:block?String(block.connection||''):'',origin:String(origin),
+      message:block&&typeof block.message==='string'?block.message:''});
   }
 
   /* L'état produit de la voix (`voice_lifecycle.state`) -> la note courte et le ton de l'interrupteur. */
@@ -132,7 +151,7 @@
     const key=facts.wakeKey||'F9';
     const message=typeof lc.message==='string'?lc.message:'';
     const hint=state==='sleep'?`Appuyez sur ${key} pour lui parler. Le chat reste disponible.`
-      :state==='active'?'Jarvis vous écoute.'
+      :state==='active'?'Maestro vous écoute.'
       :state==='off'?'Aucun micro n’est ouvert. Le chat reste disponible.'
       :message;
     const tone=pending?'busy':(LIFECYCLE_NOTES[state]||{tone:'unknown'}).tone||'on';
@@ -200,9 +219,20 @@
       tone:v.online?undefined:'off'};
     const a=f.agent;
     const word=a.state?(AGENT_STATES[a.state]||a.state):'état non dit';
-    const agent={label:`Agent : ${a.name||'inconnu'}`,note:word,
+    let agent={label:`Agent : ${a.name||'inconnu'}`,note:word,
       detail:`état du brain : ${word}${a.model?`, modèle ${a.model}`:''}`,
       tone:a.state==='error'||a.state==='failed'?'error':!a.state?'unknown':undefined};
+    if(f.assistant){
+      /* Mode assistant Symphonia : la ligne nomme le PA qui répond, pas l'agent local (fermé dans ce mode). Core
+         injoignable : l'état de la connexion n'est pas connu, il est dit tel quel. */
+      const as=f.assistant,known=ASSISTANT_NOTES[as.connection];
+      /* `wrap` : le nom du PA est choisi dans Symphonia, de longueur libre ; la ligne passe à la ligne au lieu d'être
+         coupée par « … » (jamais de texte tronqué). Les autres lignes gardent leur dessin. */
+      agent={label:`Agent : ${as.name||'assistant Symphonia'}`,note:known?known.note:'état inconnu',
+        detail:`cerveau principal : votre assistant personnel de Symphonia${as.origin?` (${as.origin})`:''}`
+          +`${as.message?` ; ${as.message}`:''} ; l’agent local ne répond pas dans ce mode`,
+        tone:known?known.tone:'unknown',wrap:true};
+    }
     const n=f.subagents;
     const subNote=n===null?'nombre non dit':n===0?'aucun en cours':n===1?'1 en cours':`${n} en cours`;
     const power=voicePowerItemOf(f,false);

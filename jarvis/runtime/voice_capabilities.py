@@ -36,7 +36,7 @@ class VoiceCapabilityRegistry:
         descriptions = {
             VoiceArchitectureId.SIMPLE: ("Simple", "Un modèle conversationnel assure l’échange vocal."),
             VoiceArchitectureId.FRONT_BRAIN: ("Front Brain", "Conversation réflexe et analyse parallèle des transcriptions."),
-            VoiceArchitectureId.DUPLEX: ("Duplex", "Conversation Live continue avec délégation au client JARVIS."),
+            VoiceArchitectureId.DUPLEX: ("Duplex", "Conversation Live continue avec délégation au client Maestro."),
         }
         result = []
         for mode in VoiceArchitectureId:
@@ -79,9 +79,9 @@ class VoiceCapabilityRegistry:
                      "default": 30, "min": 6, "max": 86400},
                     {"key": "brain_orchestration", "label": "Déléguer au cerveau (outils et sous-agents)",
                      "kind": "toggle", "default": True},
-                    {"key": "barge_in_decider", "label": "Quand je parle par-dessus JARVIS : qui le fait taire ?",
+                    {"key": "barge_in_decider", "label": "Quand je parle par-dessus Maestro : qui le fait taire ?",
                      "kind": "select", "default": "local",
-                     "options": [{"id": "local", "label": "JARVIS lui-même, tout de suite (recommandé)"},
+                     "options": [{"id": "local", "label": "Maestro lui-même, tout de suite (recommandé)"},
                                  {"id": "provider", "label": "Le fournisseur (GPT-Live), avec un délai variable"}]},
                 ])
                 defaults.update(client_delegation=True, idle_timeout_s=10, sleep_timeout_s=30, brain_orchestration=True,

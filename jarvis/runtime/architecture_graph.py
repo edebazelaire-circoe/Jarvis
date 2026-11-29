@@ -342,7 +342,7 @@ def project_architecture(settings: Mapping[str, Any], *, environ: Mapping[str, s
     shown_mode = live_mode if live_mode is not None else tool_mode.value
     tool_state = {"active": NodeState.ACTIVE, "shadow": NodeState.SHADOW}.get(shown_mode, NodeState.INACTIVE)
     tool_reason = {
-        "off": "Tool Brain coupé : Jarvis garde seul la main sur l'écran.",
+        "off": "Tool Brain coupé : Maestro garde seul la main sur l'écran.",
         "shadow": "Mode observation : décide et enregistre, n'exécute rien.",
         "active": f"Mode actif ; écran : {observations.tool_brain.ownership} ({observations.tool_brain.reason}).",
     }[shown_mode]
@@ -378,7 +378,7 @@ def project_architecture(settings: Mapping[str, Any], *, environ: Mapping[str, s
                    "fixed:voice.capture", Applies.VOICE_RESTART,
                    locked_reason="La surface vocale ne fonctionne pas sans micro."),
         Connection(ref("voice", "audio_out"), ref("speakers", "audio_in"), Channel.AUDIO,
-                   "Voix de JARVIS vers les haut-parleurs", True, Mutability.REQUIRED_LOCKED,
+                   "Voix de Maestro vers les haut-parleurs", True, Mutability.REQUIRED_LOCKED,
                    "fixed:voice.playback", Applies.VOICE_RESTART,
                    locked_reason="La surface vocale dit les réponses ; il n'y a pas de synthèse séparée."),
     ]
@@ -436,7 +436,7 @@ def project_architecture(settings: Mapping[str, Any], *, environ: Mapping[str, s
         "Réveils du Tool Brain : tours, intentions d'interface, parole, changements d'écran", tool_enabled,
         Mutability.REQUIRED_LOCKED if tool_source == "env" else Mutability.TOGGLEABLE,
         BINDING_TOOL_BRAIN, Applies.CORE_RESTART, locked_reason=env_locked_reason, pending=tool_pending,
-        impact_when_disabled="Le Tool Brain ne se réveille plus ; Jarvis garde seul la main sur l'écran."))
+        impact_when_disabled="Le Tool Brain ne se réveille plus ; Maestro garde seul la main sur l'écran."))
     # `never` coupe réellement la liaison : outil `Agent` retiré au lancement du CLI cerveau et appel refusé par le
     # hook dès l'appel suivant (docs/brain-config.md). Les autres niveaux ne changent que la consigne.
     agents_enabled, agents_pending = _subagents_link_state(delegation, launched_delegation)

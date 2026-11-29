@@ -133,7 +133,7 @@ def test_a_failure_after_the_swap_puts_the_previous_program_back(tmp_path):
         S.install(make_package(tmp_path / "v2", "0.3.0"), t, move=False, progress=quiet(),
                   shortcuts=RecordingShortcuts(), verify_copy=lambda source, target: ["app/jarvis/x.py: taille différente"])
     assert refused.value.code == "installed_copy_damaged"
-    assert refused.value.extra["rolled_back"] is True and "L'ancienne version de JARVIS est remise en place" in str(refused.value)
+    assert refused.value.extra["rolled_back"] is True and "L'ancienne version de Maestro est remise en place" in str(refused.value)
     assert "0.2.0" in (t.target / "app" / "jarvis" / "__init__.py").read_text(encoding="utf-8")
     assert sorted(p.name for p in t.target.parent.iterdir()) == ["Jarvis"]  # ni .previous-*, ni .failed-*, ni état
 
@@ -443,7 +443,7 @@ def test_real_shortcuts_are_written_with_wscript_shell_into_a_simulated_folder(t
     pytest.importorskip("win32com.client")
     link = tmp_path / "Simulated Start Menu" / "JARVIS.lnk"
     S.ShellShortcuts().create(link, target=Path(r"C:\Windows\System32\notepad.exe"), arguments="-B -m jarvis launch",
-                              working_dir=tmp_path, description="Ouvrir JARVIS", icon=Path(r"C:\Windows\System32\notepad.exe"))
+                              working_dir=tmp_path, description="Ouvrir Maestro", icon=Path(r"C:\Windows\System32\notepad.exe"))
     import pythoncom
     import win32com.client
 

@@ -95,9 +95,9 @@ _CALLBACK_SENTENCES = {
     "mcp_plugin_reauthorization_required": "Le service demande une nouvelle autorisation. "
                                            f"Cliquez {_button('Reconnecter')} dans le Control Center.",
     "mcp_vault_unavailable": "Aucun coffre de secrets local : le jeton ne peut pas être conservé sur ce poste.",
-    "core_unreachable": "Le cœur de JARVIS ne répond pas : l’autorisation n’a pas pu être enregistrée.",
-    "core_unconfigured": "Le Control Center ne connaît pas le cœur de JARVIS.",
-    "core_timeout": "Le cœur de JARVIS n’a pas répondu à temps : relisez l’état du plugin dans le Control Center.",
+    "core_unreachable": "Le cœur de Maestro ne répond pas : l’autorisation n’a pas pu être enregistrée.",
+    "core_unconfigured": "Le Control Center ne connaît pas le cœur de Maestro.",
+    "core_timeout": "Le cœur de Maestro n’a pas répondu à temps : relisez l’état du plugin dans le Control Center.",
     "forbidden_host": "Ce retour n’est accepté que sur l’adresse locale du Control Center.",
     "mcp_plugin_invalid": "Le retour d’autorisation est mal formé.",
 }
@@ -283,7 +283,7 @@ class McpPluginRoutes:
         page = (
             '<!doctype html><html lang="fr"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
-            f"<title>JARVIS · {html.escape(title)}</title><style>"
+            f"<title>Maestro · {html.escape(title)}</title><style>"
             ":root{color-scheme:dark;--bg:#05080b;--line:#183343;--text:#d8edf7;--muted:#7190a0;"
             "--ok:#68e0a0;--danger:#ff6577}"
             "body{margin:0;min-height:100vh;display:grid;place-items:center;padding:16px;box-sizing:border-box;"

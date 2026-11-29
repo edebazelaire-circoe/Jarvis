@@ -200,7 +200,7 @@ class AppConfig:
         if audio.sample_rate < 8000 or audio.sample_rate > 96000:
             raise ConfigurationError("Frequence audio hors plage")
         if audio.channels != 1:
-            raise ConfigurationError("Jarvis V1 supporte uniquement l'audio mono")
+            raise ConfigurationError("Maestro V1 supporte uniquement l'audio mono")
 
         board_url = os.getenv("JARVIS_BOARD_URL", str(b.get("url", "http://127.0.0.1:8794")))
         visualizer_url = os.getenv("JARVIS_VISUALIZER_URL", str(v.get("url", "http://127.0.0.1:8790")))

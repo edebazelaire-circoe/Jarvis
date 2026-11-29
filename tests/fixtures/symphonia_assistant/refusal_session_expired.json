@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "status": 410,
+  "code": "maestro_session_expired",
+  "message": "Cette session Maestro a expiré faute de renouvellement.",
+  "details": {"session_id": "mae_4b1f0c9e2d7a4e8b9c3f5a6d7e8f9a0b", "expired_at": "2026-11-27T18:01:00Z"}
+}

@@ -117,7 +117,7 @@ def test_jarvis_submenu_reads_the_beat_and_offers_no_fake_control(tmp_path):
     out = _drive(tmp_path, plans)
     for step in out:
         sub = step["results"]["sub"]
-        assert sub["open"] and sub["subs"] == 1 and sub["head"] == "État de Jarvis", sub
+        assert sub["open"] and sub["subs"] == 1 and sub["head"] == "État de Maestro", sub
         assert [i["id"] for i in sub["items"]] == ["voice", "wake", "agent", "subagents", "voice_settings"]
         by = {i["id"]: i for i in sub["items"]}
         assert by["voice"]["note"] == "Veille · IDLE" and by["voice"]["kind"] == "status"
@@ -132,7 +132,7 @@ def test_jarvis_submenu_reads_the_beat_and_offers_no_fake_control(tmp_path):
         names = " ".join(i["name"].lower() for i in sub["items"])
         for word in ("pause", "réveiller", "endormir", "mettre en veille"):
             assert word not in names, word
-        assert sub["sector"] == "JARVIS — voix : veille · 2 sous-agents"
+        assert sub["sector"] == "Maestro — voix : veille · 2 sous-agents"
         _no_errors(step)
 
 
@@ -163,7 +163,7 @@ def test_an_open_jarvis_submenu_follows_the_beat_then_says_unknown_when_status_i
     assert [i["note"] for i in lost["items"][:3]] == ["état inconnu"] * 3, lost["items"]
     assert [i["tone"] for i in lost["items"][:4]] == ["unknown"] * 4
     assert "Claude" not in json.dumps(lost["items"]) and "LISTEN" not in json.dumps(lost["items"])
-    assert lost["sector"] == "JARVIS — état inconnu, statut illisible"
+    assert lost["sector"] == "Maestro — état inconnu, statut illisible"
     # Le battement de la page, une lecture par seconde environ ; le sous-menu n'en ajoute aucune.
     assert 3 <= r["reads"] <= 6, r["reads"]
     lines = "\n".join(c["text"] for c in step["console"])
@@ -284,3 +284,46 @@ def test_an_unreadable_voice_choice_is_shown_and_one_click_rewrites_it(tmp_path)
     assert "voice_preference_unreadable" in got["before"]["name"]
     assert got["after"]["bodies"] == [{"preference": "sleep"}] and got["after"]["checked"] == "true"
     _no_errors(step)
+
+
+#: Mesure d'une ligne du sous-menu : chaque texte (libellé, note) entier dans sa boîte, ses lignes, son `white-space`.
+ROW = r"""(id=>{const b=document.querySelector('#toolWheel .tw-item[data-tw-item='+id+']');if(!b)return null;
+  const r=b.getBoundingClientRect(),next=b.nextElementSibling&&b.nextElementSibling.classList.contains('tw-item')
+    ?b.nextElementSibling.getBoundingClientRect().top:null;
+  const parts=[...b.querySelectorAll('.tw-text,.tw-note')].map(n=>{const g=document.createRange();g.selectNodeContents(n);
+    const rs=[...g.getClientRects()],cs=getComputedStyle(n);
+    return {text:n.textContent,cut:n.scrollWidth>n.clientWidth+1,ws:cs.whiteSpace,overflow:cs.textOverflow,
+      lines:new Set(rs.map(x=>Math.round(x.top))).size,bottom:Math.max(...rs.map(x=>x.bottom))}});
+  return {top:r.top,bottom:r.bottom,next,parts}})"""
+
+
+def test_the_assistant_agent_row_wraps_and_the_other_rows_keep_their_single_line(tmp_path):
+    """Mode assistant Symphonia (Slice 05 ; revue de la Slice 07) : « Agent : assistant Sym… » à 390 px. La ligne Agent
+    passe à la ligne (jamais « … »), reste dans sa rangée ; Voix et Touche d'éveil gardent leur ligne unique."""
+
+    block = json.loads((Path(__file__).resolve().parents[1] / "fixtures" / "symphonia_assistant"
+                        / "assistant_status_degraded.json").read_text(encoding="utf-8"))
+    lock = {"active": True, "symphonia_origin": "https://symphonia.example.com"}
+    plans = []
+    # Sans nom (avant le premier `ready`) et un nom long réaliste : deux lignes tiennent dans la rangée fixe de la roue
+    # (`layoutSubMenu`, rangées égales) ; un nom de plus de deux lignes la déborderait (limite dite au § 8).
+    for name in (None, "Alfred Pennyworth, majordome"):
+        pa = None if name is None else {"agent_id": "alfred", "display_name": name}
+        seed = {"status": {**ONLINE["status"], "assistant": {**block, "pa": pa}, "assistant_containment": lock}}
+        for (w, h) in ((1440, 900), (390, 844)):
+            plans.append({"width": w, "height": h, "seed": seed, "actions": [
+                *_open("jarvis"), ["eval", "agent", f"{ROW}('agent')", 300], ["eval", "voice", f"{ROW}('voice')", 0],
+                ["eval", "wake", f"{ROW}('wake')", 0], *_shot(f"jarvis-assistant-agent-{w}x{h}-{'named' if name else 'unnamed'}")]})
+    for step in _drive(tmp_path, plans):
+        _no_errors(step)
+        r = step["results"]
+        label, note = r["agent"]["parts"]
+        assert label["text"].startswith("Agent : ") and note["text"] == "inaccessible · mode dégradé"
+        for part in (label, note):
+            assert not part["cut"] and part["ws"] == "normal" and part["overflow"] == "clip", part
+        assert label["lines"] >= 2, label  # le nom tient en entier, sur deux lignes
+        assert max(label["bottom"], note["bottom"]) <= r["agent"]["bottom"] + 1, r["agent"]
+        assert r["agent"]["next"] is None or r["agent"]["bottom"] < r["agent"]["next"]
+        for row in ("voice", "wake"):
+            for part in r[row]["parts"]:
+                assert part["ws"] == "nowrap" and part["overflow"] == "ellipsis" and part["lines"] == 1, (row, part)

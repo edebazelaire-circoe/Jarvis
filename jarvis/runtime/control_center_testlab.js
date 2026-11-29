@@ -147,7 +147,7 @@ const JarvisTestLabCore=(function(){
   const GUIDED_ACTIONS=Object.freeze({
     remain_silent:{label:'Rester silencieux',hint:'Ne dites rien jusqu’à la fin de l’étape, puis confirmez.'},
     say_phrase:{label:'Dire la phrase',hint:'Dites la phrase à voix haute, puis confirmez.'},
-    interrupt:{label:'Interrompre',hint:'Attendez que Jarvis parle, dites la phrase par-dessus, puis confirmez.'},
+    interrupt:{label:'Interrompre',hint:'Attendez que Maestro parle, dites la phrase par-dessus, puis confirmez.'},
     acknowledge:{label:'Confirmer',hint:'Confirmez quand vous l’avez fait.'},
   });
 
@@ -282,7 +282,7 @@ const JarvisTestLabCore=(function(){
       warnings.push({code:'device_contention',label:'Appareils audio occupés',
         detail:`ce profil prend le microphone ou les haut-parleurs, et le détecteur ne les voit pas libres (état : ${contention.state||'inconnu'}).`,
         quote:contention.reason?String(contention.reason):null,
-        fix:'Arrêtez la session vocale de Jarvis (ou l’application qui tient le microphone), puis actualisez.'});
+        fix:'Arrêtez la session vocale de Maestro (ou l’application qui tient le microphone), puis actualisez.'});
     }
     return {allowed:blockers.length===0,blockers,warnings};
   }

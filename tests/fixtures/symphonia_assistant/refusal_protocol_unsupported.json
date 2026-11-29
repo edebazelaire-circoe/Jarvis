@@ -1,0 +1,10 @@
+{
+  "ok": false,
+  "status": 400,
+  "code": "maestro_protocol_unsupported",
+  "message": "Cette version de l'interface Maestro n'est pas prise en charge par ce serveur Symphonia.",
+  "details": {"received": "2", "supported_versions": [1]},
+  "error": "Cette version de l'interface Maestro n'est pas prise en charge par ce serveur Symphonia.",
+  "error_code": "maestro_protocol_unsupported",
+  "recovery_hint": "Mettez Maestro et Symphonia à jour vers la même version du protocole."
+}

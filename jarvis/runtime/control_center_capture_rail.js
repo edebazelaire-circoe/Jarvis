@@ -144,9 +144,9 @@
     invalid_capture:'demande invalide',
     capture_not_found:'capture introuvable',
     capture_association_unavailable:'Session ou Context illisible',
-    capture_service_stopping:'Jarvis s’arrête',
-    core_unavailable:'Jarvis démarre encore',
-    core_unreachable:'Core de Jarvis injoignable',
+    capture_service_stopping:'Maestro s’arrête',
+    core_unavailable:'Maestro démarre encore',
+    core_unreachable:'Core de Maestro injoignable',
     core_unconfigured:'Core non configuré',
     core_timeout:'pas de réponse à temps, issue inconnue',
     client_timeout:'pas de réponse à temps, issue inconnue',
@@ -157,7 +157,7 @@
     capture_gap:'trou dans l’enregistrement',
     capture_invalid_transition:'transition refusée, défaut interne',
     targets_unreadable:'liste des cibles illisible',
-    status_unknown:'état des captures inconnu, Jarvis injoignable',
+    status_unknown:'état des captures inconnu, Maestro injoignable',
   });
   const FFMPEG_HINT='ffmpeg manquant : installez l’extra « capture » ou définissez JARVIS_FFMPEG_EXE';
 
@@ -403,7 +403,7 @@
     const lower=LABEL[control].charAt(0).toLowerCase()+LABEL[control].slice(1);
     if(control===CONTROL.SCREENSHOT){
       if(state===STATE.BUSY)return 'Capture d’écran en cours…';
-      if(state===STATE.UNKNOWN)return 'Capture d’écran : état inconnu, Jarvis injoignable';
+      if(state===STATE.UNKNOWN)return 'Capture d’écran : état inconnu, Maestro injoignable';
       if(state===STATE.DONE)return 'Capture d’écran enregistrée — en prendre une autre';
       if(state===STATE.ERROR)return `Prendre une capture d’écran — dernier essai : ${c.fail&&c.fail.text||'échec'}`;
       return 'Prendre une capture d’écran';
@@ -419,8 +419,8 @@
         ?`Démarrer l’${lower} — précédent ${c.fail.verb} : ${c.fail.text||'cause inconnue'}`
         :`Démarrer l’${lower} — dernier essai : ${c.fail&&c.fail.text||'échec'}`;
       case STATE.UNKNOWN:return c.action
-        ?`${LABEL[control]} : état inconnu, Jarvis injoignable — tenter l’arrêt`
-        :`${LABEL[control]} : état inconnu, Jarvis injoignable`;
+        ?`${LABEL[control]} : état inconnu, Maestro injoignable — tenter l’arrêt`
+        :`${LABEL[control]} : état inconnu, Maestro injoignable`;
       default:return `Démarrer l’${lower}`;
     }
   }

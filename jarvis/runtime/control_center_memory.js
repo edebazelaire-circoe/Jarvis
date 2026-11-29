@@ -345,7 +345,7 @@
       if(n.status==='loading'||n.status==='idle')return busy('Lecture des notes…');
       if(n.status==='error')return errBox(n.error,'reload-notes');
       const derived=!!n.hits,rows=derived?n.hits:n.items;
-      if(!rows.length)return `<p class="mc-empty">${n.q.trim()?'Aucune note ne correspond à cette recherche.':n.level||n.kind||n.retention?'Aucune note avec ces filtres.':'Aucune note en mémoire pour l’instant. Elles apparaissent quand JARVIS retient quelque chose ou qu’un candidat est accepté.'}</p>`;
+      if(!rows.length)return `<p class="mc-empty">${n.q.trim()?'Aucune note ne correspond à cette recherche.':n.level||n.kind||n.retention?'Aucune note avec ces filtres.':'Aucune note en mémoire pour l’instant. Elles apparaissent quand Maestro retient quelque chose ou qu’un candidat est accepté.'}</p>`;
       const body=rows.map(x=>`<tr class="${st.note.id===x.id?'on':''}">
           <td class="c-note"><button type="button" class="mc-notebtn" data-act="note" data-id="${esc(x.id)}"><strong>${esc(x.title||x.id)}</strong><span>${esc(derived?x.snippet:x.excerpt)}</span></button></td>
           <td class="c-lvl">${lvl(x.level)}</td><td class="c-kind"><span class="mc-ellip">${esc(label(KINDS,x.kind))}</span></td>
@@ -375,7 +375,7 @@
       const n=st.notes;
       return `<section class="set-panel mc-card" aria-labelledby="mcNotesTitle">
         <div class="mc-cardhead"><span class="set-medallion mc-medal">${icon('doc')}</span><div><h3 id="mcNotesTitle">Notes mémoire</h3>
-          <p>${n.hits?'<span class="set-badge mc-chip derived">Dérivé</span> Résultats de l’index lexical ; ouvrir une note affiche son contenu canonique.':'<span class="set-badge set-badge-ok mc-chip canon">Canonique</span> Notes Markdown retenues par JARVIS.'}</p></div><span></span></div>
+          <p>${n.hits?'<span class="set-badge mc-chip derived">Dérivé</span> Résultats de l’index lexical ; ouvrir une note affiche son contenu canonique.':'<span class="set-badge set-badge-ok mc-chip canon">Canonique</span> Notes Markdown retenues par Maestro.'}</p></div><span></span></div>
         <form class="mc-filters" data-form="notes" role="search" aria-label="Rechercher et filtrer les notes">
           <label class="mc-search">${icon('search')}<span class="sr">Rechercher une note</span><input id="mcQuery" type="search" value="${esc(n.q)}" placeholder="Rechercher une note…" autocomplete="off"></label>
           <label><span class="sr">Niveau</span><span class="set-select mc-selectwrap"><select class="mc-select" id="mcLevel" data-filter>${opt(LEVELS,n.level,'Tous les niveaux')}</select></span></label>
@@ -437,7 +437,7 @@
     function recallForm(compact){
       const r=st.recall;
       return `<form class="mc-recallform" data-form="recall"><label for="mcRecallQ">Phrase à tester</label>
-        <input class="set-input mc-input" id="mcRecallQ" type="text" value="${esc(r.q)}" placeholder="Ce que vous diriez à JARVIS" autocomplete="off">
+        <input class="set-input mc-input" id="mcRecallQ" type="text" value="${esc(r.q)}" placeholder="Ce que vous diriez à Maestro" autocomplete="off">
         <button type="submit" class="set-btn set-btn-sm set-btn-primary mc-btn primary"${r.status==='loading'?' disabled':''}>${icon('play')}Tester</button>
         ${compact?'':`<label class="mc-check" style="grid-column:1/-1">Souvenirs au plus <input class="set-input mc-input" id="mcRecallMax" type="number" min="1" max="10" value="${esc(r.max)}" style="width:72px;height:32px"></label>`}</form>`;
     }
@@ -461,7 +461,7 @@
     function recallCard(full){
       return `<section class="set-panel mc-card" aria-labelledby="mcRecallTitle">
         <div class="mc-cardhead"><span class="set-medallion mc-medal">${icon('bars')}</span><div><h3 id="mcRecallTitle">Test de rappel</h3>
-          <p>Ce que JARVIS retrouverait pour une phrase. Rien n’est écrit ni injecté.</p></div><span></span></div>
+          <p>Ce que Maestro retrouverait pour une phrase. Rien n’est écrit ni injecté.</p></div><span></span></div>
         ${recallForm(!full)}${recallResults(full)}</section>`;
     }
 

@@ -163,7 +163,7 @@ Block `voice_lifecycle` at the root of `runtime/control-center-settings.json` (n
   (`voice.lifecycle.start_refused_off`); while running, `voice_lifecycle.run_until_released` returns on the launcher's
   stop request **or** on `off`, and the `finally` closes the session and the microphone (`voice.close()`,
   `voice.lifecycle.released` with `reason`). This also works without the launcher (development).
-- **Quit** (« Quitter JARVIS »): Control Center, Voice, then Core receive their stop request
+- **Quit** (« Quitter Maestro »): Control Center, Voice, then Core receive their stop request
   (`JARVIS_STOP_REQUEST_FILE`; Voice reads it since this Slice), 15 s grace, then `terminate`; each Job Object is
   closed, which ends Remotion, MCP servers and CLI children; ports are freed with their process.
 

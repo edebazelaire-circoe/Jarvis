@@ -7170,7 +7170,7 @@ try{
       ?`<div class="hint">Un bloc précédent est conservé sous ${stored.archived.map(esc).join(', ')} dans <code>runtime/control-center-settings.json</code> : rien n’a été détruit.</div>`:'';
     if(!stored.unreadable)return kept;
     const version=stored.version===null?'inconnu':String(stored.version);
-    return `<div class="notice warn"><strong>Réglages écrits par une version plus récente de Jarvis (schéma ${esc(version)})</strong>
+    return `<div class="notice warn"><strong>Réglages écrits par une version plus récente de Maestro (schéma ${esc(version)})</strong>
       <div class="hint">Cette version n’écrit que le schéma ${esc(String(BH.SETTINGS_SCHEMA_VERSION))} et ne sait pas les lire : elle ne les applique pas et n’en devine rien — Bare Hands utilise ses valeurs d’usine. Le bloc est intact ; le prochain enregistrement le rangera sous une clé d’archive au lieu de l’écraser.</div></div>${kept}`;
   }
 
@@ -7411,7 +7411,7 @@ try{
       const title=document.createElement('p');title.className='sc-wtitle';
       title.textContent='Fenêtre d’entraînement';
       const body=document.createElement('div');body.className='sc-summary';
-      body.textContent='Une vraie fenêtre JARVIS, qui ne sera jamais enregistrée '
+      body.textContent='Une vraie fenêtre Maestro, qui ne sera jamais enregistrée '
         +'dans votre scène. Ses bords et ses coins se saisissent comme les vrais.';
       node.appendChild(head);node.appendChild(title);node.appendChild(body);
       layer.appendChild(node);
@@ -9013,7 +9013,7 @@ try{
      croire à une panne ou à un geste de l'utilisateur sur l'interrupteur. */
   const DISABLE_NOTICE=Object.freeze({
     mouse_takeover:Object.freeze({title:'Souris reprise — Bare Hands éteint',
-      sub:'Pour revenir : Sélection › Bare Hands dans la roue d’outils, ou demandez-le à Jarvis.'}),
+      sub:'Pour revenir : Sélection › Bare Hands dans la roue d’outils, ou demandez-le à Maestro.'}),
   });
   /* Posée le temps du seul `controller.disable()` synchrone qui émet
      `disabled` ; jamais lue ailleurs. */

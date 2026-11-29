@@ -1,0 +1,13 @@
+{
+  "mode": "symphonia",
+  "connection": "degraded",
+  "reason": "symphonia_unreachable",
+  "message": "Symphonia est injoignable. Je réessaie automatiquement.",
+  "since": "2026-11-27T18:05:00Z",
+  "next_attempt_at": "2026-11-27T18:05:08Z",
+  "attempts": 4,
+  "symphonia_origin": "https://symphonia.example.com",
+  "session_id": null,
+  "pa": {"agent_id": "alfred", "display_name": "Alfred"},
+  "protocol_version": 1
+}

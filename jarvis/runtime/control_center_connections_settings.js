@@ -68,7 +68,7 @@
   function card(state,provider,view){
     const status=providerStatus(state,provider),id=slug(provider.id),busy=view.busy?' disabled':'';
     const keys=status.keys.length
-      ?`<fieldset class="conn-keys"><legend>${status.keys.length>1?'Clé utilisée par JARVIS — choisissez-en une':'Clé enregistrée'}</legend>
+      ?`<fieldset class="conn-keys"><legend>${status.keys.length>1?'Clé utilisée par Maestro — choisissez-en une':'Clé enregistrée'}</legend>
           <ul class="conn-key-list">${status.keys.map(k=>keyRow(provider,k,view)).join('')}</ul></fieldset>`
       :'';
     return `<article class="conn-card" id="${cardId(provider.id)}" data-conn-provider="${esc(provider.id)}" aria-labelledby="${cardId(provider.id)}_title">
@@ -226,7 +226,7 @@
       const provider=radio.dataset.bindProvider,id=radio.dataset.bindId;
       const key=(state.credentials||[]).find(c=>c.id===id);
       const next=await write('bind',ROUTES.bind,{provider,id},{pending:`Activation de « ${key?key.name:id} »…`,
-        done:()=>`« ${key?key.name:id} » est maintenant la clé ${labelOf(provider)} utilisée par JARVIS.`,failed:'Clé active inchangée :'});
+        done:()=>`« ${key?key.name:id} » est maintenant la clé ${labelOf(provider)} utilisée par Maestro.`,failed:'Clé active inchangée :'});
       if(!next||!alive())return;
       render(`[data-bind-id="${CSS.escape(id)}"]`);
     }

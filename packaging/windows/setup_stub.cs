@@ -28,9 +28,9 @@ using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyTitle("JARVIS Setup")]
+[assembly: System.Reflection.AssemblyTitle("Maestro Setup")]
 [assembly: System.Reflection.AssemblyCompany("CIRCOE")]
-[assembly: System.Reflection.AssemblyProduct("JARVIS Presentation Edition")]
+[assembly: System.Reflection.AssemblyProduct("Maestro Presentation Edition")]
 
 namespace Circoe.Jarvis.Setup
 {
@@ -283,8 +283,8 @@ namespace Circoe.Jarvis.Setup
                 Log("ÉCHEC " + exc);
                 // Avant Python, rien n'a touché au dossier de JARVIS (extraction à côté, dans un dossier de travail).
                 Result = new Outcome { Ok = false, Detail = exc.GetType().Name + ": " + exc.Message,
-                                       Message = pythonStarted ? "L'installation s'est interrompue. Relancez-la : elle reprend ou répare JARVIS si besoin."
-                                                               : "L'installation a échoué avant de toucher au dossier de JARVIS : rien n'y a été modifié." };
+                                       Message = pythonStarted ? "L'installation s'est interrompue. Relancez-la : elle reprend ou répare Maestro si besoin."
+                                                               : "L'installation a échoué avant de toucher au dossier de Maestro : rien n'y a été modifié." };
             }
             finally
             {
@@ -297,7 +297,7 @@ namespace Circoe.Jarvis.Setup
         static Outcome ReadResult(string path)
         {
             if (!File.Exists(path))
-                return new Outcome { Ok = false, Message = "L'installation s'est arrêtée sans rendre son issue. Relancez-la : elle reprend ou répare JARVIS si besoin." };
+                return new Outcome { Ok = false, Message = "L'installation s'est arrêtée sans rendre son issue. Relancez-la : elle reprend ou répare Maestro si besoin." };
             var row = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(path, Encoding.UTF8));
             Func<string, string> text = key => { object v; return row.TryGetValue(key, out v) && v != null ? v.ToString() : null; };
             object ok;
@@ -322,18 +322,18 @@ namespace Circoe.Jarvis.Setup
         public SetupForm(Options options)
         {
             this.options = options;
-            Text = "Installation de JARVIS";
+            Text = "Installation de Maestro";
             Font = new Font("Segoe UI", 10f);
             FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; MinimizeBox = true;
             StartPosition = FormStartPosition.CenterScreen; ClientSize = new Size(560, 300); BackColor = Color.White;
-            title.Text = "JARVIS — Presentation Edition"; title.Font = new Font("Segoe UI Semibold", 15f);
+            title.Text = "Maestro — Presentation Edition"; title.Font = new Font("Segoe UI Semibold", 15f);
             title.SetBounds(28, 22, 500, 34);
-            body.Text = "JARVIS s'installe pour vous seul, sans droits d'administrateur, dans :\n" + options.Target
+            body.Text = "Maestro s'installe pour vous seul, sans droits d'administrateur, dans :\n" + options.Target
                         + "\n\nVos présentations et vos réglages restent dans votre profil Windows : une mise à jour ou une réparation ne les touche pas.";
             body.SetBounds(28, 64, 504, 120);
             status.SetBounds(28, 190, 504, 24); status.ForeColor = Color.FromArgb(70, 70, 70);
             bar.SetBounds(28, 218, 504, 10); bar.Style = ProgressBarStyle.Marquee; bar.Visible = false;
-            openAfter.Text = "Ouvrir JARVIS maintenant"; openAfter.Checked = true; openAfter.Visible = false; openAfter.SetBounds(28, 214, 300, 26);
+            openAfter.Text = "Ouvrir Maestro maintenant"; openAfter.Checked = true; openAfter.Visible = false; openAfter.SetBounds(28, 214, 300, 26);
             primary.Text = "Installer"; primary.SetBounds(412, 252, 120, 32);
             secondary.Text = "Annuler"; secondary.SetBounds(284, 252, 120, 32);
             primary.Click += delegate { if (finished) Finish(); else Begin(); };
@@ -360,8 +360,8 @@ namespace Circoe.Jarvis.Setup
             var r = installer.Result;
             if (r != null && r.Ok)
             {
-                title.Text = r.Mode == "update" ? "JARVIS est à jour" : r.Mode == "repair" ? "JARVIS est réparé" : "JARVIS est installé";
-                body.Text = "Ouvrez JARVIS depuis le menu Démarrer ou le Bureau. Au premier lancement, JARVIS vous guide pour relier Claude et préparer le moteur de rendu des vidéos.";
+                title.Text = r.Mode == "update" ? "Maestro est à jour" : r.Mode == "repair" ? "Maestro est réparé" : "Maestro est installé";
+                body.Text = "Ouvrez Maestro depuis le menu Démarrer ou le Bureau. Au premier lancement, Maestro vous guide pour relier Claude et préparer le moteur de rendu des vidéos.";
                 status.Text = "Terminé en " + seconds + " s."; openAfter.Visible = true; primary.Text = "Terminer";
                 options.Target = r.Target ?? options.Target;
             }
@@ -370,7 +370,7 @@ namespace Circoe.Jarvis.Setup
                 title.Text = "L'installation n'a pas abouti";
                 // Le message de `product_setup` dit lui-même ce qui est vrai après coup (ancienne version remise en place,
                 // rien d'installé, ou retour arrière impossible) : aucune phrase ajoutée ici (revue m9).
-                body.Text = r != null && r.Message != null ? r.Message : "L'installation s'est arrêtée sans rendre son issue. Relancez-la : elle reprend ou répare JARVIS si besoin.";
+                body.Text = r != null && r.Message != null ? r.Message : "L'installation s'est arrêtée sans rendre son issue. Relancez-la : elle reprend ou répare Maestro si besoin.";
                 status.Text = r != null && r.Detail != null ? "Détail : " + (r.Detail.Length > 160 ? r.Detail.Substring(0, 160) + "…" : r.Detail) : "";
                 primary.Text = "Fermer";
             }
@@ -382,7 +382,7 @@ namespace Circoe.Jarvis.Setup
             if (openAfter.Visible && openAfter.Checked)
             {
                 try { Installer.LaunchJarvis(options.Target); }
-                catch (Exception exc) { MessageBox.Show(this, "JARVIS n'a pas pu être ouvert : " + exc.Message, "JARVIS", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+                catch (Exception exc) { MessageBox.Show(this, "Maestro n'a pas pu être ouvert : " + exc.Message, "Maestro", MessageBoxButtons.OK, MessageBoxIcon.Error); }
             }
             Close();
         }
@@ -399,7 +399,7 @@ namespace Circoe.Jarvis.Setup
             try { options = Options.Parse(args); }
             catch (ArgumentException exc)
             {
-                if (!Options.WantsSilent(args)) { MessageBox.Show(exc.Message, "JARVIS", MessageBoxButtons.OK, MessageBoxIcon.Error); return 2; }
+                if (!Options.WantsSilent(args)) { MessageBox.Show(exc.Message, "Maestro", MessageBoxButtons.OK, MessageBoxIcon.Error); return 2; }
                 // Silencieux (déploiement, CI) : jamais de boîte qui bloquerait sans personne pour la fermer (QA runtime m3).
                 Refuse(Options.LogFileOf(args), "argument refusé : " + exc.Message);
                 return 2;
@@ -413,7 +413,7 @@ namespace Circoe.Jarvis.Setup
                 {
                     // Installé, mais l'ouverture peut échouer : dit et journalisé, jamais un plantage muet (revue m8).
                     try { Installer.LaunchJarvis(installer.Result.Target ?? options.Target); }
-                    catch (Exception exc) { Refuse(options.LogFile, "JARVIS est installé mais n'a pas pu être ouvert : " + exc.GetType().Name + ": " + exc.Message); return 3; }
+                    catch (Exception exc) { Refuse(options.LogFile, "Maestro est installé mais n'a pas pu être ouvert : " + exc.GetType().Name + ": " + exc.Message); return 3; }
                 }
                 return ok ? 0 : 1;
             }

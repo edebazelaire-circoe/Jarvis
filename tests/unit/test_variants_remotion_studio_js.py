@@ -388,5 +388,5 @@ def test_a_product_edition_without_developer_mode_says_the_engine_sentence_never
     script = ("globalThis.JarvisProductEdition={developerSurfacesShown:()=>false};"
               f"const D=require({DOOR_JS});process.stdout.write(JSON.stringify(D.doorModel({json.dumps(base)})));")
     blocked = node(script)["button"]["blocked"]
-    assert blocked.startswith("Le moteur vidéo de Jarvis n’est pas prêt (non installé) : demandez à Jarvis de l’installer ou de le réparer")
+    assert blocked.startswith("Le moteur vidéo de Maestro n’est pas prêt (non installé) : demandez à Maestro de l’installer ou de le réparer")
     assert "MCP" not in blocked and "Plugins externes" not in blocked

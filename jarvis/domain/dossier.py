@@ -398,7 +398,7 @@ def ranger_markdown(item: SceneObject, *, stored_at: datetime, origin: str) -> s
     """Le contenu de la représentation, une fois, en Markdown ; la provenance en pied (lisible, puis machine)."""
 
     lines = [ranger_body(item)] if ranger_body(item) else []
-    who = "par Jarvis" if origin == "brain" else "par vous"
+    who = "par Maestro" if origin == "brain" else "par vous"
     lines += ["---", f"Rangé depuis le Board le {stored_at.astimezone().strftime('%d/%m/%Y à %H:%M')}, {who}.",
               f"<!-- jarvis:dossier object_id={item.object_id} kind={item.kind.value} category={item.category} "
               f"origin={origin} stored_at={stored_at.isoformat()} -->", ""]

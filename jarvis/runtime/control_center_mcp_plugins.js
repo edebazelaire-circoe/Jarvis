@@ -66,7 +66,7 @@ const JarvisMcpPluginsCore=(function(){
   /* Codes stables (`plugins.md` §8.2, relais `mcp_plugin_routes.py`, client).
      Titre court (carte, toast) + recours. */
   const ERRORS=Object.freeze({
-    core_unreachable:{title:'Cœur de JARVIS injoignable',hint:'Le Control Center ne joint pas Core. Vérifiez qu’il tourne, puis réessayez. L’onglet Exposition interne reste utilisable.'},
+    core_unreachable:{title:'Cœur de Maestro injoignable',hint:'Le Control Center ne joint pas Core. Vérifiez qu’il tourne, puis réessayez. L’onglet Exposition interne reste utilisable.'},
     core_unconfigured:{title:'Core non configuré',hint:'Ce Control Center a démarré sans connaître Core : les plugins ne sont pas gérables d’ici.'},
     core_timeout:{title:'Core n’a pas répondu à temps',hint:'L’issue de l’action est inconnue : la liste est relue. Réessayez si rien n’a changé.'},
     forbidden_origin:{title:'Requête refusée par la garde locale',hint:'Seule la page locale du Control Center peut gérer les plugins.'},
@@ -78,9 +78,9 @@ const JarvisMcpPluginsCore=(function(){
     mcp_plugin_invalid:{title:'Valeur refusée',hint:'Un champ est invalide : nom trop long, en-tête interdit, valeur vide, trop longue ou sur plusieurs lignes.'},
     mcp_plugin_store_unreadable:{title:'Registre des plugins illisible',hint:'Une ligne du registre est endommagée. Lisez mcp.plugin.store_failed dans runtime/trace.jsonl.'},
     mcp_plugin_store_failed:{title:'Registre des plugins indisponible',hint:'SQLite a refusé l’opération. Lisez la trace de Core, puis réessayez.'},
-    mcp_plugin_internal_error:{title:'Erreur interne de JARVIS',hint:'La connexion a échoué sur un défaut local, pas sur le serveur distant. Lisez mcp.plugin.owner_crashed dans la trace, puis réessayez.'},
+    mcp_plugin_internal_error:{title:'Erreur interne de Maestro',hint:'La connexion a échoué sur un défaut local, pas sur le serveur distant. Lisez mcp.plugin.owner_crashed dans la trace, puis réessayez.'},
     mcp_endpoint_invalid:{title:'Adresse invalide',hint:'Donnez une URL https complète, sans identifiants ni fragment, par exemple https://exemple.com/mcp.'},
-    mcp_endpoint_forbidden:{title:'Adresse interdite',hint:'Elle vise le réseau local ou une adresse privée : JARVIS ne s’y connecte pas.'},
+    mcp_endpoint_forbidden:{title:'Adresse interdite',hint:'Elle vise le réseau local ou une adresse privée : Maestro ne s’y connecte pas.'},
     mcp_vault_unavailable:{title:'Coffre de secrets indisponible',hint:'Ce poste n’a pas de coffre local : ni jeton ni autorisation OAuth ne peuvent y être conservés.'},
     mcp_connector_unavailable:{title:'Connexion aux plugins indisponible',hint:'Core a démarré sans connecteur MCP distant. Redémarrez Core.'},
     mcp_plugin_disabled:{title:'Plugin désactivé',hint:'Activez-le avant de le connecter.'},
@@ -91,7 +91,7 @@ const JarvisMcpPluginsCore=(function(){
     mcp_oauth_denied:{title:'Autorisation refusée',hint:'Elle a été refusée sur la page du service. Reconnectez si c’était une erreur.'},
     mcp_oauth_timeout:{title:'Autorisation non reçue',hint:'Le service n’a rien renvoyé en 5 min. Relancez l’autorisation.'},
     mcp_transport_unsupported:{title:'Transport non pris en charge',hint:'Ce serveur ne parle pas MCP en Streamable HTTP ; l’ancien SSE n’est pas pris en charge.'},
-    mcp_remote_unreachable:{title:'Serveur injoignable',hint:'Vérifiez l’adresse et le réseau. JARVIS réessaie seul tant que le plugin est activé.'},
+    mcp_remote_unreachable:{title:'Serveur injoignable',hint:'Vérifiez l’adresse et le réseau. Maestro réessaie seul tant que le plugin est activé.'},
     mcp_remote_tls:{title:'Certificat refusé',hint:'Le certificat TLS du serveur n’est pas valide.'},
     mcp_remote_protocol:{title:'Réponse MCP illisible',hint:'Le serveur répond, mais pas en MCP valide.'},
     mcp_response_too_large:{title:'Réponse trop volumineuse',hint:'Le serveur a dépassé la taille de réponse permise.'},
@@ -396,7 +396,7 @@ const JarvisMcpPluginsCore=(function(){
     if(!plugins.length&&adding)return html+'<p class="hint">Aucun plugin pour l’instant.</p>';
     if(!plugins.length){
       return html+'<div class="mcpp-empty"><p class="mcpp-empty-t">Aucun plugin externe pour l’instant.</p>'
-        +'<p>Un plugin est un serveur MCP distant ajouté par son adresse. Une fois connecté et activé, ses outils rejoignent ceux que le brain découvre ; JARVIS garde son autorisation, jamais le modèle.</p>'
+        +'<p>Un plugin est un serveur MCP distant ajouté par son adresse. Une fois connecté et activé, ses outils rejoignent ceux que le brain découvre ; Maestro garde son autorisation, jamais le modèle.</p>'
         +'<button type="button" class="action primary" id="mcpp-add-empty" data-act="add">Ajouter un plugin</button></div>';
     }
     return html+`<ul class="mcpp-grid" aria-label="Plugins externes">${plugins.map(p=>cardHtml(p,{busy:busy[p.plugin_id]||null,
@@ -409,7 +409,7 @@ const JarvisMcpPluginsCore=(function(){
     const disabled=busy?' disabled':'';
     return '<form class="mcpp-add" id="mcppAddForm" novalidate aria-labelledby="mcppAddTitle">'
       +'<h3 class="mcpp-h3" id="mcppAddTitle" tabindex="-1">Ajouter un plugin</h3>'
-      +'<p class="hint">L’adresse du serveur MCP (Streamable HTTP). JARVIS l’enregistre, s’y connecte, puis suit ce qu’il demande : rien, une autorisation OAuth dans un nouvel onglet, ou un jeton.</p>'
+      +'<p class="hint">L’adresse du serveur MCP (Streamable HTTP). Maestro l’enregistre, s’y connecte, puis suit ce qu’il demande : rien, une autorisation OAuth dans un nouvel onglet, ou un jeton.</p>'
       +'<div class="mcpp-fields"><div class="field"><label for="mcppEndpoint">Adresse du serveur</label>'
       +`<input type="url" id="mcppEndpoint" name="endpoint" required inputmode="url" autocomplete="url" spellcheck="false" placeholder="https://exemple.com/mcp" value="${esc(endpoint)}"${error?' aria-invalid="true" aria-describedby="mcppAddError"':''}${disabled}></div>`
       +'<div class="field"><label for="mcppName">Nom affiché <span class="mcpp-opt">facultatif</span></label>'
@@ -814,7 +814,7 @@ if(typeof module!=='undefined'&&module.exports)module.exports=JarvisMcpPluginsCo
     try{window.open(url,'_blank','noopener,noreferrer')}
     catch(error){log('warn','mcp.plugins.window_open_failed',{plugin_id:id,error:String(error&&error.name)})}
     log('info','mcp.plugins.authorizing',{plugin_id:id});
-    announce(`Autorisation de ${nameOf(id)} ouverte dans un nouvel onglet. JARVIS attend le retour, 5 minutes au plus.`);
+    announce(`Autorisation de ${nameOf(id)} ouverte dans un nouvel onglet. Maestro attend le retour, 5 minutes au plus.`);
     render();
     schedulePoll(id);
   }
@@ -882,7 +882,7 @@ if(typeof module!=='undefined'&&module.exports)module.exports=JarvisMcpPluginsCo
     if(!plugin)return;
     if(plugin.auth_strategy!=='none'&&typeof confirmDialog==='function'&&!await confirmDialog({
       title:`Déconnecter ${nameOf(id)} ?`,
-      lines:['La connexion est fermée et son accès (jeton, autorisation) est oublié par JARVIS.',
+      lines:['La connexion est fermée et son accès (jeton, autorisation) est oublié par Maestro.',
         'Le plugin reste dans la liste ; il faudra l’autoriser de nouveau pour le reconnecter.'],
       confirmLabel:'Déconnecter'}))return;
     endWait(id);
@@ -903,7 +903,7 @@ if(typeof module!=='undefined'&&module.exports)module.exports=JarvisMcpPluginsCo
     const name=nameOf(id);
     const ok=typeof confirmDialog==='function'?await confirmDialog({
       title:`Supprimer ${name} ?`,
-      lines:['Le plugin, sa connexion et son accès sont effacés de JARVIS.','Ses outils disparaissent du brain. Pour le retrouver, il faudra l’ajouter de nouveau.'],
+      lines:['Le plugin, sa connexion et son accès sont effacés de Maestro.','Ses outils disparaissent du brain. Pour le retrouver, il faudra l’ajouter de nouveau.'],
       confirmLabel:'Supprimer',danger:true}):false;
     if(!ok)return;
     endWait(id);

@@ -138,7 +138,7 @@ async def test_full_interactive_flow_registers_with_pkce_state_resource_and_scop
     assert (issuer, iss_supported) == (AS, True)
     registration, = authority.registrations
     assert registration["grant_types"] == ["authorization_code"]  # Q2: the AS lists no refresh_token
-    assert registration["token_endpoint_auth_method"] == "none" and registration["client_name"] == "Jarvis"
+    assert registration["token_endpoint_auth_method"] == "none" and registration["client_name"] == "Maestro"
     assert registration["redirect_uris"] == [REDIRECT]
     form, = authority.token_forms
     assert form["grant_type"] == "authorization_code" and form["code"] == "the-code" and form["code_verifier"]

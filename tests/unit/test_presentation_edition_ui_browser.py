@@ -353,7 +353,7 @@ def test_an_empty_presentation_board_says_why_when_the_edition_is_unread(tmp_pat
     step = _drive(tmp_path, [{"width": 1440, "height": 900, "seed": seed, "actions": actions}], "presentation")[0]
     r = step["results"]
     assert r["down"]["visible"] and r["down"]["retry"] and r["down"]["alert"], r["down"]
-    assert "Jarvis ne répond pas" in r["down"]["text"] and "core_unreachable" in r["down"]["text"]
+    assert "Maestro ne répond pas" in r["down"]["text"] and "core_unreachable" in r["down"]["text"]
     assert r["down"]["steps"] == 0, "nothing is offered for creation before Core answers"
     assert r["back"]["visible"] and r["back"]["steps"] == 4 and not r["back"]["retry"], r["back"]
 

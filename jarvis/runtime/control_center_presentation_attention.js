@@ -626,7 +626,7 @@
       }
       const note=doc.createElement('p');
       note.className='pa-note';
-      note.textContent='Jarvis ne le dira pas de lui-même : demandez-lui ce qu’il a trouvé.';
+      note.textContent='Maestro ne le dira pas de lui-même : demandez-lui ce qu’il a trouvé.';
       card.body.appendChild(note);
     }
 

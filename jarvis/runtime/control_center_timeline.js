@@ -239,7 +239,7 @@ const JarvisTimelineCore=(function(){
   /* ------------------------------------------------------------------ lanes */
   const LANES=Object.freeze([
     Object.freeze({id:'user',label:'Utilisateur',empty:'Aucune parole utilisateur admise.'}),
-    Object.freeze({id:'mouth',label:'Jarvis · voix',empty:'Aucune parole de Jarvis enregistrée. Architectures directes (simple, front_brain, duplex) : pas encore de lane voix.'}),
+    Object.freeze({id:'mouth',label:'Maestro · voix',empty:'Aucune parole de Maestro enregistrée. Architectures directes (simple, front_brain, duplex) : pas encore de lane voix.'}),
     Object.freeze({id:'brain',label:'Brain',empty:'Aucune activité du Brain.'}),
     /* `optional` : la lane n'existe sur l'axe que si la conversation a au moins une entrée Tool Brain. Une
        conversation sans Tool Brain garde exactement ses quatre lanes (mêmes largeurs, mêmes colonnes). */
@@ -288,7 +288,7 @@ const JarvisTimelineCore=(function(){
   const TYPE_LABELS=Object.freeze({
     'user.transcript.accepted':'Parole utilisateur','brain.turn.accepted':'Tour accepté','brain.turn.failed':'Tour en échec',
     'brain.message.published':'Message du Brain','brain.speech.requested':'Parole demandée','brain.ui_intent.published':'Intention d’interface','brain.work.started':'Travail du Brain',
-    'mouth.speech.queued':'Parole en file','mouth.speech.held':'Parole retenue pour le cerveau','mouth.speech.started':'Parole de Jarvis','mouth.reflex.started':'Réflexe',
+    'mouth.speech.queued':'Parole en file','mouth.speech.held':'Parole retenue pour le cerveau','mouth.speech.started':'Parole de Maestro','mouth.reflex.started':'Réflexe',
     'mouth.floor.taken':'L’utilisateur prend la parole (file gelée)','mouth.floor.released':'File dégelée',
     'subagent.started':'Sous-agent','tool.call.started':'Appel d’outil','system.failure':'Échec système',
     'system.mode.changed':'Mode présentation','system.attention.raised':'Point à vérifier levé',
@@ -297,7 +297,7 @@ const JarvisTimelineCore=(function(){
     'system.presentation_studio.scene_reloaded':'Scène rechargée',
     'system.presentation_studio.variant_changed':'Variante de présentation',
     'system.presentation_studio.playback_changed':'Lecture de présentation',
-    'system.presentation_studio.presenter_changed':'Présentateur Jarvis',
+    'system.presentation_studio.presenter_changed':'Présentateur Maestro',
     'tool_brain.wake.requested':'Réveil','tool_brain.snapshot.captured':'État capturé','tool_brain.decision.made':'Décision',
     'tool_brain.inspect.requested':'Lecture ciblée','tool_brain.action.queued':'Action',
     'tool_brain.action.rescheduled':'Action reportée','tool_brain.action.started':'Exécution démarrée',
@@ -1473,7 +1473,7 @@ const JarvisTimelineCore=(function(){
     if(!feed.conversationId){
       if(c.error)return {tone:'bad',title:c.error.title,body:[c.error.message,c.error.hint].filter(Boolean).join(' · ')};
       if(c.loading||!c.loadedAt)return {tone:'busy',title:'Chargement des conversations…',body:''};
-      return {tone:'muted',title:'Aucune conversation enregistrée',body:'Parlez à Jarvis : chaque tour, parole, travail du Brain et sous-agent apparaît ici en direct, sur un même axe de temps.'};
+      return {tone:'muted',title:'Aucune conversation enregistrée',body:'Parlez à Maestro : chaque tour, parole, travail du Brain et sous-agent apparaît ici en direct, sur un même axe de temps.'};
     }
     if(total===0){
       if(!feed.hydrated){
@@ -1495,7 +1495,7 @@ const JarvisTimelineCore=(function(){
     completion_basis:'Fin constatée par',release_after_quiescence_ms:'Libérée après silence',
     live_pause_count:'Pauses entre phrases',live_pause_max_ms:'Pause la plus longue',live_pauses_ms:'Pauses (ms)',
     revalidated_as:'Redite par la parole',while:'Pendant',
-    action_id:'Action',decision_id:'Décision',intent_id:'Intention de Jarvis',owner:'Propriétaire de l’écran',fallback:'Repli',
+    action_id:'Action',decision_id:'Décision',intent_id:'Intention de Maestro',owner:'Propriétaire de l’écran',fallback:'Repli',
     actions:'Actions proposées',rejected:'Actions refusées'});
   /* Sur un évènement du Tool Brain, `status` est l'état de l'action ou de la décision, pas celui d'un fournisseur. */
   const TOOL_BRAIN_LABELS=Object.freeze({status:'Statut'});
@@ -1655,7 +1655,7 @@ const JarvisTimelineCore=(function(){
     if(Array.from(text).length>SEARCH_MAX_CHARS)return `${SEARCH_MAX_CHARS} caractères au plus.`;
     return null;
   }
-  const ACTOR_LABELS=Object.freeze({user:'Utilisateur',mouth:'Jarvis · voix',brain:'Brain',subagent:'Sous-agent',tool:'Outil',system:'Système'});
+  const ACTOR_LABELS=Object.freeze({user:'Utilisateur',mouth:'Maestro · voix',brain:'Brain',subagent:'Sous-agent',tool:'Outil',system:'Système'});
   const MATCHED_LABELS=Object.freeze({content:'texte',event_type:'type',actor:'acteur'});
   /* Extrait surligné : `marks` sont des positions en points de code (Python),
      donc découpées sur `Array.from`, jamais sur les unités UTF-16. */
@@ -2297,7 +2297,7 @@ if(typeof module!=='undefined'&&module.exports)module.exports=JarvisTimelineCore
     }else if(kind==='transcript'){
       el.drawerBody.innerHTML=`<div class="tl-prow"><fieldset class="tl-seg"><legend>Mode de transcription</legend><label><input type="radio" name="tlTxMode" value="plain"${S.transcript.mode!=='detailed'?' checked':''}><span>Simple</span></label><label><input type="radio" name="tlTxMode" value="detailed"${S.transcript.mode==='detailed'?' checked':''}><span>Détaillé</span></label></fieldset>
         <button type="button" class="action small" data-tl-tx-download>Télécharger .txt</button></div>
-        <p class="hint">Rendue par Core à partir des seuls Conversation Events : la même que celle d’un export ré-importé avec le même fuseau. Heures locales (${T.escapeHtml(T.offsetLabel(T.localOffsetMinutes()))}), comme la chronologie. Parole de Jarvis = texte envoyé à la lecture.</p>
+        <p class="hint">Rendue par Core à partir des seuls Conversation Events : la même que celle d’un export ré-importé avec le même fuseau. Heures locales (${T.escapeHtml(T.offsetLabel(T.localOffsetMinutes()))}), comme la chronologie. Parole de Maestro = texte envoyé à la lecture.</p>
         <div id="tlPanelState"></div><pre class="tl-tx" id="tlTxText" tabindex="0" aria-label="Texte de la transcription" hidden></pre>`;
     }else{
       el.drawerBody.innerHTML=`<p class="hint">Événements canoniques tels que stockés dans Core, une ligne JSON chacun, entre une ligne d’en-tête et une ligne finale de contrôle. Ré-importables hors ligne (<code>read_export</code>).</p>

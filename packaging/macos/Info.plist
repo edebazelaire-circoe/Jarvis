@@ -7,9 +7,9 @@
   <key>CFBundleIdentifier</key>
   <string>com.circoe.jarvis</string>
   <key>CFBundleName</key>
-  <string>Jarvis</string>
+  <string>Maestro</string>
   <key>CFBundleDisplayName</key>
-  <string>Jarvis</string>
+  <string>Maestro</string>
   <key>CFBundleExecutable</key>
   <string>jarvis-launcher</string>
   <key>CFBundlePackageType</key>
@@ -25,8 +25,8 @@
   <key>NSHighResolutionCapable</key>
   <true/>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Jarvis écoute votre voix pour vous répondre et préparer vos présentations.</string>
+  <string>Maestro écoute votre voix pour vous répondre et préparer vos présentations.</string>
   <key>NSAppleEventsUsageDescription</key>
-  <string>Jarvis ouvre le Control Center dans votre navigateur.</string>
+  <string>Maestro ouvre le Control Center dans votre navigateur.</string>
 </dict>
 </plist>

@@ -128,7 +128,7 @@
         +(langField?'<p class="perso-hint" id="persoLanguageHint">Fixée, la langue évite qu’un bruit soit transcrit dans une autre.</p>':'')
         +`<p class="perso-meta"><span>Pile en service : <strong>${esc(stack.label)}</strong></span>${UI.appliesBadge('next_voice_start')}</p>`;
     }
-    return UI.panel({id:'persoCard_voice',title:'Voix',description:'Le timbre de JARVIS et la langue de vos échanges.',icon:svg('voice'),tone:'blue',
+    return UI.panel({id:'persoCard_voice',title:'Voix',description:'Le timbre de Maestro et la langue de vos échanges.',icon:svg('voice'),tone:'blue',
       body:body+statusLine('voice')});
   }
   /* Texte d'un cran : le libellé du serveur ; en « Hériter », le cran médian affiché dit « Hériter : aucune consigne ». */
@@ -159,7 +159,7 @@
       +UI.textarea({id:'persoInstructions',value:String(custom.value||''),maxLength:max,rows:3,labelledBy:'persoInstructions-label',describedBy:'persoInstructionsHint',
         placeholder:'Ex. : adoptez un style plus technique quand je parle de développement. Donnez des exemples concrets. Évitez les réponses trop longues.'})
       +`<p class="perso-hint" id="persoInstructionsHint">Appliquées sans redémarrage. « Hériter » n’ajoute aucune consigne.</p></div>`;
-    return UI.panel({id:'persoCard_persona',title:'Personnalité',description:'Le style de communication de JARVIS.',icon:svg('persona'),tone:'violet',
+    return UI.panel({id:'persoCard_persona',title:'Personnalité',description:'Le style de communication de Maestro.',icon:svg('persona'),tone:'violet',
       body:body+statusLine('persona')});
   }
   function presetsCard(){
@@ -186,7 +186,7 @@
     const body=(master?`<div class="set-rows perso-master">${UI.row({id:'persoAgendaEnabled',label:master.label,hint:master.help,icon:svg('bell'),
         control:UI.toggle({id:'persoAgendaSwitch',checked:enabled,labelledBy:'persoAgendaEnabled-label',describedBy:'persoAgendaEnabled-hint',stateText:{on:'Activés',off:'Coupés'},data:{'perso-agenda-switch':'1'}})})}</div>`:'')
       +`<div class="set-rows perso-agenda"${enabled?'':' data-off'}>${fields.filter(f=>f.type!=='boolean').map(f=>agendaRow(f,block[f.key],!enabled)).join('')}</div>`;
-    return UI.panel({id:'persoCard_proactive',title:'Proactivité & rappels',description:'Ce que JARVIS vous dit de lui-même.',icon:svg('proactive'),tone:'blue',
+    return UI.panel({id:'persoCard_proactive',title:'Proactivité & rappels',description:'Ce que Maestro vous dit de lui-même.',icon:svg('proactive'),tone:'blue',
       body:body+statusLine('proactive')});
   }
   function detailSections(){

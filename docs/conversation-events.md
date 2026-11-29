@@ -1722,8 +1722,8 @@ model writes or rewrites a line; the same events always give the same bytes
 (times in UTC, fixed French number format, no locale, no clock).
 
 - **Basis**: `reconstruct_conversation`. *Plain* mode (`mode=plain`, default)
-  keeps public items only: `Utilisateur` (user transcript), `Jarvis` (mouth
-  speech span), `Jarvis (réflexe)` (public reflex), `Brain` (published
+  keeps public items only: `Utilisateur` (user transcript), `Maestro` (mouth
+  speech span), `Maestro (réflexe)` (public reflex), `Brain` (published
   message). *Detailed* mode (`mode=detailed`) adds diagnostic items, marked
   `--`: turn accepted (with `source`), speech requested (its text), Brain work,
   sub-agent and tool spans with status and duration (sub-agent type, model,
@@ -1772,14 +1772,14 @@ Sample (plain, from the rollout gate):
 Transcription de conversation · 38b2ad0d-15d6-4bb7-9162-0a1361eaff89
 Projection déterministe des Conversation Events (contrat v1) ; aucune ligne n'est écrite par un modèle.
 Mode : simple · heures UTC · 23 événements lus
-Parole de Jarvis : texte envoyé à la lecture ; une parole coupée n'indique que la durée entendue.
+Parole de Maestro : texte envoyé à la lecture ; une parole coupée n'indique que la durée entendue.
 
 — 2026-09-16 —
 [22:34:33.585] Utilisateur : Prépare mon dossier de vol pour Lisbonne.
-[22:34:33.604] Jarvis [interrompu après 400 ms entendues] : Je regarde tous les vols de la semaine vers Lisbonne.
+[22:34:33.604] Maestro [interrompu après 400 ms entendues] : Je regarde tous les vols de la semaine vers Lisbonne.
 [22:34:33.650] Utilisateur : Seulement le vol de Paul, s'il te plaît.
 [22:34:33.660] Brain : Le vol de Paul pour Lisbonne part lundi à 9 heures.
-[22:34:33.664] Jarvis : Le vol de Paul pour Lisbonne part lundi à 9 heures.
+[22:34:33.664] Maestro : Le vol de Paul pour Lisbonne part lundi à 9 heures.
 [22:34:33.686] Utilisateur : Et réserve l'hôtel aussi.
 [22:34:34.360] Utilisateur : Question pendant la panne : le vol est-il confirmé ?
 ```

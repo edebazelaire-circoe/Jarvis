@@ -36,16 +36,16 @@
        `support` (V1.2 Slice 06, `docs/settings/support-mode.md`) : une catégorie `developer` que le mode support de
        l'édition produit montre de nouveau (`options.support`), sans le mode développeur complet. */
     {id:'agents_models',label:'Architecture & Agents',description:'Architecture des cerveaux, délégation et modèles des sous-agents.',surface:'developer',support:true,
-      page:Object.freeze({lead:'Configurez l’architecture de JARVIS et ses sous-agents spécialisés pour orchestrer chaque tâche.'})},
+      page:Object.freeze({lead:'Configurez l’architecture de Maestro et ses sous-agents spécialisés pour orchestrer chaque tâche.'})},
     {id:'memory_knowledge',label:'Mémoire & Connaissances',description:'Mémoire, rappel et bases de connaissances.',
-      product:Object.freeze({label:'Mémoire',description:'Ce que Jarvis retient de vos projets et les sources qu’il consulte.',order:30}),
-      page:Object.freeze({lead:'Configurez la mémoire de JARVIS, les sources de connaissances et l’accès des agents à ces informations.'})},
+      product:Object.freeze({label:'Mémoire',description:'Ce que Maestro retient de vos projets et les sources qu’il consulte.',order:30}),
+      page:Object.freeze({lead:'Configurez la mémoire de Maestro, les sources de connaissances et l’accès des agents à ces informations.'})},
     {id:'interface_interactions',label:'Interface & Interactions',description:'Interface, modes d’interaction, entrées et sorties.',
-      product:Object.freeze({label:'Raccourcis clavier',description:'Les touches qui pilotent Jarvis sans la souris.',order:40,icon:'keyboard'})},
+      product:Object.freeze({label:'Raccourcis clavier',description:'Les touches qui pilotent Maestro sans la souris.',order:40,icon:'keyboard'})},
     {id:'connections',label:'Plugins & MCP',description:'Extensions, outils externes et connecteurs.',
-      product:Object.freeze({label:'Connexions',description:'Comptes et services que Jarvis peut utiliser.',order:20})},
+      product:Object.freeze({label:'Connexions',description:'Comptes et services que Maestro peut utiliser.',order:20})},
     {id:'advanced_diagnostics',label:'Avancé & Diagnostics',description:'Paramètres avancés, journaux et outils de diagnostic.',surface:'developer',support:true,
-      notice:'Outils d’opérateur : architecture, prompts, runtime, état constaté et essais de JARVIS. Les réglages du quotidien sont dans les autres catégories.'},
+      notice:'Outils d’opérateur : architecture, prompts, runtime, état constaté et essais de Maestro. Les réglages du quotidien sont dans les autres catégories.'},
   ]);
   const CATEGORY_IDS=Object.freeze(CATEGORIES.map(c=>c.id));
 

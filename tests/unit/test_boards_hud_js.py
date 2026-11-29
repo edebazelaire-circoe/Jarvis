@@ -1106,7 +1106,7 @@ def test_presentation_status_line_per_state(tmp_path):
     """, name="presence-states")
 
     expected = {
-        "listening": ("listening", True, "Écoute la salle", "Séance PRESENTATION : Jarvis écoute la salle."),
+        "listening": ("listening", True, "Écoute la salle", "Séance PRESENTATION : Maestro écoute la salle."),
         "deaf": ("deaf", True, "Sourd à la salle", "presentation_transcription_unavailable"),
         "refused": ("refused", True, "Refusé par la voix", "presentation_architecture_unsupported"),
         "entry_failed": ("entry_failed", True, "Entrée échouée", "OSError"),

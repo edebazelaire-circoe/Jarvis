@@ -33,7 +33,7 @@
   const KIND_STATES=Object.freeze({available:'available',soon:'soon',unknown:'unknown'});
   /* Ce que dit un type indisponible : une capacité à venir, jamais une erreur (D01). */
   const SOON_TAG='Bientôt disponible';
-  const SOON_SAID=label=>`${label} : bientôt disponible. Cette édition de Jarvis crée des Boards Présentation.`;
+  const SOON_SAID=label=>`${label} : bientôt disponible. Cette édition de Maestro crée des Boards Présentation.`;
 
   const isObject=value=>!!value&&typeof value==='object'&&!Array.isArray(value);
   const text=value=>value===undefined||value===null?'':String(value);

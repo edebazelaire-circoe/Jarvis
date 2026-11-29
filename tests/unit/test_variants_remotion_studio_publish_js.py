@@ -39,7 +39,7 @@ def test_a_workspace_of_another_scene_is_not_publishable_here_and_an_unknown_bas
     assert m["publish"]["offered"] is False and "sur la scène 2, pas publié : à publier depuis cette scène-là" in m["status"]["text"]
     earlier = {**STOPPED_WITH_EDITS, "work_copy": {**STOPPED_WITH_EDITS["work_copy"], "base": {"prefab_id": "presentation-studio.p1.s1", "version": 3}}}
     e = model(studio=earlier)
-    assert e["publish"]["offered"] is True and "Jarvis vérifiera avant de publier" in e["status"]["text"]
+    assert e["publish"]["offered"] is True and "Maestro vérifiera avant de publier" in e["status"]["text"]
     assert model(studio=STOPPED_WITH_EDITS, run=True)["publish"]["offered"] is False, "not during a run"
 
 

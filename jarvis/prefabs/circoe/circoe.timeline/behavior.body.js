@@ -185,7 +185,7 @@ function buildEvent() {
     try {
       jarvis.emit('event_open', {day_id: n.day.id, event_id: n.ev.id});
     } catch (_error) {
-      say('Jarvis a refusé l’action.');
+      say('Maestro a refusé l’action.');
     }
   });
   return n;
@@ -306,7 +306,7 @@ jarvis.on('update', render);
 jarvis.on('event_result', function (result) {
   if (!result || result.outcome === 'applied') return;
   if (result.outcome === 'recorded') say('Ouverture demandée.');
-  else say(result.outcome === 'failed' ? 'Jarvis est injoignable : action non enregistrée.' : 'Jarvis a refusé l’action.');
+  else say(result.outcome === 'failed' ? 'Maestro est injoignable : action non enregistrée.' : 'Maestro a refusé l’action.');
 });
 jarvis.on('teardown', function () {
   if (clockTimer !== null) clearInterval(clockTimer);

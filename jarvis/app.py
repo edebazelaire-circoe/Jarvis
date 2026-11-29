@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="jarvis", description="Jarvis local assistant")
+    parser = argparse.ArgumentParser(prog="jarvis", description="Maestro local assistant")
     parser.add_argument("--config", help="Path to legacy jarvis.toml")
     sub = parser.add_subparsers(dest="command")
     run = sub.add_parser("run", help="Run legacy push-to-talk fallback")
@@ -40,10 +40,14 @@ def _parser() -> argparse.ArgumentParser:
     health = sub.add_parser("health", help="Print legacy component health")
     health.add_argument("--skip-audio", action="store_true")
     sub.add_parser("reindex", help="Rebuild the disposable Markdown search index")
-    sub.add_parser("core", help="Run persistent v0.2 Core daemon")
-    sub.add_parser("voice", help="Run v0.2 wake-word + Realtime Voice client")
-    sub.add_parser("control-center", help="Run Jarvis visualizer + Control Center + local Claude agent")
-    sub.add_parser("launch", help="Start the installed product (Core, Control Center, Voice) and open its page")
+    for name, help_text in (("core", "Run persistent v0.2 Core daemon"),
+                            ("voice", "Run v0.2 wake-word + Realtime Voice client"),
+                            ("control-center", "Run Maestro visualizer + Control Center + local Claude agent")):
+        _add_mode_arguments(sub.add_parser(name, help=help_text))
+    launch = sub.add_parser("launch", help="Start Maestro (Core, Control Center, Voice) once and open its page; "
+                                           "installed product, or a development checkout in Symphonia assistant mode")
+    _add_mode_arguments(launch)
+    launch.add_argument("--state-file", help="Also publish launcher.json at this path (Symphonia Desktop)")
     # Installer / lire les modèles openWakeWord (jarvis-wake-word, Issue 002) :
     # action explicite de l'utilisateur, jamais lancée par Voice.
     wake_word = sub.add_parser("wake-word", help="Install or check the openWakeWord models (explicit, with network)")
@@ -113,6 +117,37 @@ def _parser() -> argparse.ArgumentParser:
 
     add_owner_voice_parser(sub)
     return parser
+
+
+def _add_mode_arguments(parser: argparse.ArgumentParser) -> None:
+    """`--mode` / `--symphonia-url` (`docs/symphonia-assistant-mode.md` § 1) : lus par le résolveur unique.
+
+    Jamais d'identifiant ici : le lien de connexion arrive par l'environnement ou un fichier (§ 2)."""
+
+    from jarvis.domain.symphonia_assistant import CLI_MODE_LOCAL, CLI_MODE_SYMPHONIA
+
+    parser.add_argument("--mode", choices=(CLI_MODE_LOCAL, CLI_MODE_SYMPHONIA), default=None,
+                        help="local (default: Maestro's own brain) or symphonia-assistant (the Symphonia Personal "
+                             "Assistant is the main brain)")
+    parser.add_argument("--symphonia-url", dest="symphonia_url", default=None,
+                        help="Symphonia origin, http(s)://host[:port] (http only to this machine)")
+
+
+def _apply_cli_assistant_mode(args) -> None:
+    """Porter `--mode` / `--symphonia-url` dans l'environnement du processus, avant toute composition.
+
+    Chaque lecteur (composition du cerveau de Core, Voix, Control Center) relit le mode par le même résolveur
+    (`resolve_assistant_mode`) dans `os.environ` ; ses enfants (MCP, CLI) héritent du même fait. Sans option, rien
+    n'est touché : l'environnement (ou le défaut local) décide. Un refus lève `AssistantModeError` → `main` écrit
+    `Jarvis: …` et sort en 2.
+    """
+
+    cli_mode, cli_url = getattr(args, "mode", None), getattr(args, "symphonia_url", None)
+    if cli_mode is None and cli_url is None:
+        return
+    from jarvis.domain.symphonia_assistant import resolve_assistant_mode
+
+    os.environ.update(resolve_assistant_mode(cli_mode=cli_mode, cli_url=cli_url, environ=os.environ).to_environment())
 
 
 def _barehands_replay(args) -> int:
@@ -268,7 +303,7 @@ async def _run_voice(config: AppConfig, *, no_preflight: bool) -> int:
     await runtime.state.initialize()
     voice = VoiceRuntime(recorder=runtime.recorder, transcriber=runtime.transcriber, orchestrator=runtime.orchestrator, logger=runtime.logger)
     ptt = PTTKeyListener(config.runtime.ptt_key, on_press=voice.press, on_release=voice.release)
-    print(f"Jarvis PTT fallback prêt. Maintenez {config.runtime.ptt_key.upper()} pour parler.")
+    print(f"Maestro PTT fallback prêt. Maintenez {config.runtime.ptt_key.upper()} pour parler.")
     try:
         await ptt.run()
     except (KeyboardInterrupt, asyncio.CancelledError):
@@ -465,13 +500,31 @@ def _brain_backend_from_env():
     `jarvis/core` : c'est ici, au composition root, qu'il est assemblé puis
     passé en paramètre, exactement comme l'agenda et Drive.
 
-    Il vise la route agent-agnostique `POST /api/agent/ask` : le choix
-    Claude/Codex reste une affaire du Control Center. Si celui-ci n'est pas
-    lancé, le backend rend un échec prononçable plutôt qu'une exception.
+    Le mode est lu par le résolveur unique (`resolve_assistant_mode`,
+    `docs/symphonia-assistant-mode.md` § 1) ; l'option `--mode` du lanceur pose
+    les mêmes variables. Rien de posé = mode local : le backend vise la route
+    agent-agnostique `POST /api/agent/ask`, le choix Claude/Codex reste une
+    affaire du Control Center, et un Control Center absent donne un échec
+    prononçable plutôt qu'une exception.
+
+    Mode assistant Symphonia : le PA de la personne occupe l'emplacement
+    (`SymphoniaPersonalAssistantBrainBackend`). Une configuration refusée lève
+    `AssistantModeError` (Core ne démarre pas, sortie 2) : jamais de retour
+    silencieux au cerveau local.
     """
-    from jarvis.adapters.control_center_brain import ControlCenterBrainBackend
+    from jarvis.domain.symphonia_assistant import resolve_assistant_mode
 
     timeout = os.getenv("JARVIS_BRAIN_TIMEOUT_S") or os.getenv("JARVIS_CLAUDE_TIMEOUT_S") or "600"
+    mode = resolve_assistant_mode(environ=os.environ)
+    if mode.is_symphonia:
+        from jarvis.adapters.symphonia_brain import SymphoniaPersonalAssistantBrainBackend
+        from jarvis.data_root import resolve_runtime_root
+
+        # Boîte de dépôt du lien (`<racine runtime>/symphonia-login-link`) : même racine que `V2Settings.load()`.
+        return SymphoniaPersonalAssistantBrainBackend(config=mode, runtime_root=resolve_runtime_root(),
+                                                      environ=os.environ, timeout_s=float(timeout))
+    from jarvis.adapters.control_center_brain import ControlCenterBrainBackend
+
     return ControlCenterBrainBackend(base_url=_control_center_url(), timeout_s=float(timeout))
 
 
@@ -913,6 +966,13 @@ async def _run_core_v2() -> int:
     from jarvis.data_root import installation_diagnostics
     settings = _adopt_legacy_data_root(V2Settings.load())
     product_edition = process_edition()
+    # Cerveau principal (mode local ou assistant Symphonia) : résolu avant tout effet de bord, pour qu'un mode refusé
+    # (`AssistantModeError`, sortie 2) n'écrive ni jeton ni journal de démarrage.
+    brain_backend = _brain_backend_from_env()
+    # Même résolveur, même environnement que `_brain_backend_from_env` : le serveur de Core refuse la route Back Brain
+    # en mode assistant (docs/symphonia-assistant-mode.md § 3).
+    from jarvis.domain.symphonia_assistant import resolve_assistant_mode
+    assistant_mode = resolve_assistant_mode(environ=os.environ)
     # Racines de ce démarrage, sans chemin absolu (docs/local-data.md › Diagnostics) : journal et `/v1/health`.
     installation = installation_diagnostics(settings.data_root, settings.runtime_root)
     # Runtimes privés du paquet (docs/windows-packaging.md) : présence et versions, sans hachage ni chemin absolu.
@@ -950,7 +1010,6 @@ async def _run_core_v2() -> int:
         workers["memory_maintenance"] = MemoryMaintenanceWorker(settings.data_root / "memory", memory.store, consolidation)
     # Le journal runtime sert de puits de diagnostic à Core : sans lui, l'éviction
     # d'un abonné saturé du bus resterait invisible en production (Décision 25).
-    brain_backend = _brain_backend_from_env()
     openai_key = creds.secret_for(_control_settings(settings.runtime_root), "openai")
     live_closer = (OpenAILiveSidebandCloser(aiohttp_live_sideband_connector(openai_key))
                    if openai_key else None)
@@ -964,20 +1023,32 @@ async def _run_core_v2() -> int:
     # Plugins MCP (Slice 03) : connecteur injecté, import gardé (extra `mcp` absent ⇒ None).
     mcp_loopback = _mcp_allow_loopback_http()
     core = JarvisCoreApplication(data_root=settings.data_root, timezone=settings.timezone, calendar_backend=_calendar_backend_from_env(), drive_backend=_drive_backend_from_env(), brain_backend=brain_backend, notification_delivery=delivery, workers=workers, diagnostics=RuntimeJournal(settings.runtime_root), live_sideband_closer=live_closer, live_provider_max_session_s=PROVIDER_MAX_SESSION_SECONDS, scene_restart_grace_s=scene_grace_s, file_change_notifier_factory=FileChangeNotifier, scene_capture_store=FileSceneCaptureStore(settings.runtime_root / SCENE_CAPTURE_DIR), sealer=default_sealer(), connector=_mcp_connector(mcp_loopback, RuntimeJournal(settings.runtime_root)), mcp_allow_loopback_http=mcp_loopback, memory=memory, local_capability_runner=_local_capability_runner(), local_capability_store=_local_capability_store(settings.data_root), remotion=_remotion_factory(), remotion_studio_runner=_remotion_studio_runner(settings.data_root), remotion_studio_idle_s=_remotion_studio_idle_s(), remotion_render_runner=_remotion_render_runner(settings.data_root), upstream_fetcher=_upstream_fetcher(), upstream_engine=_upstream_engine(), remotion_import_owners=lambda: _remotion_import_owners(settings.runtime_root), agenda_settings=lambda: load_agenda_settings(_control_settings(settings.runtime_root)), **_audio_recording_from_env(settings.runtime_root), **_brain_availability_from_env(), product_edition=product_edition, connectors_needing_authorization=frozenset(_GOOGLE_AUTHORIZATION_REQUIRED))
+    # Mode assistant Symphonia (docs/symphonia-assistant-mode.md §§ 4, 8) : deux capacités optionnelles du backend,
+    # sondées comme `next_notices`. La connexion s'établit au démarrage de Core ; son état est le bloc `assistant`
+    # de `/v1/health`. Le backend du Control Center n'en a aucune : `/v1/health` y dit `{"mode": "local"}`.
+    assistant_status = getattr(brain_backend, "assistant_status", None)
+    assistant_status = assistant_status if callable(assistant_status) else None
+    start_brain_connection = getattr(brain_backend, "start_connection", None)
     server = LocalProtocolServer(core, host=settings.core_host, port=settings.core_port, token=token,
-                                 installation=installation)
+                                 installation=installation, assistant_status=assistant_status,
+                                 assistant_mode=assistant_mode)
     # Tool Brain (handoff jarvis-tool-brain-ui-orchestrator, Slice 5) : `JARVIS_TOOL_BRAIN=shadow` l'observe et
     # l'enregistre sans rien exécuter ; `off` (défaut) ne construit rien. Le cerveau principal n'est pas touché.
     from jarvis.runtime.tool_brain_wiring import build_tool_brain
     tool_brain = build_tool_brain(core, control_settings=lambda: _control_settings(settings.runtime_root), cwd=ROOT,
                                   runtime_root=settings.runtime_root, diagnostics=RuntimeJournal(settings.runtime_root))
     _announce_calendar_backend(core, settings.runtime_root)
-    RuntimeJournal(settings.runtime_root).emit("brain.backend", "Cerveau relié à l'agent du Control Center", data={"url": brain_backend.base_url})
+    RuntimeJournal(settings.runtime_root).emit(
+        "brain.backend", "Cerveau relié à l'agent du Control Center" if assistant_status is None
+        else "Cerveau relié à l'Assistant personnel de Symphonia", data={"url": brain_backend.base_url})
     try:
-        await core.start(); await server.start()
+        await core.start()
+        if callable(start_brain_connection):
+            await start_brain_connection()
+        await server.start()
         if tool_brain is not None:
             tool_brain[0].start(); tool_brain[1].start()
-        print(f"Jarvis Core v0.2 ready on http://{settings.core_host}:{settings.core_port}")
+        print(f"Maestro Core v0.2 ready on http://{settings.core_host}:{settings.core_port}")
         # Lancé par le lanceur du produit : « Quitter JARVIS » demande l'arrêt par fichier, et Core sort par ce
         # `finally` (docs/product-install.md › Launcher). Sans la variable : attente comme avant.
         from jarvis.runtime.stop_request import run_until_stop_requested, stop_request_path
@@ -1214,8 +1285,8 @@ async def _run_voice_v2() -> int:
             level="warning" if unreadable else "info",
             data={"code": voice_lifecycle.VOICE_PREFERENCE_UNREADABLE if unreadable else voice_lifecycle.VOICE_OFF,
                   "problem": problem})
-        print("Choix de voix illisible : Voice ne démarre pas (rallumez la voix dans JARVIS)." if unreadable
-              else "Voix coupée dans JARVIS (Réglages ou roue JARVIS) : Voice ne démarre pas.")
+        print("Choix de voix illisible : Voice ne démarre pas (rallumez la voix dans Maestro)." if unreadable
+              else "Voix coupée dans Maestro (Réglages ou roue Maestro) : Voice ne démarre pas.")
         return 0
     from jarvis.runtime.prompt_overrides import prompt_override_document
     prompt_overrides = prompt_override_document(overrides)
@@ -1223,6 +1294,11 @@ async def _run_voice_v2() -> int:
     # JARVIS_VOICE_ARCH. Laissée vide, la variable puis `default_voice_arch()`
     # décident, exactement comme avant que le réglage n'existe.
     arch_override = str(overrides.get("voice_arch") or "").strip()
+    # Mode assistant Symphonia (`docs/symphonia-assistant-mode.md` § 3) : un seul cerveau répond, le PA par Core. La
+    # composition ci-dessous est forcée en `continuous_brain` sans délégation (`resolve_voice_composition`), quel que
+    # soit le choix enregistré ou `JARVIS_VOICE_ARCH` ; le mode est relu ici par le même résolveur, pour le dire.
+    from jarvis.runtime.assistant_containment import CONTAINED_VOICE_ARCH, VOICE_STACK_REFUSED, process_assistant_mode
+    assistant_mode = process_assistant_mode()
     try:
         composition = resolve_voice_composition(overrides)
         direct_conversation = composition.direct_conversation
@@ -1241,6 +1317,33 @@ async def _run_voice_v2() -> int:
             "Choisissez-la de nouveau dans Réglages › Avancé & diagnostic › Architecture & compatibilité, puis relancez Voice."
         ) from exc
     arch_source = "settings" if arch_override else ("env" if os.getenv("JARVIS_VOICE_ARCH", "").strip() else "default")
+    if assistant_mode.is_symphonia:
+        if direct_conversation or voice_arch is not VoiceArchitecture.CONTINUOUS_BRAIN:
+            # Invariant de `resolve_voice_composition` : jamais atteint ; dit plutôt que de laisser un modèle local répondre.
+            raise RuntimeError("Mode assistant Symphonia : la voix doit tourner en continuous_brain ; composition "
+                               f"refusée ({voice_arch.value}).")
+        arch_source = "assistant_mode"
+        RuntimeJournal(settings.runtime_root).emit(
+            "voice.assistant_mode.contained",
+            "Mode assistant Symphonia : voix en continuous_brain, chaque tour complet part à Core (aucun outil, "
+            "aucune délégation, aucune passerelle vers l'agent local)",
+            data={"arch": CONTAINED_VOICE_ARCH, "stored_arch": arch_override or None,
+                  "stored_architecture": "voice_architecture" in overrides,
+                  "env_arch": os.getenv("JARVIS_VOICE_ARCH", "").strip() or None,
+                  "symphonia_origin": assistant_mode.symphonia_origin})
+        if composition.stack_id == voice_stack.GEMINI_LIVE.id:
+            # Le refus du mode continu (Décision 21), dit AVANT d'ouvrir quoi que ce soit et sans la porte de sortie
+            # « legacy », qui n'existe pas dans ce mode.
+            RuntimeJournal(settings.runtime_root).emit(
+                "voice.assistant_mode.stack_refused", "Gemini Live refusée en mode assistant Symphonia",
+                level="error", data={"code": VOICE_STACK_REFUSED, "stack": composition.stack_id})
+            switch_bus.mark_pending_restart_failed(code=VOICE_STACK_REFUSED)
+            raise RuntimeError(
+                "Mode assistant Symphonia : la voix exige la pile OpenAI Realtime (Gemini Live ne sait pas "
+                "interrompre sa sortie audio, elle parlerait par-dessus l'assistant). Choisissez OpenAI Realtime "
+                "(pile de compatibilité) dans Réglages › Avancé & Diagnostics › Architecture & compatibilité, puis "
+                f"relancez Voice. [{VOICE_STACK_REFUSED}]"
+            )
     if not settings.token_file.exists():
         switch_bus.mark_pending_restart_failed(code="core_token_missing")
         raise RuntimeError("Core session token is missing; start `jarvis core` first")
@@ -1675,7 +1778,7 @@ async def _run_voice_v2() -> int:
     key = manual_key.upper()
     spoken = "Hey Jarvis" if any(isinstance(b, OwnStreamWakeWordBackend) for b in voice_wake_backends) else "Jarvis"
     wake_hint = f"Dites '{spoken}' ou appuyez sur {key}" if voice_wake_backends else f"Appuyez sur {key}"
-    banner = f"Jarvis Voice v0.2 en arrière-plan · {stack.label} · voix {realtime_voice}"
+    banner = f"Maestro Voice v0.2 en arrière-plan · {stack.label} · voix {realtime_voice}"
     journal.emit(
         "voice.stack",
         f"Pile vocale : {stack.label}",
@@ -1702,7 +1805,7 @@ async def _run_voice_v2() -> int:
     )
     if auto_turn:
         print(f"{banner}. {wake_hint} pour parler; "
-              f"JARVIS répond dès que vous vous taisez. {key} de nouveau pour interrompre.")
+              f"Maestro répond dès que vous vous taisez. {key} de nouveau pour interrompre.")
     else:
         print(f"{banner}. {wake_hint} pour activer, puis à nouveau pour envoyer.")
     conversation_events.start()
@@ -1760,7 +1863,7 @@ async def _run_control_center_v2() -> int:
     if visualizer_enabled:
         visualizer_port = int(os.getenv("JARVIS_VISUALIZER_PORT", "8790"))
         config = {
-            "name": "JARVIS",
+            "name": "MAESTRO",
             "badge": "MVP",
             "face": "board",
             "port": visualizer_port,
@@ -1890,7 +1993,26 @@ async def _run_control_center_v2() -> int:
         journal=journal,
     )
 
+    # Mode assistant Symphonia (`docs/symphonia-assistant-mode.md` §§ 3 et 8) : résolu une fois ici, par le résolveur
+    # unique. Le bloc `assistant` de `/api/status` est relu de Core `/v1/health`, sa propre connexion, jamais recalculé.
+    from jarvis.runtime.assistant_containment import process_assistant_mode
+    from jarvis.runtime.assistant_status import AssistantStatusView
+    from jarvis.runtime.core_forwarder import CoreLoopbackTransport
+
+    assistant_mode = process_assistant_mode()
+    assistant_status = AssistantStatusView(
+        assistant_mode,
+        CoreLoopbackTransport(host=settings.core_host, port=settings.core_port, token_file=settings.token_file),
+        journal=journal,
+    )
+    journal.emit("ui.assistant_mode", "Mode assistant Symphonia : agent local fermé, choix du cerveau verrouillé"
+                 if assistant_mode.is_symphonia else "Mode local : cerveau de Jarvis",
+                 data={"mode": assistant_mode.mode.value, "source": assistant_mode.source,
+                       "symphonia_origin": assistant_mode.symphonia_origin})
+
     control = ControlCenter(
+        assistant=assistant_mode,
+        assistant_status=assistant_status,
         global_context_dir=global_context_root(settings.data_root),
         boards_dir=Path(settings.data_root).expanduser().resolve() / BOARDS_DIR,
         sessions=CoreSessionTransport(host=settings.core_host, port=settings.core_port,
@@ -1941,7 +2063,7 @@ async def _run_control_center_v2() -> int:
     )
     await control.start(port=ui_port)
     url = f"http://127.0.0.1:{ui_port}/"
-    print(f"Jarvis Control Center ready on {url}")
+    print(f"Maestro Control Center ready on {url}")
     if visualizer is not None:
         journal.emit("ui.visualizer", "ai-visualizer launched", data={"url": visualizer_url, "pid": visualizer.pid})
     else:
@@ -2229,9 +2351,12 @@ async def _amain(argv: list[str] | None = None) -> int:
         from jarvis.runtime.product_launcher import main as launch_main
 
         # Appel direct (bloquant) : rien d'autre ne tourne sur cette boucle, et Ctrl+C arrive au lanceur, qui arrête ses enfants.
-        return launch_main()
+        # Le mode (`--mode`, `--symphonia-url`) est résolu PAR le lanceur : un refus y sort en 2 avec sa ligne
+        # `jarvis-launch: <code>: <message>` (contrat Desktop, `docs/symphonia-assistant-mode.md` § 9).
+        return launch_main(cli_mode=args.mode, cli_url=args.symphonia_url, state_file=args.state_file)
     load_project_environment()
     command = args.command or "health"
+    _apply_cli_assistant_mode(args)
     _arm_crash_capture(command)
     if command == "core": return await _run_core_v2()
     if command == "voice": return await _run_voice_v2()

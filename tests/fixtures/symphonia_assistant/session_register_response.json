@@ -1,0 +1,26 @@
+{
+  "ok": true,
+  "protocol_version": 1,
+  "session": {
+    "session_id": "mae_4b1f0c9e2d7a4e8b9c3f5a6d7e8f9a0b",
+    "interface": "maestro",
+    "state": "live",
+    "lease_seconds": 60,
+    "lease_expires_at": "2026-11-27T18:01:00Z",
+    "created_at": "2026-11-27T18:00:00Z",
+    "capabilities": ["calendar_list"],
+    "refused_capabilities": [
+      {
+        "name": "calendar_create",
+        "code": "maestro_capability_side_effect_refused",
+        "message": "Seules les capacités en lecture sont acceptées dans cette version."
+      }
+    ],
+    "replaced_session_id": null
+  },
+  "assistant": {
+    "agent_id": "alfred",
+    "display_name": "Alfred",
+    "maestro_module": "enabled"
+  }
+}

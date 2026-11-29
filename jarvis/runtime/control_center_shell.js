@@ -37,7 +37,9 @@
   const CONTROL_HOSTS=Object.freeze([
     Object.freeze({selector:'.dock',zone:'top-left'}),
     Object.freeze({selector:'#bgPills',zone:'bottom-centre'}),
-    Object.freeze({selector:'.live-banner',zone:'top-right'}),
+    Object.freeze({selector:'#liveBanner',zone:'top-right'}),
+    /* Mode assistant Symphonia : connexion au PA (même classe `.live-banner`, même rang 35). */
+    Object.freeze({selector:'#assistantBanner',zone:'top-right'}),
     Object.freeze({selector:'#panel',zone:'right'}),
     Object.freeze({selector:'#chatPanel',zone:'right'}),
     Object.freeze({selector:'#barehandsHud',zone:'left-edge'}),
@@ -57,8 +59,8 @@
     'top-left':'lanceur global : Conversation, Agents, Errors, « Plus d’outils » (Réglages y est replié, refonte S04)',
     /* Depuis le 2026-10-29 : la puce GPT-Live, et sous elle les indicateurs d'enregistrement (REC, audio) tant qu'une capture est
        ouverte, à gauche des bandes ouvertes (`--shell-rails-open-w`). Vide au repos. */
-    'top-right':'puce GPT-Live tant qu’une session est ouverte, indicateurs d’enregistrement (REC, audio) tant qu’une capture est ouverte ; vide au repos',
-    'left-edge':'ancre et roue d’outils (JARVIS, Sélection, Dossier, Capture, Paramètres)',
+    'top-right':'puce GPT-Live tant qu’une session est ouverte, puce de connexion à Symphonia (mode assistant, hors état prêt), indicateurs d’enregistrement (REC, audio) tant qu’une capture est ouverte ; vide au repos',
+    'left-edge':'ancre et roue d’outils (Maestro, Sélection, Dossier, Capture, Paramètres)',
     'left-low':'aperçu de la dernière capture d’écran (Slice 05), au-dessus du contexte bas-gauche',
     'bottom-left':'zone de contexte : carte Board (type, titre, bascule, présence de la voix), notes de la scène',
     'bottom-centre':'centre d’état (Slice 06) : pastilles d’arrière-plan ; plateau de dépôt au-dessus',

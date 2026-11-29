@@ -139,12 +139,12 @@ def test_the_board_kind_choice_follows_core_and_never_guesses():
     assert out["default"] == ["presentation", "assistant"]
     assert out["note"]["tone"] == "info" and out["note"]["text"] == \
         "Cette édition crée des Boards Présentation. Assistant et Réunion arrivent bientôt."
-    assert out["wait"] == "Lecture des types de Board auprès de Jarvis… 3 s"
+    assert out["wait"] == "Lecture des types de Board auprès de Maestro… 3 s"
     assert out["bad"]["tone"] == "bad" and out["bad"]["retry"] and "Core ne répond pas" in out["bad"]["text"]
     assert out["bad"]["detail"] == "core_unreachable · down"
-    assert "Jarvis n’a pas répondu à temps" in out["timeout"]
+    assert "Maestro n’a pas répondu à temps" in out["timeout"]
     assert out["full"] is None
-    assert out["idle"] == "Lecture des types de Board auprès de Jarvis…", "never asked yet: no seconds counted"
+    assert out["idle"] == "Lecture des types de Board auprès de Maestro…", "never asked yet: no seconds counted"
 
 
 def test_a_refused_session_never_points_to_a_hidden_settings_page():

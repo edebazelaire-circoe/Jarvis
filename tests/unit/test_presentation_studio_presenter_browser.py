@@ -70,8 +70,8 @@ async def test_a_jarvis_run_the_speech_stack_cannot_take_is_a_visible_pause_and_
             await core.stack.center.scene_view.aclose()
         reads = result["reads"]
         assert "failed" not in reads, reads
-        assert "Jarvis présente" in reads["text"] and "n'a pas pu prendre la ligne" in reads["text"], reads["text"]
-        assert reads["voice"] == "Jarvis se tait (pause)" and reads["voice_state"] == "paused" and reads["kind"] == "problem"
+        assert "Maestro présente" in reads["text"] and "n'a pas pu prendre la ligne" in reads["text"], reads["text"]
+        assert reads["voice"] == "Maestro se tait (pause)" and reads["voice_state"] == "paused" and reads["kind"] == "problem"
         assert reads["label"] == "Continuer"
         assert (reads["lines_before"], reads["lines_after"], reads["again"]) == (1, 2, True), "continue retried, and said it failed again"
         assert "Bonjour" not in reads["text"], "the strip shows states and codes, never the script"

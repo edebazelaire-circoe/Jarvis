@@ -31,7 +31,7 @@ MAX_NAME_CHARS = 40
 #: Teintes d'avatar, de la présentation seulement.
 ACCENTS = ("blue", "violet", "amber", "teal", "rose")
 DEFAULT_ID = "classic"
-DEFAULT_NAME = "Jarvis Classique"
+DEFAULT_NAME = "Maestro Classique"
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
 
 

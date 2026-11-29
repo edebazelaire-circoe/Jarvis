@@ -16,7 +16,7 @@ Slice 05) and [product-edition.md](product-edition.md); it does not repeat them.
 | Readiness matrix (pure, product words) | `jarvis/domain/product_readiness.py` | `tests/unit/test_product_readiness.py` |
 | Readiness facts, named actions, first run | `jarvis/runtime/product_readiness.py` (`/api/product/*`) | same |
 | Claude Code CLI: locate, sign-in state, official sign-in | `jarvis/runtime/brain_cli.py`, `cli_catalog.resolve_command` | `tests/unit/test_brain_cli.py` |
-| « Préparation de JARVIS » window, home line | `jarvis/runtime/control_center_product_readiness.js` | `tests/unit/test_product_readiness_js.py`, `test_product_readiness_browser.py` |
+| « Préparation de Maestro » window, home line | `jarvis/runtime/control_center_product_readiness.js` | `tests/unit/test_product_readiness_js.py`, `test_product_readiness_browser.py` |
 
 ## Who owns what
 
@@ -97,7 +97,7 @@ outcome a JSON file (`--result`): the bootstrap shows both, with a live seconds 
 **Rollback** (any failure after the rename): the failed copy is first **renamed aside**
 (`<target>.failed-<UTC>`, with retries ~7 s for an antivirus or a file still open), the previous
 program is renamed back, and only then the failed copy is deleted — never a delete before the
-restore. The refusal says what is true afterwards: « L'ancienne version de JARVIS est remise en
+restore. The refusal says what is true afterwards: « L'ancienne version de Maestro est remise en
 place » (`rolled_back: true, had_previous: true`), « Rien n'a été installé » (first install), or
 `rollback_failed` when a locked file prevents the restore: « Redémarrez Windows, puis relancez
 l'installation : elle réparera JARVIS », with the target and the previous folder in `detail`
@@ -157,7 +157,7 @@ logged). `product_setup` exit code 0 = done. `product_setup status` also reports
 
 1. checks the installation (marker, `LOCALAPPDATA`) and creates `data\`, `runtime\`, `config\` under
    the product home (I-002 point 3). **Without the product marker it refuses** (`not_installed_product`,
-   « ce dossier n'est pas un JARVIS installé ») instead of starting on the ports and data of the
+   « ce dossier n'est pas un Maestro installé ») instead of starting on the ports and data of the
    development JARVIS. A refusal is **visible** (a Windows message box without console;
    `JARVIS_LAUNCHER_NOTIFY=stderr` for unattended runs) and **durable**: `runtime\logs\launcher.log`
    (one JSON line per event) and `errors.jsonl`; before any home is known,
@@ -175,14 +175,14 @@ logged). `product_setup` exit code 0 = done. `product_setup status` also reports
    (default 120 s), its expiry is said with the role;
 4. opens the page once (`JARVIS_OPEN_BROWSER=0`: not), publishes `runtime\launcher.json`
    (`pid`, `process_ref` = `pid:creation time` since Slice 10, `ui_url`, roles). Readers
-   (`launcher_alive`: installer, uninstaller, « Quitter JARVIS ») compare the creation time when
+   (`launcher_alive`: installer, uninstaller, « Quitter Maestro ») compare the creation time when
    `process_ref` is present; a state without it (older launcher) or an unreadable one falls back to
    the PID alone, the safe default;
 5. watches: Core or Control Center that dies is restarted, at most 3 times in 120 s, then everything
    stops and the cause is shown (`child_crash_loop`); Voice that dies 3 times is abandoned
    (`child_abandoned`) without stopping the rest. A Core that dies at start because its port is taken
    says so (« une autre application utilise son port »);
-6. stops on « Quitter JARVIS » (`POST /api/product/quit` writes `runtime\launcher-stop.request`) or
+6. stops on « Quitter Maestro » (`POST /api/product/quit` writes `runtime\launcher-stop.request`) or
    Ctrl+C: Control Center and Voice first, Core last. **Core and the Control Center are asked to stop
    first**: each was started with `JARVIS_STOP_REQUEST_FILE=runtime\stop-<role>.request`
    (`jarvis/runtime/stop_request.py`); the launcher writes that file, the role leaves its main wait and
@@ -194,7 +194,15 @@ logged). `product_setup` exit code 0 = done. `product_setup status` also reports
 
 The development path is unchanged: `project jarvis start`, `scripts/supervisor_v2.py` and
 `python -m jarvis core|control-center|voice` keep their behaviour (no `JARVIS_STOP_REQUEST_FILE`, no
-change); `launch` is a new command for the installed product only.
+change); `launch` is a new command for the installed product only — **except in Symphonia assistant mode**
+(`launch --mode symphonia-assistant --symphonia-url <origin> [--state-file <path>]`), the entry point Symphonia
+Desktop spawns, which is also admitted from a development checkout. That mode adds: the mode resolved by the launcher
+(refusal → exit 2), the login link moved into `runtime\symphonia-login-link` and removed from every child's
+environment, a second invocation in the same mode reopens the page and exits 0 (other mode → 4), a Core already
+listening outside the launcher → 3 (`ports_in_use`), `launcher.json` v2 (`phase`, `assistant`, `assistant_mode`)
+copied to `--state-file`, and every failure ends stderr with `jarvis-launch: <code>: <message>`. Contract and exact
+commands: [symphonia-assistant-mode.md](symphonia-assistant-mode.md) § 9. In local mode nothing changes (a refusal still
+exits 1).
 
 ## Readiness
 
@@ -205,12 +213,22 @@ change); `launch` is a new command for the installed product only.
 the browser lookup of the renderer, the audio devices and the free disk space. Expensive facts are
 cached (CLI 30 s, 3 s while a sign-in is open; audio 60 s); `?force=1` re-reads.
 
+**Symphonia assistant mode** ([symphonia-assistant-mode.md](symphonia-assistant-mode.md) § 3): the brain is the person's
+Symphonia PA. The Claude CLI is never probed and the report has **no local-brain item** (no Claude line, no sign-in, no
+install page, no brain choice); the `symphonia` item takes its place and follows the `assistant` block of the same
+`/v1/health` read, relayed by `assistant_block_from_health` exactly as `/api/status` and `launcher.json` relay it.
+`brain_install_guide` and `brain_sign_in` are refused 409 `assistant_mode_local_brain_refused`. The report carries
+`assistant_mode: true` and the window's lead reads « Encore N étapes pour que Maestro soit prêt » (ready: « Vous pouvez
+commencer. ») instead of « … avant votre première présentation »; render engine and render browser stay as they are.
+Local mode: unchanged (`assistant_mode: false`).
+
 | Item | Group | Required | Ready when | Named actions |
 | --- | --- | --- | --- | --- |
 | `core` | essentials | yes | Core answers `ready` | `recheck` |
 | `data` | essentials | yes | `data\`, `runtime\`, `config\` exist; data root from the product home | `prepare_data` |
 | `runtimes` (installed only) | essentials | yes | private runtimes `ok`; last `verify_installation` clean | `verify_installation` |
-| `brain` | essentials | yes | Claude Code found and signed in | `brain_install_guide`, `brain_sign_in`, `recheck` |
+| `brain` (local mode) | essentials | yes | Claude Code found and signed in | `brain_install_guide`, `brain_sign_in`, `recheck` |
+| `symphonia` (Symphonia assistant mode, **instead of** `brain`) | essentials | yes | Core's `assistant` block is `ready` (« Votre assistant <PA> répond depuis Symphonia. ») ; `connecting`/`reconnecting` « En cours » (with « depuis N s ») ; `degraded` « À faire » with Core's sentence for the reason (`DEGRADED_MESSAGES`) ; block unreadable / Core in local mode : said, never ready | `recheck` only |
 | `render` | essentials | yes | Remotion capability `ready`/`running`, pinned versions, and (installed) the private Node present | `render_install`, `render_repair`, `render_update`, `render_enable`; `verify_installation` when the private Node is missing (a reinstall puts it back) |
 | `browser` | essentials | yes | Edge or Chrome found (HV-PACKAGE-09) | `recheck` |
 | `connector:<id>` | services | no | Core says `ready` | `connect_circoe` (Circuit Toolbox), `open_connections` |
@@ -268,7 +286,7 @@ the Start menu keeps the `PATH` it had before the CLI was installed. Development
 
 ## First run (onboarding)
 
-`<html data-product-edition>` other than `full`: at page load, the « Préparation de JARVIS » window
+`<html data-product-edition>` other than `full`: at page load, the « Préparation de Maestro » window
 opens by itself while the first run is not done **or** a required item is no longer ready. It shows
 the three groups, a meter of required items, each line with its actions and details; an action in
 flight shows its label with a live seconds counter and has a 45 s deadline; « Plus tard » and Échap
@@ -286,17 +304,22 @@ first run (nothing is lost) and is journaled. Once done, the button reads « Fer
 Boards again.
 
 **Presentation home line** (I-006 point 2, `control_center_presentation_rail.js` › `homeFor`): what is
-left before the first video, or « JARVIS est prêt. Comptes reliés : n sur m », with a button that opens
+left before the first video, or « Maestro est prêt. Comptes reliés : n sur m », with a button that opens
 the window.
 
 `full` edition (the development JARVIS): no read, no window.
+
+Symphonia assistant mode follows the same rule (observed in a sandbox, 2026-11-28): the installed product (edition
+`presentation`) opens the window by itself at the first launch, and again at any page load while « Symphonia, le
+cerveau de Maestro » is not ready (connecting, reconnecting, degraded) since it is required; a development checkout
+launched by Desktop (`full`) never opens it by itself (`JarvisReadiness.open()` or `#preparation` only).
 
 ## Repair runbook
 
 | Symptom | What the user sees | What to do |
 | --- | --- | --- |
-| JARVIS does not open | message box « JARVIS ne peut pas démarrer … Détails : <log> » | read `runtime\logs\launcher.log` (or `%TEMP%\jarvis-launcher-error.log`); a port taken by another application is named |
-| « Composants de JARVIS : À faire » | missing private runtime / failed verification | run the installer again (same version = repair); data kept |
+| JARVIS does not open | message box « Maestro ne peut pas démarrer … Détails : <log> » | read `runtime\logs\launcher.log` (or `%TEMP%\jarvis-launcher-error.log`); a port taken by another application is named |
+| « Composants de Maestro : À faire » | missing private runtime / failed verification | run the installer again (same version = repair); data kept |
 | « Moteur de rendu : Réparer » | `install_failed` (offline, disk, permission, missing runtime) | « Réparer » (network needed); the cause is in « Détails » |
 | « Navigateur pour le rendu : À faire » | no Edge/Chrome | install Edge or Chrome, « Vérifier à nouveau » |
 | « Claude : À faire » | CLI missing or signed out | official setup page, then « Se connecter » |
@@ -304,7 +327,7 @@ the window.
 | JARVIS stopped by itself | message box `child_crash_loop` with the role | read `runtime\logs\<role>.log`; restart JARVIS |
 | Installer: « l'état d'avant n'a pas pu être remis en place » (`rollback_failed`) | a locked file blocked the rollback | restart Windows, run the installer again: it recognises the half copy and repairs; data kept |
 | JARVIS still in « Installed apps » after an uninstall | the deferred removal could not delete every file (`%TEMP%\jarvis-uninstall.log` says `ECHEC`) | close what uses the files (or restart Windows), uninstall again — or reinstall over it |
-| Installer: « Des fichiers de JARVIS sont encore utilisés (JARVIS, un antivirus ou un autre programme) » | the rename probe found a file of the program held open | close that program (or wait for the antivirus), run the installer again |
+| Installer: « Des fichiers de Maestro sont encore utilisés (Maestro, un antivirus ou un autre programme) » | the rename probe found a file of the program held open | close that program (or wait for the antivirus), run the installer again |
 | Support asks for diagnostics | — | `<install>\runtime\python\python.exe -B -m jarvis support-bundle`: a bounded, redacted zip under `runtime\support\` ([release.md](release.md#support-bundle)) |
 | Installer refuses « Ce dossier contient déjà autre chose que JARVIS » | the target folder is not JARVIS (no marker or unreadable manifest) and no operation state names it | choose another folder, or move the user's files away; the installer never deletes them |
 

@@ -83,7 +83,7 @@ def test_status_active_key_and_environment_fallback(tmp_path, state):
     assert re.search(rf'data-bind-id="{active["id"]}" checked', openai)
     assert openai.count(" checked") == 1 and openai.count('set-badge-ok">Active<') == 1
     assert "Travail &lt;b&gt;" in openai and "<b>" not in openai  # le nom est échappé
-    assert "Clé utilisée par JARVIS" in openai  # deux clés : un choix
+    assert "Clé utilisée par Maestro" in openai  # deux clés : un choix
     assert 'set-badge-warn">Variable d’environnement<' in anthropic
     assert "<code>ANTHROPIC_API_KEY</code>" in anthropic and "tant qu’aucune clé n’est enregistrée" in anthropic
     assert "data-bind-id" not in anthropic

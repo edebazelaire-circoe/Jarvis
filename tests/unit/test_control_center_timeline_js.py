@@ -709,7 +709,7 @@ def test_entries_are_accessible_escaped_and_never_color_only(tmp_path):
     ack = result["ack"]
     assert ack.startswith("<button ") and 'aria-controls="tlDrawer"' in ack and 'aria-expanded="false"' in ack
     assert "tl-card" in ack and "tl-durbar" in ack and "is-unheard" in ack and "st-interrupted" in ack
-    assert 'aria-label="Jarvis · voix, Parole de Jarvis, interrompu, à 10:00:01.100, durée 1,35 s, Texte envoyé à la lecture' in ack
+    assert 'aria-label="Maestro · voix, Parole de Maestro, interrompu, à 10:00:01.100, durée 1,35 s, Texte envoyé à la lecture' in ack
     assert ">interrompu<" in ack and "line-clamp" not in ack  # status written as text; public text never clamped
     sub = result["sub"]
     assert "tl-block" in sub and "Lancer la suite de tests" in sub and "· 7,40 s " in sub and ">terminé<" in sub
@@ -853,7 +853,7 @@ def test_search_hits_are_escaped_highlighted_by_code_point_and_labelled(tmp_path
     """, hit)
     view = result["view"]
     assert view["snippet"] == "\U0001F600 &lt;b&gt;<mark>Réunion</mark>&lt;/b&gt; &amp; co"
-    assert (view["who"], view["what"], view["when"], view["day"]) == ("Jarvis · voix", "Parole de Jarvis", "10:00:04",
+    assert (view["who"], view["what"], view["when"], view["day"]) == ("Maestro · voix", "Parole de Maestro", "10:00:04",
                                                                       "2026-09-16")
     assert view["elsewhere"] is True and result["same"] is False and view["matched"] == "texte, code"
     assert result["problems"][0] and result["problems"][1] and result["problems"][2]

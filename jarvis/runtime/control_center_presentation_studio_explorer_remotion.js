@@ -189,7 +189,7 @@
     else if(!scene)blocked='Aucune scène à l’écran : choisissez une variante et une scène.';
     else if(!mine)blocked='Cette scène ne désigne aucune source : rien à ouvrir dans Remotion Studio.';
     else if(i.detail&&i.detail.state==='ready'&&!i.detail.remotion)blocked='Cette scène n’est pas une scène Remotion : Remotion Studio n’ouvre que les scènes Remotion.';
-    else if(i.readError&&i.readError.code==='remotion_studio_unavailable')blocked='Ce Jarvis n’a pas de Remotion Studio (Core sans environnement Remotion).';
+    else if(i.readError&&i.readError.code==='remotion_studio_unavailable')blocked='Ce Maestro n’a pas de Remotion Studio (Core sans environnement Remotion).';
     else if(lost)blocked=`${lostSentence(i.readError)} Réessayez dans un instant.`;
     else if(cap&&cap.status&&!RUNNABLE.has(cap.status)){
       const label=(C.CAPABILITY[cap.status]||{label:String(cap.status)}).label;
@@ -197,7 +197,7 @@
          without developer mode never sends the user there. */
       blocked=developerShown()
         ?`L’environnement Remotion n’est pas prêt (${label.toLowerCase()}) : installez-le ou réparez-le (carte « Présentations · moteur », onglet « Plugins externes » du dialogue MCP), puis réessayez.`
-        :`Le moteur vidéo de Jarvis n’est pas prêt (${label.toLowerCase()}) : demandez à Jarvis de l’installer ou de le réparer, puis réessayez.`;
+        :`Le moteur vidéo de Maestro n’est pas prêt (${label.toLowerCase()}) : demandez à Maestro de l’installer ou de le réparer, puis réessayez.`;
     }
     const pin=st&&st.pin||null;
     const relation=!st||st.status!=='ready'||!pin||!mine?'none':pin.prefab_id===mine.id?(Number(pin.version)===Number(mine.version)?'here':'version'):'other';
@@ -352,7 +352,7 @@
     /* A base that no scene on screen pins: an earlier version of this scene (a publication whose end was interrupted, a « Revenir »), or a
        library version opened from the MCP card. Publishing is offered: Core alone decides (already published -> rebased, else conflict). */
     const where=ws.base?`la version ${ws.base.version} de ${cleanLine(ws.base.prefab_id,60)}`:'une autre version';
-    return {offered:!blocked&&!!ws.base,text:`${n} dans Remotion Studio sur ${where}, pas ${pub} ; la scène utilise une autre version : Jarvis vérifiera avant de publier (conflit si elle a changé).`};
+    return {offered:!blocked&&!!ws.base,text:`${n} dans Remotion Studio sur ${where}, pas ${pub} ; la scène utilise une autre version : Maestro vérifiera avant de publier (conflit si elle a changé).`};
   }
 
   /* `ctx` : {doc,win,el,attrs,clear,button,later,cancelLater,now,log,announce,fetch,dialog:{open,close,current},
@@ -879,7 +879,7 @@
         const files=el('ul','jvx-rms-files');files.setAttribute('data-line','files-list');attrs(files,{tabindex:'0','aria-label':`${ws.count} fichiers à publier`});
         for(const f of ws.files)files.appendChild(el('li','',cleanLine(f,160)));
         list.lastChild.appendChild(files);
-        line('Ce qui se passe : ',`Jarvis compile la scène puis la publie comme NOUVELLE version ; la v${sc.prefab.version} n’est pas modifiée et reste disponible (« Revenir »).`,'what');
+        line('Ce qui se passe : ',`Maestro compile la scène puis la publie comme NOUVELLE version ; la v${sc.prefab.version} n’est pas modifiée et reste disponible (« Revenir »).`,'what');
         line('Refusé si : ','la scène a changé depuis l’ouverture dans Remotion Studio, elle ne compile pas, ou elle importe autre chose que react et remotion.','refused');
         dlg.box.appendChild(list);
         const actions=el('div','jvx-dialog-actions');

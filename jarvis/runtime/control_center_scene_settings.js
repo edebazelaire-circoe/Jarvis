@@ -213,7 +213,7 @@
      primitives (page partielle), une tête simple. */
   function sectionShell(){
     const UI=window.JarvisSettingsUI;
-    const description='Une carte persistante du travail de JARVIS derrière l\'interface : un sous-agent devient une étoile, ses résultats des artefacts reliés, et le brain peut y montrer ce qui compte. Vous déplacez, épinglez, masquez et archivez ; le brain n\'archive jamais.';
+    const description='Une carte persistante du travail de Maestro derrière l\'interface : un sous-agent devient une étoile, ses résultats des artefacts reliés, et le brain peut y montrer ce qui compte. Vous déplacez, épinglez, masquez et archivez ; le brain n\'archive jamais.';
     if(UI&&typeof UI.section==='function'){
       const fragment=document.createRange().createContextualFragment(UI.section({id:SECTION_ID,title:'Scène constellation',
         description,advanced:true,badges:UI.badge('warn','Mode test')}));

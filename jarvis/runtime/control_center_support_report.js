@@ -304,7 +304,7 @@
       const card=el('section','sp-card');
       const header=el('header');const titles=el('div');
       const title=el('h2','','Signaler un problème');title.id='jvSupportTitle';
-      const lede=el('p','sp-lede','JARVIS prépare un paquet de diagnostic pour l’équipe de support : un rapport, les journaux et le contexte de votre projet, sans aucune clé ni mot de passe.');
+      const lede=el('p','sp-lede','Maestro prépare un paquet de diagnostic pour l’équipe de support : un rapport, les journaux et le contexte de votre projet, sans aucune clé ni mot de passe.');
       lede.id='jvSupportLede';titles.append(title,lede);
       const closeBtn=el('button','sp-close','Fermer');closeBtn.type='button';closeBtn.addEventListener('click',()=>close('close'));
       header.append(titles,closeBtn);
@@ -318,7 +318,7 @@
       const dest=el('div','sp-dest');
       const consent=el('label','sp-consent');const box=el('input');box.type='checkbox';box.id='jvSupportConsent';
       box.addEventListener('change',()=>{S.consent=box.checked;if(S.consent&&S.status&&S.status.kind==='failed')S.status=null;render()});
-      consent.append(box,el('span','','J’ai compris que ce paquet contient, masqués, mes conversations récentes avec JARVIS, la mémoire du Board actif et les journaux, et j’accepte de le transmettre au support.'));
+      consent.append(box,el('span','','J’ai compris que ce paquet contient, masqués, mes conversations récentes avec Maestro, la mémoire du Board actif et les journaux, et j’accepte de le transmettre au support.'));
       const result=el('div','sp-result');result.hidden=true;result.setAttribute('aria-live','polite');
       body.append(field,content);
       /* Hors du défilement : la destination, le consentement et l'issue restent visibles au-dessus des boutons. */

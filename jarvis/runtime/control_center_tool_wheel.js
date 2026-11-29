@@ -76,7 +76,7 @@
   /* Ordre verrouillé (docs/06-ui-visual-spec.md › B) ; `heading` : le titre
      du sous-menu de la catégorie. */
   const SLOTS=Object.freeze([
-    Object.freeze({id:'jarvis',label:'JARVIS',heading:'État de Jarvis'}),
+    Object.freeze({id:'jarvis',label:'Maestro',heading:'État de Maestro'}),
     Object.freeze({id:'selection',label:'Sélection',heading:'Sélection'}),
     Object.freeze({id:'dossier',label:'Dossier',heading:'Dossier du Board'}),
     Object.freeze({id:'capture',label:'Capture',heading:'Capture'}),
@@ -645,6 +645,8 @@ ${H} .tw-tile svg{width:18px;height:18px}
 ${H} .tw-copy{grid-column:2;grid-row:1;display:grid;gap:2px;min-width:0}
 ${H} .tw-item .tw-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 ${H} .tw-item .tw-note{color:var(--tw-mute);font-size:10.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+${H} .tw-item[data-tw-wrap] .tw-copy{gap:1px;line-height:1.15}
+${H} .tw-item[data-tw-wrap] .tw-text,${H} .tw-item[data-tw-wrap] .tw-note{overflow:visible;text-overflow:clip;white-space:normal;overflow-wrap:break-word}
 ${H} .tw-chev{grid-column:4;grid-row:1;width:14px;height:14px;color:var(--tw-mute)}
 ${H} .tw-item[aria-checked=true]{color:${ACCENT}}
 ${H} .tw-item[aria-checked=true]::after{grid-column:3;grid-row:1;content:"" / "";width:8px;height:8px;border-radius:50%;background:${ACCENT};
@@ -983,6 +985,9 @@ ${H} .tw-sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflo
         if(['error','wait','busy','unknown','off'].includes(spec.tone))b.setAttribute('data-tw-tone',spec.tone);
         /* `status` : une ligne d'état, lisible au clavier, qui n'agit pas (Slice 04). */
         if(spec.status===true){b.setAttribute('data-tw-kind','status');b.setAttribute('aria-disabled','true')}
+        /* `wrap` : une entrée au texte de longueur libre (le nom d'un assistant) passe à la ligne au lieu d'être
+           coupée par « … ». Opt-in : les autres entrées gardent leur ligne unique. */
+        if(spec.wrap===true)b.setAttribute('data-tw-wrap','');
         const text=String(spec.label==null?'':spec.label);
         const note=spec.note==null?'':String(spec.note);
         /* `detail` : la phrase longue (un motif d'indisponibilité), dans le nom

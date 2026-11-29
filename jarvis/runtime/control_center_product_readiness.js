@@ -16,6 +16,9 @@
      dans un `finally`. Tant qu'une ligne est « En cours », le rapport est relu toutes les `POLL_MS`.
    - **Commencer** (actif quand tout l'indispensable est prêt) : `POST /api/product/onboarding/complete` → Board
      Présentation actif, jamais Assistant.
+   - **Mode assistant Symphonia** (`assistant_mode` du rapport) : le serveur ne met aucune ligne de cerveau local ; la
+     ligne « Symphonia, le cerveau de Maestro » suit le bloc `assistant` de Core ; le chapeau dit « Encore N étapes
+     pour que Maestro soit prêt » (`docs/symphonia-assistant-mode.md` § 3).
 
    Bloc pur (`parse`, `progressOf`, `headlineOf`, `shouldOpen`, `homeLineOf`, `elapsed`) exécuté par node dans
    `tests/unit/test_product_readiness_js.py` ; bloc navigateur éprouvé par
@@ -61,7 +64,7 @@
     return {ok:true,report:Object.freeze({ready:payload.ready===true,items:Object.freeze(items),groups:Object.freeze(groups),
       edition:text(payload.edition),installed:payload.installed===true,checkedAt:text(payload.checked_at),
       running:Object.freeze(isObject(payload.running_elapsed_s)?{...payload.running_elapsed_s}:{}),
-      onboarded:onboarding.completed===true,managed:launcher.managed===true})};
+      onboarded:onboarding.completed===true,managed:launcher.managed===true,assistantMode:payload.assistant_mode===true})};
   }
 
   function progressOf(report){
@@ -70,15 +73,18 @@
     return {done,total:required.length,remaining:required.length-done};
   }
 
+  /* Mode assistant Symphonia (`assistantMode`) : le chapeau reste neutre sur la suite (le PA répond, la présentation
+     n'est qu'une des surfaces) ; le mode local garde ses phrases mot pour mot. */
   function headlineOf(report){
-    if(!report)return {tone:'unknown',title:'Préparation de JARVIS',text:'Lecture de l’état de JARVIS…'};
+    if(!report)return {tone:'unknown',title:'Préparation de Maestro',text:'Lecture de l’état de Maestro…'};
     const p=progressOf(report);
-    if(report.ready)return {tone:'ready',title:report.onboarded?'JARVIS est prêt':'Bienvenue dans JARVIS',
-      text:report.onboarded?'Tout l’indispensable est en place.':'Tout l’indispensable est en place. Vous pouvez commencer votre première présentation.'};
+    if(report.ready)return {tone:'ready',title:report.onboarded?'Maestro est prêt':'Bienvenue dans Maestro',
+      text:report.onboarded?'Tout l’indispensable est en place.':report.assistantMode?'Tout l’indispensable est en place. Vous pouvez commencer.'
+        :'Tout l’indispensable est en place. Vous pouvez commencer votre première présentation.'};
     const busy=report.items.some(i=>i.required&&i.state==='in_progress');
     const left=p.remaining===1?'Encore 1 étape':`Encore ${p.remaining} étapes`;
-    return {tone:busy?'working':'todo',title:report.onboarded?'JARVIS demande votre attention':'Bienvenue dans JARVIS',
-      text:`${left} avant votre première présentation. Les comptes et services sont facultatifs : vous pourrez les relier plus tard.`};
+    return {tone:busy?'working':'todo',title:report.onboarded?'Maestro demande votre attention':'Bienvenue dans Maestro',
+      text:`${left} ${report.assistantMode?'pour que Maestro soit prêt':'avant votre première présentation'}. Les comptes et services sont facultatifs : vous pourrez les relier plus tard.`};
   }
 
   /* Ouvrir au chargement ? Édition produit seulement ; premier lancement à faire, ou un indispensable n'est plus prêt. */
@@ -95,7 +101,7 @@
       `${p.remaining} étapes à terminer avant votre première vidéo.`,action:'Voir la préparation'};
     const services=report.items.filter(i=>i.group==='services'&&i.state!=='unavailable');
     const linked=services.filter(i=>i.state==='ready').length;
-    return {tone:'ready',text:services.length?`JARVIS est prêt. Comptes reliés : ${linked} sur ${services.length}.`:'JARVIS est prêt.',
+    return {tone:'ready',text:services.length?`Maestro est prêt. Comptes reliés : ${linked} sur ${services.length}.`:'Maestro est prêt.',
       action:'Préparation et comptes'};
   }
 
@@ -323,7 +329,7 @@
         const board=answer&&answer.board||{};
         log('info','onboarding_completed',{board_kind:text(board.board_kind)});
         close('started');
-        if(notify)notify({title:'JARVIS est prêt',sub:`Board « ${text(board.title)||'Présentations'} » ouvert. Créez votre première présentation à droite.`,kind:'ok'});
+        if(notify)notify({title:'Maestro est prêt',sub:`Board « ${text(board.title)||'Présentations'} » ouvert. Créez votre première présentation à droite.`,kind:'ok'});
         await refresh(false);
       }catch(error){
         const code=text(error&&error.code)||'network';
@@ -334,8 +340,8 @@
 
     async function quit(){
       if(S.quitting)return;
-      S.quitting=true;S.status={kind:'info',text:'Arrêt de JARVIS demandé…'};render();
-      try{await call('POST',QUIT_ROUTE,ACTION_DEADLINE_MS);S.status={kind:'info',text:'JARVIS s’arrête. Vous pouvez fermer cet onglet.'};log('info','quit_requested',{})}
+      S.quitting=true;S.status={kind:'info',text:'Arrêt de Maestro demandé…'};render();
+      try{await call('POST',QUIT_ROUTE,ACTION_DEADLINE_MS);S.status={kind:'info',text:'Maestro s’arrête. Vous pouvez fermer cet onglet.'};log('info','quit_requested',{})}
       catch(error){S.status={kind:'failed',text:`Arrêt impossible : ${text(error&&error.message)}`};log('error','quit_failed',{code:text(error&&error.code),detail:text(error&&error.detail)})}
       finally{S.quitting=false;render()}
     }
@@ -372,7 +378,7 @@
       const body=el('div','rd-body');body.setAttribute('tabindex','-1');
       const footer=el('footer');const status=el('p','rd-status');status.setAttribute('role','status');status.setAttribute('aria-live','polite');
       const actions=el('div','rd-foot-actions');
-      const quitBtn=el('button','rd-quit','Quitter JARVIS');quitBtn.type='button';quitBtn.addEventListener('click',quit);
+      const quitBtn=el('button','rd-quit','Quitter Maestro');quitBtn.type='button';quitBtn.addEventListener('click',quit);
       const startBtn=el('button','rd-start','Commencer');startBtn.type='button';startBtn.addEventListener('click',()=>{
         /* Premier lancement déjà fait : le bouton ferme seulement (jamais une bascule de Board non demandée). */
         if(S.report&&S.report.onboarded){close('done');return}
@@ -439,8 +445,8 @@
       if(!host||!S.open)return;
       const r=S.report;
       const head=headlineOf(r);
-      ui.title.textContent=S.error&&!r?'Préparation de JARVIS':head.title;
-      ui.lede.textContent=S.error&&!r?'L’état de JARVIS n’a pas pu être lu.':head.text;
+      ui.title.textContent=S.error&&!r?'Préparation de Maestro':head.title;
+      ui.lede.textContent=S.error&&!r?'L’état de Maestro n’a pas pu être lu.':head.text;
       const p=progressOf(r);
       ui.bar.firstChild.style.setProperty('--p',p.total?String(Math.round(1000*p.done/p.total)/1000):'0');
       ui.bar.setAttribute('aria-valuemin','0');ui.bar.setAttribute('aria-valuemax',String(p.total));ui.bar.setAttribute('aria-valuenow',String(p.done));
@@ -451,7 +457,7 @@
       const openDetails=new Set([...host.querySelectorAll('li[data-item] details[open]')].map(n=>n.closest('li').dataset.item));
       ui.body.textContent='';
       if(!r){
-        const p2=el('p','rd-said',S.error?`Lecture impossible : ${S.error.message} (${S.error.code}).`:'Lecture de l’état de JARVIS…');
+        const p2=el('p','rd-said',S.error?`Lecture impossible : ${S.error.message} (${S.error.code}).`:'Lecture de l’état de Maestro…');
         if(S.error){p2.dataset.kind='failed';p2.setAttribute('role','alert');const retry=el('button','rd-act','Réessayer');retry.type='button';
           retry.addEventListener('click',()=>refresh(true));ui.body.append(p2,retry)}
         else ui.body.append(p2);

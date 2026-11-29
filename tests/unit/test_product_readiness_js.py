@@ -69,9 +69,37 @@ def test_the_presentation_home_line_says_what_remains_or_the_linked_accounts():
                "none:J.homeLineOf(null)}")
     assert out["todo"] == {"tone": "todo", "text": "1 étape à terminer avant votre première vidéo.",
                            "action": "Voir la préparation"}
-    assert out["ready"]["tone"] == "ready" and out["ready"]["text"] == "JARVIS est prêt. Comptes reliés : 0 sur 2."
+    assert out["ready"]["tone"] == "ready" and out["ready"]["text"] == "Maestro est prêt. Comptes reliés : 0 sur 2."
     assert out["none"] is None
 
 
 def test_elapsed_counter_text():
     assert node("return [0,9.7,61,3600].map(J.elapsed)") == ["0 s", "9 s", "1 min 01 s", "60 min 00 s"]
+
+
+def test_assistant_mode_headline_is_neutral_and_the_local_one_is_unchanged():
+    """Mode assistant Symphonia (Slice 05, § 3) : pas de « votre première présentation » dans le chapeau ; le mode local
+    garde ses phrases mot pour mot."""
+
+    from tests.unit.test_product_readiness import assistant_block, assistant_report
+
+    degraded = json.dumps(assistant_report(assistant_block("degraded")))
+    two_left = json.dumps(assistant_report(assistant_block("degraded"), render=Probe({"status": "not_installed"})))
+    ready = json.dumps(assistant_report())
+    local_todo = payload(brain=BrainFacts(found=False, error="claude_cli_not_found: x"), render=Probe({"status": "not_installed"}))
+    out = node(f"const h=p=>J.headlineOf(J.parse(p).report);"
+               f"return {{mode:J.parse({degraded}).report.assistantMode,local:J.parse({payload()}).report.assistantMode,"
+               f"one:h({degraded}),two:h({two_left}),ready:h({ready}).text,localTodo:h({local_todo}).text,"
+               f"localReady:h({payload()}).text,ids:J.parse({degraded}).report.items.map(i=>i.id),"
+               f"open:J.shouldOpen(J.parse({degraded}).report,'presentation')}}")
+    assert out["mode"] is True and out["local"] is False
+    assert out["one"] == {"tone": "todo", "title": "Bienvenue dans Maestro",
+                          "text": "Encore 1 étape pour que Maestro soit prêt. Les comptes et services sont facultatifs : "
+                                  "vous pourrez les relier plus tard."}
+    assert out["two"]["text"].startswith("Encore 2 étapes pour que Maestro soit prêt.")
+    assert out["ready"] == "Tout l’indispensable est en place. Vous pouvez commencer."
+    assert out["localTodo"] == ("Encore 2 étapes avant votre première présentation. Les comptes et services sont "
+                                "facultatifs : vous pourrez les relier plus tard.")
+    assert out["localReady"] == "Tout l’indispensable est en place. Vous pouvez commencer votre première présentation."
+    assert "brain" not in out["ids"] and "symphonia" in out["ids"]
+    assert out["open"] is True  # premier lancement d'un produit installé : la fenêtre s'ouvre seule, comme en local

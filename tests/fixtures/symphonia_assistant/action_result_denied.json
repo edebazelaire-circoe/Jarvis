@@ -1,0 +1,7 @@
+{
+  "status": "denied",
+  "error": {
+    "code": "local_policy_denied",
+    "message": "Maestro a refusé cette action sur l'ordinateur de la personne."
+  }
+}

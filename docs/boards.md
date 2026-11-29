@@ -1791,8 +1791,8 @@ The control reads Board kind availability from Core only (`GET /api/boards/editi
 | Situation | Kind screen | List |
 | --- | --- | --- |
 | Edition read, kind available | normal radio orb; the type proposed first is Core's `default_board_kind` | row switchable |
-| Edition read, kind unavailable | orb `aria-disabled`, dashed and dimmed, tag « Bientôt disponible », described « <Type> : bientôt disponible. Cette édition de Jarvis crée des Boards Présentation. »; choosing it says so, **no request** (journal `boards.kind_unavailable_chosen`) | a legacy Board of that kind: tag « Bientôt disponible », its pick `aria-disabled`, a click says why it does not open (journal `boards.switch_unavailable_kind`), no switch request; rename, inspect and archive stay |
-| Not read yet | every orb `aria-disabled`, line « Lecture des types de Board auprès de Jarvis… N s » (live seconds) | rows as before (Core still refuses a forged switch, 409) |
+| Edition read, kind unavailable | orb `aria-disabled`, dashed and dimmed, tag « Bientôt disponible », described « <Type> : bientôt disponible. Cette édition de Maestro crée des Boards Présentation. »; choosing it says so, **no request** (journal `boards.kind_unavailable_chosen`) | a legacy Board of that kind: tag « Bientôt disponible », its pick `aria-disabled`, a click says why it does not open (journal `boards.switch_unavailable_kind`), no switch request; rename, inspect and archive stay |
+| Not read yet | every orb `aria-disabled`, line « Lecture des types de Board auprès de Maestro… N s » (live seconds) | rows as before (Core still refuses a forged switch, 409) |
 | Read failed | every orb `aria-disabled`, line « Types de Board illisibles — <cause> La création attend leur lecture. » with `code · message` and « Réessayer »; entering the kind screen re-reads at once | rows as before |
 
 `createBoard` refuses locally a kind that is not `available` (journal `boards.create_kind_unavailable`): a body

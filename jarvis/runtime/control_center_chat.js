@@ -85,19 +85,19 @@
     chat_conversation_not_foreground:'Le Board affiché a changé : message non envoyé. Vérifiez la conversation puis renvoyez.',
     session_not_found:'Aucune Session ouverte : message non envoyé.',
     binding_not_found:'Ce Board n’a pas d’agent lié : message non envoyé.',
-    core_unreachable:'Jarvis Core ne répond pas : message non envoyé.',
-    core_unavailable:'Jarvis Core ne répond pas : message non envoyé.',
+    core_unreachable:'Maestro Core ne répond pas : message non envoyé.',
+    core_unavailable:'Maestro Core ne répond pas : message non envoyé.',
     core_stopping:'Core s’arrête : message non envoyé.',
     core_unauthorized:'Core a refusé le jeton du Control Center : message non envoyé.',
     invalid_core_response:'Réponse de Core illisible : message non envoyé.',
     forbidden_origin:'Origine refusée par le Control Center.',
     request_too_large:'Message trop volumineux pour le Control Center.',
     too_many_attachments:'Trop de pièces jointes pour un seul message : retirez-en puis renvoyez.',
-    attachment_not_found:'Une pièce jointe n’existe plus chez Jarvis Core : retirez-la, joignez le fichier à nouveau, puis renvoyez.',
-    attachment_not_ready:'Une pièce jointe n’est pas encore prête chez Jarvis Core : réessayez dans un instant.',
+    attachment_not_found:'Une pièce jointe n’existe plus chez Maestro Core : retirez-la, joignez le fichier à nouveau, puis renvoyez.',
+    attachment_not_ready:'Une pièce jointe n’est pas encore prête chez Maestro Core : réessayez dans un instant.',
     attachment_not_allowed:'Une pièce jointe appartient à une autre Session : retirez-la, joignez le fichier à nouveau, puis renvoyez.',
     attachment_other_board:'Une pièce jointe a été ajoutée sur un autre Board : retirez-la, joignez le fichier à nouveau ici, puis renvoyez.',
-    edited_after_unknown:'Texte modifié : il partira comme un NOUVEAU message. Le précédent a peut-être déjà été reçu par Jarvis — vérifiez le fil avant d’envoyer.',
+    edited_after_unknown:'Texte modifié : il partira comme un NOUVEAU message. Le précédent a peut-être déjà été reçu par Maestro — vérifiez le fil avant d’envoyer.',
   });
   /* Issue inconnue : le tour a peut-être été admis. Seule reprise sûre : le même id. */
   const UNKNOWN_OUTCOME=new Set(['core_timeout','client_timeout','network_error']);
@@ -105,8 +105,8 @@
     session_not_found:'Aucune Session ouverte : ouvrez un Board pour écrire.',
     binding_not_found:'Ce Board n’a pas d’agent lié.',
     /* Codes de Core relayés (503/504) : c'est Jarvis Core qui ne répond pas, pas le Control Center. */
-    core_unreachable:'Jarvis Core ne répond pas.',core_unavailable:'Jarvis Core ne répond pas.',core_timeout:'Jarvis Core ne répond pas.',
-    core_unconfigured:'Jarvis Core non configuré.',network_error:'Control Center injoignable.',client_timeout:'Control Center ne répond pas.',
+    core_unreachable:'Maestro Core ne répond pas.',core_unavailable:'Maestro Core ne répond pas.',core_timeout:'Maestro Core ne répond pas.',
+    core_unconfigured:'Maestro Core non configuré.',network_error:'Control Center injoignable.',client_timeout:'Control Center ne répond pas.',
   });
 
   /* Pièce jointe : code stable → phrase (la borne de Core est dite quand elle est connue). */
@@ -115,20 +115,20 @@
     upload_name_invalid:'Nom de fichier illisible ou trop long (255 caractères au plus).',
     upload_incomplete:'Envoi coupé avant la fin.',
     upload_conflict:'Le fichier a changé depuis le premier essai.',
-    upload_in_progress:'Le premier envoi est encore en cours chez Jarvis Core.',
-    upload_storage_failed:'Jarvis Core n’a pas pu enregistrer le fichier.',
+    upload_in_progress:'Le premier envoi est encore en cours chez Maestro Core.',
+    upload_storage_failed:'Maestro Core n’a pas pu enregistrer le fichier.',
     upload_interrupted_reload:'Envoi interrompu par le rechargement de la page : joignez le fichier à nouveau.',
-    core_unreachable:'Jarvis Core ne répond pas.',core_unavailable:'Jarvis Core ne répond pas.',core_unconfigured:'Jarvis Core non configuré.',
-    core_stopping:'Jarvis Core s’arrête.',core_timeout:'Jarvis Core ne répond pas.',
+    core_unreachable:'Maestro Core ne répond pas.',core_unavailable:'Maestro Core ne répond pas.',core_unconfigured:'Maestro Core non configuré.',
+    core_stopping:'Maestro Core s’arrête.',core_timeout:'Maestro Core ne répond pas.',
     /* Délai client : le relais passe les octets à Core en flux et attend SA réponse — c'est Jarvis Core qui ne
        répond pas, comme le dit le verrou (QA S7b). Control Center injoignable = aucune connexion (`network_error`). */
-    client_timeout:'Jarvis Core ne répond pas.',network_error:'Control Center injoignable.',
+    client_timeout:'Maestro Core ne répond pas.',network_error:'Control Center injoignable.',
     invalid_response:'Réponse illisible du Control Center.',
   });
   function uploadErrorText(error){
     const M=Model;
     if(error.code==='upload_too_large')
-      return error.limitBytes?`Trop volumineux : ${M.formatBytes(error.limitBytes)} au plus par fichier.`:'Trop volumineux pour Jarvis Core.';
+      return error.limitBytes?`Trop volumineux : ${M.formatBytes(error.limitBytes)} au plus par fichier.`:'Trop volumineux pour Maestro Core.';
     const base=UPLOAD_ERRORS[error.code]||`Échec (${error.code}).`;
     return error.sameId?`${base} Issue inconnue : « Réessayer » le renvoie sans doublon.`:base;
   }
@@ -741,7 +741,7 @@
       }
       /* Lecture d'état lente (le relais rend à 10 s) : dit, avec son compteur, avant toute autre ligne. */
       if(S.stateReadSince&&now()-S.stateReadSince>config.slowStateMs)
-        return {tone:'warn',text:'Jarvis tarde à répondre · lecture de l’état',time:elapsed(now()-S.stateReadSince)};
+        return {tone:'warn',text:'Maestro tarde à répondre · lecture de l’état',time:elapsed(now()-S.stateReadSince)};
       if(!model.conversationId)return {tone:'muted',text:S.state?'Aucune conversation':'Lecture de l’état…'};
       if(f.phase==='hydrating')return {tone:'busy',text:'Chargement de la conversation…'};
       if(f.phase==='retry'){
@@ -770,7 +770,10 @@
       li.className=`chat-msg ${item.role}${item.role==='brain'&&item.status==='failed'?' failed':''}`;
       li.dataset.eventId=item.event_id;
       const who=doc.createElement('span');who.className='chat-who';
-      who.textContent=item.role==='user'?'Vous':(item.status==='failed'?'Jarvis · échec':'Jarvis');
+      /* Mode assistant Symphonia : la réponse vient du PA, nommé comme Symphonia le nomme (`JarvisAssistantStatus`,
+         bloc `assistant` du battement) ; sinon « Jarvis », comme avant. */
+      const name=root.JarvisAssistantStatus&&typeof root.JarvisAssistantStatus.name==='function'?root.JarvisAssistantStatus.name():'Maestro';
+      who.textContent=item.role==='user'?'Vous':(item.status==='failed'?`${name} · échec`:name);
       li.append(who,doc.createTextNode(item.text==null?'':String(item.text)));
       if(count)li.append(attachmentsLine(count,names));
       return li;
@@ -813,7 +816,7 @@
         wanted.push([`n:${correlation}:${user?'admitted':'sent'}:${late?'late':'wait'}`,()=>note(info.at,!!user,late)]);
       }
       if(!wanted.length&&model.conversationId&&S.feed.hydrated)
-        wanted.push(['empty',()=>line('chat-empty','Aucun message dans cette conversation. Écrivez à Jarvis ci-dessous ; la voix et le chat partagent le même fil.')]);
+        wanted.push(['empty',()=>line('chat-empty','Aucun message dans cette conversation. Écrivez à Maestro ci-dessous ; la voix et le chat partagent le même fil.')]);
       const box=el.log,atBottom=S.stickBottom||box.scrollHeight-box.scrollTop-box.clientHeight<40;
       const keep=new Map();let cursor=box.firstChild,changed=false;
       for(const [key,make] of wanted){
@@ -839,7 +842,7 @@
       }
       const dots=doc.createElement('span');dots.className='chat-dots';dots.setAttribute('aria-hidden','true');
       dots.append(doc.createElement('i'),doc.createElement('i'),doc.createElement('i'));
-      const text=doc.createElement('span');text.textContent=admitted?'Jarvis traite votre message…':'Message transmis · enregistrement…';
+      const text=doc.createElement('span');text.textContent=admitted?'Maestro traite votre message…':'Message transmis · enregistrement…';
       const time=doc.createElement('time');time.dataset.since=String(since);time.setAttribute('aria-hidden','true');time.textContent=elapsed(now()-since);
       li.append(dots,text,time);return li;
     }
@@ -853,7 +856,7 @@
       const started=uploads.get(item.key),since=started?elapsed(now()-(started.sentAt||started.startedAt)):'';
       if(item.status==='stale')return {text:'À renvoyer : jointe sur un autre Board, elle ne partira pas d’ici.',time:'',action:files.has(item.key)?'rebind':null};
       if(item.status==='uploading'){
-        if(item.phase==='checking')return {text:'Vérification par Jarvis Core…',time:since,action:null,busy:true};
+        if(item.phase==='checking')return {text:'Vérification par Maestro Core…',time:since,action:null,busy:true};
         const pct=item.total?Math.min(100,Math.floor(item.loaded*100/item.total)):0;
         return {text:`Envoi ${pct} %`,time:since,action:null,busy:true,pct};
       }
@@ -967,7 +970,7 @@
       el.sendStatus.hidden=!err;
       if(err){
         put(el.sendText,UNKNOWN_OUTCOME.has(err.code)
-          ?`Issue inconnue : ${err.code==='core_timeout'?'Jarvis Core':'le Control Center'} ne répond pas (${err.code}). Le message est peut-être déjà parti ; « Réessayer » le renvoie sans doublon.`
+          ?`Issue inconnue : ${err.code==='core_timeout'?'Maestro Core':'le Control Center'} ne répond pas (${err.code}). Le message est peut-être déjà parti ; « Réessayer » le renvoie sans doublon.`
           :(SEND_ERRORS[err.code]||`Message non envoyé (${err.code}).`));
         el.retry.hidden=!err.retry;
       }

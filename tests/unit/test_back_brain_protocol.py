@@ -6,6 +6,7 @@ import pytest
 from aiohttp.test_utils import TestServer
 
 from jarvis.domain.back_brain import BackBrainAdvisoryReference, BackBrainResult, BackBrainSubmitRequest
+from jarvis.domain.symphonia_assistant import LOCAL_BRAIN_REFUSED, AssistantMode, AssistantModeConfig
 from jarvis.protocol.client import CoreProtocolError, LocalCoreClient
 from jarvis.protocol.server import LocalProtocolServer
 from tests.unit.test_back_brain_tasks import admitted, stack
@@ -22,6 +23,53 @@ async def protocol(stack):
     finally:
         await client.close()
         await server.close()
+
+
+
+class RecordingSink:
+    def __init__(self) -> None:
+        self.rows: list[tuple[str, str, dict]] = []
+
+    def emit(self, kind, message, *, level="info", data=None) -> None:
+        self.rows.append((kind, level, dict(data or {})))
+
+
+async def test_assistant_mode_refuses_a_back_brain_task_before_reading_or_reserving_anything(stack):
+    """« Un seul cerveau répond » tient dans Core (docs/symphonia-assistant-mode.md § 3) : en mode assistant Symphonia,
+    la création d'une tâche Back Brain (Claude/Codex local) est refusée `409 assistant_mode_local_brain_refused`,
+    journalisée, sans tour réservé ni job ; lister reste permis. Le même Core en mode local accepte (témoin)."""
+
+    core, worker, _ = stack
+    sink = RecordingSink()
+    core._diagnostics = sink
+    mode = AssistantModeConfig(AssistantMode.SYMPHONIA, "http://127.0.0.1:8000", "env")
+    server = TestServer(LocalProtocolServer(core, host="127.0.0.1", port=0, token="t" * 48, assistant_mode=mode)._app())
+    local = TestServer(LocalProtocolServer(core, host="127.0.0.1", port=0, token="t" * 48)._app())
+    await server.start_server()
+    await local.start_server()
+    client = LocalCoreClient(host="127.0.0.1", port=server.port, token="t" * 48)
+    witness = LocalCoreClient(host="127.0.0.1", port=local.port, token="t" * 48)
+    try:
+        request, admission = await admitted(core)
+        with pytest.raises(CoreProtocolError) as refused:
+            await client.submit_back_brain_task(request.conversation_id, source_correlation_id=admission.correlation_id)
+        assert refused.value.status == 409 and refused.value.code == LOCAL_BRAIN_REFUSED
+        assert await core.state.list_jobs() == () and worker.calls == []
+        assert "backend_dispatch_reserved" not in (await core.state.get_turn(admission.turn_id)).metadata
+        assert [(kind, level, data["code"]) for kind, level, data in sink.rows
+                if kind == "core.back_brain.assistant_mode_refused"] == [
+            ("core.back_brain.assistant_mode_refused", "warning", LOCAL_BRAIN_REFUSED)]
+        assert (await client.list_back_brain_tasks(request.conversation_id))["tasks"] == []
+
+        accepted = await witness.submit_back_brain_task(request.conversation_id,
+                                                        source_correlation_id=admission.correlation_id)
+        await asyncio.wait_for(worker.started.wait(), 1)
+        assert accepted.job_id
+    finally:
+        await client.close()
+        await witness.close()
+        await server.close()
+        await local.close()
 
 
 async def test_real_http_immediate_acceptance_query_list_and_owned_cancel(protocol):

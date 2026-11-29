@@ -55,7 +55,7 @@ from pydantic import ValidationError
 from jarvis.domain.mcp_plugins import McpErrorCode, McpPluginError
 from jarvis.ports.mcp_plugins import AuthorizationPrompt, OAuthCredentialStore, RemoteMcpError
 
-CLIENT_NAME = "Jarvis"
+CLIENT_NAME = "Maestro"
 AUTHORIZATION_CODE = "authorization_code"
 REFRESH_TOKEN = "refresh_token"
 _AS_METADATA_PATHS = ("/.well-known/oauth-authorization-server", "/.well-known/openid-configuration")

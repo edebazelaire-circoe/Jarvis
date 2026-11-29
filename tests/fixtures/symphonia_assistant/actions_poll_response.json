@@ -1,0 +1,16 @@
+{
+  "ok": true,
+  "session_id": "mae_4b1f0c9e2d7a4e8b9c3f5a6d7e8f9a0b",
+  "state": "live",
+  "lease_expires_at": "2026-11-27T18:01:25Z",
+  "actions": [
+    {
+      "action_id": "mact_9d2e1f0a3b4c5d6e7f8091a2b3c4d5e6",
+      "capability": "calendar_list",
+      "arguments": {"start": "2026-11-28T00:00:00+01:00", "end": "2026-11-29T00:00:00+01:00"},
+      "deadline": "2026-11-27T18:00:45Z",
+      "issued_at": "2026-11-27T18:00:25Z",
+      "turn_id": "0b0bf4cdbfd14526b3d5f85e06ddf6d2"
+    }
+  ]
+}

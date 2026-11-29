@@ -62,7 +62,7 @@ const JarvisStudioEngineCore=(function(){
     local_capability_install_disk_full:'Il manque de la place sur le disque (1,5 Go libres requis). Libérez de la place, puis réparez.',
     local_capability_install_timeout:'L’installation a dépassé 15 minutes. Vérifiez le débit, puis réparez.',
     local_capability_install_integrity_failed:'npm a refusé un paquet dont l’empreinte ne correspond pas au verrou. Ne contournez pas : réparez, et si cela se répète, le réseau altère les paquets.',
-    local_capability_install_interrupted:'Jarvis s’est arrêté pendant l’installation. Réparez pour la reprendre.',
+    local_capability_install_interrupted:'Maestro s’est arrêté pendant l’installation. Réparez pour la reprendre.',
     local_capability_install_failed:'npm a échoué. Le détail ci-dessous dit pourquoi ; réparez après l’avoir corrigé.',
     local_capability_health_failed:'L’environnement installé est abîmé. Réparez : il est refait depuis le verrou, sans toucher à vos présentations.',
   });
@@ -91,7 +91,7 @@ const JarvisStudioEngineCore=(function(){
     const base={reason,reasonFr:frenchReason(reason),repair:String(remotion.repair||''),detail,code};
     if(/JARVIS_REMOTION_SANDBOX/.test(reason+' '+(remotion.repair||'')))
       return {...base,kind:'sandbox_settings',title:'Réglages du bac à sable Remotion invalides',action:null,
-        steps:['Corrigez JARVIS_REMOTION_SANDBOX_HOST et JARVIS_REMOTION_SANDBOX_PORT (hôte de boucle locale, port libre).','Redémarrez Core vous-même : Jarvis ne se relance jamais seul.']};
+        steps:['Corrigez JARVIS_REMOTION_SANDBOX_HOST et JARVIS_REMOTION_SANDBOX_PORT (hôte de boucle locale, port libre).','Redémarrez Core vous-même : Maestro ne se relance jamais seul.']};
     if(/no Remotion adapter|no local capability store|no Remotion sandbox/.test(reason))
       return {...base,kind:'no_adapter',title:'Ce Core n’a pas de moteur Remotion',action:null,
         steps:['Ce Core a été lancé sans l’environnement Remotion (banc d’essai ou script).','Lancez Core normalement, ou configurez JARVIS_REMOTION_SANDBOX_PORT.']};

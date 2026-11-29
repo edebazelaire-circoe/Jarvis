@@ -142,7 +142,7 @@ with `PATH` = `System32;Windows`, no Python/Node variable, `JARVIS_OPEN_BROWSER=
 | `launch` | `/v1/health` ready, `installation.mode` `installed`, private runtimes `ok` with the reduced PATH, edition `presentation`, the seeded Boards and the seeded Presentation listed, no document of the profile judged corrupt, the profile migrated with its backups, `launcher.json` carrying `process_ref` |
 | `crash_core`, `crash_ui` | the child is a verified descendant (PID and creation time) of the launcher **this script started**; it is killed; the launcher restarts it, Core is ready again, the profile is intact |
 | `support_bundle` | the packaged `support-bundle` command writes its zip; a planted fake secret, the home path and the user name are absent; `%LOCALAPPDATA%` replaces the root |
-| `quit` | « Quitter JARVIS » stops everything (no process of the program left) and the program folder was never written |
+| `quit` | « Quitter Maestro » stops everything (no process of the program left) and the program folder was never written |
 | `repair` | reinstalling the same version is a repair and leaves the home byte-identical |
 | `kill_launcher` | the launcher (this script's own `Popen`) is killed: its Job Objects end every child |
 | `uninstall` | `--quiet --target`: program and key removed, home kept and still verified |
@@ -185,7 +185,7 @@ package replaces a newer one and the home stays untouched (tested).
 **Data — the boundary**: a Core refuses a base whose schema is newer than its own (`state DB schema N is
 newer than supported M`). After an update has migrated the profile, the previous program therefore
 **does not start**: the launcher shows `child_crash_loop` with Core's log, which names that cause.
-To go back, with JARVIS stopped (« Quitter JARVIS »), for each base that was migrated:
+To go back, with JARVIS stopped (« Quitter Maestro »), for each base that was migrated:
 
 1. rename the migrated base **and its own `-wal` / `-shm` if present**, with the UTC time of the
    rollback (`YYYYMMDDTHHMMSSZ`), to exactly:
@@ -221,7 +221,7 @@ after the backup; a profile copied to another Windows user or PC loses its DPAPI
 | Core or Control Center | the launcher restarts it (at most 3 times in 120 s, then `child_crash_loop` with the role and its log); data on disk is untouched | package smoke `crash_core`, `crash_ui`; `test_product_launcher.py` |
 | Voice | restarted, abandoned after 3 crashes without stopping the rest | `test_product_launcher.py` |
 | the launcher | Windows ends each child's Job Object (`KILL_ON_JOB_CLOSE`): no orphan; the next start replays the WAL of the bases | package smoke `kill_launcher` |
-| a launcher crash leaving `launcher.json` | its `process_ref` (PID + creation time) no longer matches: the installer and « Quitter JARVIS » ignore a reused PID | `test_product_launcher.py`, `test_product_setup.py`, `test_product_readiness.py` |
+| a launcher crash leaving `launcher.json` | its `process_ref` (PID + creation time) no longer matches: the installer and « Quitter Maestro » ignore a reused PID | `test_product_launcher.py`, `test_product_setup.py`, `test_product_readiness.py` |
 | the Remotion renderer / Studio | typed refusal, no fallback, job state kept; orphans found by job id | `test_remotion_release_faults.py`, render runner tests |
 | an install interrupted | operation state next to the target; the next install resumes, rollback never deletes before restoring | `test_product_setup.py`, [product-install.md](product-install.md) |
 | the installer itself killed (its extraction folder left behind) | the bootstrap's work folder is `Programs\CIRCOE\.jarvis-setup-<bootstrap PID>-<hex>`; the next successful install and the uninstall remove such folders when their bootstrap is dead (a live PID created before the folder keeps it; a reused PID does not), never the current one, never one whose files are still open (rename probe first), and an older name without PID only after one hour unchanged; the uninstall then removes `Programs\CIRCOE` if it is empty (never the home `%LOCALAPPDATA%\CIRCOE\Jarvis`) | `test_product_setup.py`, real trial of the S10 QA rework |

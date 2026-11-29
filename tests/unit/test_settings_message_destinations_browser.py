@@ -22,7 +22,9 @@ SOURCES = sorted([*ROOT.joinpath("jarvis").rglob("*.py"), *ROOT.joinpath("jarvis
                   ROOT / "jarvis" / "runtime" / "control_center.html"])
 #: Messages corrigés par la Slice 09, et combien de fois chaque fichier nomme une destination des Réglages.
 CORRECTED = {
-    "jarvis/app.py": 3,  # architecture vocale illisible, clé manquante, Gemini Live hors continuous_brain
+    # architecture vocale illisible, clé manquante, Gemini Live hors continuous_brain ; Gemini Live refusée en mode
+    # assistant Symphonia (docs/symphonia-assistant-mode.md § 3 : la pile se choisit dans Architecture & compatibilité)
+    "jarvis/app.py": 4,
     "jarvis/runtime/presentation_runtime.py": 2,  # LEGACY_REFUSAL_MESSAGE, DUPLEX_REFUSAL_MESSAGE
     "jarvis/runtime/control_center_boards.js": 1,  # refus du mode PRESENTATION
 }

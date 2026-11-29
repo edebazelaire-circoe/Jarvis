@@ -568,6 +568,21 @@ provider behind it is a `BrainBackend` port; the shipped adapter,
 `POST /api/agent/ask` route of the Control Center and is injected at the Core
 composition root. Core itself defaults to a null backend and imports no adapter.
 
+**Symphonia assistant mode** (explicit: `--mode symphonia-assistant --symphonia-url`
+or `JARVIS_ASSISTANT_MODE=symphonia` + `JARVIS_SYMPHONIA_URL`) puts the person's
+Symphonia Personal Assistant in that slot instead, through the `maestro` wire
+protocol owned by Symphonia (`docs/concepts/maestro-interface.md` there). There is
+no silent fallback to the local brain: an unreachable Symphonia is a persistent
+red `degraded` state with a stable reason, published as the `assistant` block of
+`/v1/health`. Client contract, connection states, containment of every other local
+answering path and the Desktop launch/focus contract:
+[symphonia-assistant-mode.md](symphonia-assistant-mode.md); typed contract
+`jarvis/domain/symphonia_assistant.py`. The adapter is
+`jarvis/adapters/symphonia_brain.py` (`SymphoniaPersonalAssistantBrainBackend`, selected by
+`_brain_backend_from_env` through `resolve_assistant_mode`): its `SymphoniaConnection` is
+started with Core (`start_connection`), keeps the session cookie in memory and the Maestro
+Session alive by long-poll, and feeds `/v1/health` (`assistant_status`).
+
 Each brain turn carries an optional `context` field on that route: the surface's
 addressing verdict (`addressed` / `uncertain`), the public working state, as
 produced by `BrainWorkingState.to_rehydration_payload()`, and — when Core could

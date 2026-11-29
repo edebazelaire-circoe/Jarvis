@@ -5,7 +5,7 @@ Contrat : `docs/settings/settings-shell.md` § « Catégories en page pleine » 
 la page ; le harnais CDP de `test_wake_word_settings_browser.py` clique, tape et mesure. Ce que ce fichier prouve :
 
 - Architecture & Agents et Mémoire & Connaissances s'ouvrent en page pleine, comme Personnalisation : × et ← ronds en
-  haut à gauche (retours Human du 25/10), fil d'Ariane « JARVIS › Paramètres » (texte), icône de la catégorie devant le
+  haut à gauche (retours Human du 25/10), fil d'Ariane « Maestro › Paramètres » (nom visible du produit, PM-D8) (texte), icône de la catégorie devant le
   grand titre, phrase, onglets de page (`.set-tab`), sans rail ; le focus va à l'onglet ouvert ; ← ramène au hub,
   Échap ferme, le focus revient au bouton Réglages ;
 - les trois autres catégories gardent le shell à rail (mêmes × et ← en haut à gauche), et « Réglages détaillés » de
@@ -96,7 +96,7 @@ async def test_three_mockup_categories_open_as_full_pages_and_the_others_keep_th
         page = got(step, name)
         assert page["layout"] == "page" and page["category"] == category, page
         assert page["rail"] is False, ("pas de rail sur une page pleine", page)
-        assert page["crumb"].replace(" ", "") == "JARVIS›Paramètres" and page["titleClass"] == "set-title" and page["lead"], page
+        assert page["crumb"].replace(" ", "") == "Maestro›Paramètres" and page["titleClass"] == "set-title" and page["lead"], page
         assert page["crumbButtons"] == 0, ("le fil d'Ariane est un texte : le retour au hub est la flèche ←", page)
         assert page["iconBeforeTitle"], ("l'icône de la catégorie précède son titre", page)
         assert page["closeRound"] and page["closeAt"][0] < 60 and page["closeAt"][1] < 60, ("× rond en haut à gauche", page)

@@ -249,7 +249,7 @@ def test_la_capture_d_ecran_confirme_brievement_puis_revient(tmp_path):
     ("permission_denied", "audio", "accès au micro refusé par Windows"),
     ("already_active", "screen", "déjà en cours"),
     ("storage_full", "audio", "disque plein"),
-    ("core_unreachable", "audio", "Core de Jarvis injoignable"),
+    ("core_unreachable", "audio", "Core de Maestro injoignable"),
     ("core_timeout", "screen", "pas de réponse à temps, issue inconnue"),
     ("unsupported_source", "screen", "aucune source de capture installée"),
     ("brand_new_code", "audio", "échec (brand_new_code)"),
@@ -824,7 +824,7 @@ def test_statut_perdu_un_arret_accepte_oublie_la_capture_connue(tmp_path):
         stops:h.calls.filter(c=>c.method==='POST').length});
     """)
     assert v["before"] == ["unknown", "stop", True]
-    assert v["after"] == ["unknown", None, False, "Enregistrement audio : état inconnu, Jarvis injoignable"]
+    assert v["after"] == ["unknown", None, False, "Enregistrement audio : état inconnu, Maestro injoignable"]
     assert v["stops"] == 1, "rien à réarrêter : la capture n'est plus « connue ouverte »"
 
 
@@ -842,7 +842,7 @@ def test_un_arret_refuse_ne_montre_jamais_l_attente_a_cote_de_la_note(tmp_path):
     """)
     assert v["withNote"] and "stopping" not in v["withNote"], v["withNote"]
     assert v["end"] == ["active", "stop", True]
-    assert v["note"] == "Enregistrement audio non arrêté — Core de Jarvis injoignable (core_unreachable)."
+    assert v["note"] == "Enregistrement audio non arrêté — Core de Maestro injoignable (core_unreachable)."
 
 
 def test_une_fin_venue_d_ailleurs_dit_precedent_interrompu(tmp_path):
@@ -958,7 +958,7 @@ def test_statut_inconnu_ni_demarrage_ni_capture_d_ecran_et_la_raison_est_dite(tm
     """)
     assert v["a"] is None and v["b"] is None and v["posts"] == 0
     assert v["reads"] == 2, "chaque demande relit le statut tout de suite"
-    assert v["note"]["text"] == ("Capture d’écran non prise — état des captures inconnu, Jarvis injoignable "
+    assert v["note"]["text"] == ("Capture d’écran non prise — état des captures inconnu, Maestro injoignable "
                                  "(status_unknown).")
     assert v["logs"] == ["capture_rail.start_refused", "capture_rail.screenshot_refused"]
 

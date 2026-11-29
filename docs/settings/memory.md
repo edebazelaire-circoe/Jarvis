@@ -183,7 +183,7 @@ La categorie `memory_knowledge` (« Memoire & connaissances ») a **trois onglet
 `tasks/refonte-ui-settings/references/ui/04-memory-settings.png` : **Memoire** (section `recall`),
 **Connaissances** (`knowledge_sources`) et **Memory Center** (`memory_center`). Depuis la Slice 07 de
 refonte-ui-settings, elle s ouvre **en page pleine** (`page` au registre, `settings-shell.md` § 1 bis) : × en haut a
-gauche, fil d Ariane « JARVIS › Parametres », grand titre, phrase, onglets de page `.set-tab`, sans rail ; pas d avatar
+gauche, fil d Ariane « Maestro › Parametres », grand titre, phrase, onglets de page `.set-tab`, sans rail ; pas d avatar
 (aucune donnee de profil reelle). Controles : primitives de la fondation (`visual-foundation.md`) — panneaux
 `.set-panel`, medaillons `.set-medallion`, interrupteurs `JarvisSettingsUI.toggle` (bouton `role=switch`, etat dans
 `aria-checked`, liaison au clic), curseurs `.set-range`, cartes de mode `.set-choice` (temoin radio garde visible au

@@ -59,26 +59,26 @@
     annotation_dimensions_mismatch:'dimensions différentes de la capture',
     annotation_not_png:'image non PNG',annotation_empty:'image vide',
     annotation_source_not_ready:'la capture n’est pas terminée',annotation_source_invalid:'ce n’est pas une capture d’écran',
-    artifact_not_found:'la capture n’existe plus chez Jarvis Core',
-    core_unreachable:'Jarvis Core est injoignable',network_error:'le Control Center est injoignable',
+    artifact_not_found:'la capture n’existe plus chez Maestro Core',
+    core_unreachable:'Maestro Core est injoignable',network_error:'le Control Center est injoignable',
     core_timeout:'pas de réponse à temps : issue inconnue, vérifiez avant de réessayer',
     client_timeout:'pas de réponse à temps : issue inconnue, vérifiez avant de réessayer',
   });
   const ID=/^jart_[A-Za-z0-9_]{1,96}$/;
   /* Phrases d'un refus de suppression ; le code est toujours montré à côté. */
   const DELETE_TEXT=Object.freeze({
-    artifact_not_found:'elle n’existe plus chez Jarvis Core',
+    artifact_not_found:'elle n’existe plus chez Maestro Core',
     artifact_has_dependents:'d’autres éléments en dérivent (une annotation, par exemple)',
     artifact_still_pending:'elle est encore en cours d’écriture',
-    core_unreachable:'Jarvis Core est injoignable',
-    core_timeout:'Jarvis Core n’a pas répondu à temps : relisez avant de réessayer',
+    core_unreachable:'Maestro Core est injoignable',
+    core_timeout:'Maestro Core n’a pas répondu à temps : relisez avant de réessayer',
     client_timeout:'pas de réponse à temps : relisez avant de réessayer',
     network_error:'le Control Center est injoignable',
   });
   const PAYLOAD_TEXT=Object.freeze({
     artifact_not_found:'capture introuvable',artifact_payload_missing:'fichier absent',artifact_no_payload:'aucun fichier',
-    payload_too_large_for_relay:'trop lourde pour l’aperçu',core_unreachable:'Jarvis Core injoignable',
-    core_timeout:'Jarvis Core trop lent',payload_timeout:'délai dépassé',payload_unreadable:'image illisible',
+    payload_too_large_for_relay:'trop lourde pour l’aperçu',core_unreachable:'Maestro Core injoignable',
+    core_timeout:'Maestro Core trop lent',payload_timeout:'délai dépassé',payload_unreadable:'image illisible',
   });
 
   const isObject=v=>!!v&&typeof v==='object'&&!Array.isArray(v);
@@ -260,7 +260,7 @@
       if(!answer||answer.ok!==true){
         const code=answer&&answer.code||'chat_unavailable';
         log('warn','send_refused',{artifact_id:item.artifactId,code});
-        S.note={tone:'bad',code,text:`Envoi à Jarvis impossible (${code}).`};arm();changed();
+        S.note={tone:'bad',code,text:`Envoi à Maestro impossible (${code}).`};arm();changed();
         return 'refused';
       }
       log('info','sent_to_chat',{artifact_id:item.artifactId,pending:!!answer.pending});
@@ -663,7 +663,7 @@ ${E} .sp-ed-status[data-tone=bad]{color:var(--danger,#ff6577)}
     const cap=el('figcaption','sp-cap'),title=el('span','sp-title'),meta=el('span','sp-meta');
     const actions=el('div','sp-actions');actions.setAttribute('role','group');actions.setAttribute('aria-label','Actions sur la capture');
     const button=(act,label,iconName)=>{const b=el('button');b.type='button';b.dataset.spAct=act;b.append(icon(iconName),document.createTextNode(label));return b};
-    const openB=button('open','Ouvrir','open'),sendB=button('send','Envoyer à Jarvis','send'),deleteB=button('delete','Supprimer','delete');
+    const openB=button('open','Ouvrir','open'),sendB=button('send','Envoyer à Maestro','send'),deleteB=button('delete','Supprimer','delete');
     const deleteLabel=deleteB.lastChild;let busyTick=0;
     const annotateB=button('annotate','Annoter','annotate');
     actions.append(sendB,openB,annotateB,deleteB);
@@ -690,7 +690,7 @@ ${E} .sp-ed-status[data-tone=bad]{color:var(--danger,#ff6577)}
       actions:{
         confirm:item=>typeof window.confirmDialog==='function'
           ?window.confirmDialog({title:'Supprimer cette capture d’écran ?',danger:true,confirmLabel:'Supprimer',
-            lines:[[item.title,''],'Le fichier est retiré de Jarvis. Cette action est définitive.']})
+            lines:[[item.title,''],'Le fichier est retiré de Maestro. Cette action est définitive.']})
           :Promise.reject(new Error('confirmDialog absent')),
         remove:id=>deleteArtifact(id).then(answer=>{if(lightbox.isOpen()&&lightbox.id()===id)lightbox.shut('deleted');return answer}),
         attach:spec=>{
@@ -730,7 +730,7 @@ ${E} .sp-ed-status[data-tone=bad]{color:var(--danger,#ff6577)}
         thumbTimer=setTimeout(()=>{thumbTimer=0;if(controller.view().image==='loading')controller.imageFailed(item.artifactId,'payload_timeout')},
           TIMING.thumbDeadlineMs);
         host.hidden=false;
-        say(`${item.title} enregistrée. Aperçu affiché : Envoyer à Jarvis, Ouvrir, Annoter ou Supprimer.`);
+        say(`${item.title} enregistrée. Aperçu affiché : Envoyer à Maestro, Ouvrir, Annoter ou Supprimer.`);
       }
       thumb.dataset.spImage=v.image;
       if(v.image==='failed')phText.textContent=payloadText(v.imageCode);

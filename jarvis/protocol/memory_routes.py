@@ -344,11 +344,7 @@ class MemoryProtocolRoutes:
         _only(request, {"q", "limit"})
         query = self._query(request)
         outcome = await self._tools().search(query, _int(request, "limit", 6, 1, 8) or 6)
-        return web.json_response({
-            "items": [{"id": item.memory_id, "title": item.title, "text": item.snippet, "level": item.level.value,
-                       "retention": item.retention.value, "source": item.provenance_ref, "revision": item.revision,
-                       "why": item.why} for item in outcome.items],
-            "degraded": list(outcome.degraded), "calls_left": outcome.calls_left})
+        return web.json_response(outcome.to_payload())
 
     async def brain_read(self, request: web.Request) -> web.Response:
         _only(request, set())

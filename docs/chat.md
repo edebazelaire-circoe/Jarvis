@@ -297,7 +297,7 @@ order:
    `voice_switching`, `voice_error`, `voice_unknown`.
 5. **Attachments** (Slice 07): each id exists (404 `attachment_not_found`), is
    of kind `upload` with provenance `chat_attachment` **or of kind
-   `screenshot`** (orbital-ui Slice 05, D7: « Envoyer à Jarvis » from the
+   `screenshot`** (orbital-ui Slice 05, D7: « Envoyer à Maestro » from the
    screenshot preview) and belongs to the open Session (400
    `attachment_not_allowed`), is linked to the Board of the
    target binding (409 `attachment_other_board`, journal
@@ -716,7 +716,7 @@ chat state owner: no second module.
 - **States per attachment** (a row above the composer: name, size, state,
   elapsed counter, action, ×):
   - `uploading` « Envoi N % » with a progress bar and counter, then
-    « Vérification par Jarvis Core… » once the last byte left (Core bounds,
+    « Vérification par Maestro Core… » once the last byte left (Core bounds,
     sniffs, stores);
   - `ready` « Prête »;
   - `ready` with `brain_readable = false` « Prête · jointe, mais le Brain ne
@@ -981,13 +981,13 @@ Implementation (Slice 06), beyond the rules above (the bottom-right tab rules of
   when that Board comes back, never carried to another Board (a
   `chat_conversation_not_foreground` refusal leaves it on its own Board).
 - Core-side `core_unreachable`, `core_timeout`, `core_unavailable` read
-  « Jarvis Core ne répond pas »; « Control Center ne répond pas » only for the
+  « Maestro Core ne répond pas »; « Control Center ne répond pas » only for the
   browser's own timeout or network failure. A relayed read must **outlast the
   relay** (QA S06, Slice 07b): the relay answers 504 `core_timeout` after 10 s
   (the Control Center's HTTP session budget towards Core), so the state read
   waits 13 s and the voice-disable request 12 s; a shorter client timeout cut
   that answer and blamed the Control Center. A state read slower than 3 s
-  shows « Jarvis tarde à répondre · lecture de l'état » with its counter.
+  shows « Maestro tarde à répondre · lecture de l'état » with its counter.
 - **One coherent status line**: while the state cannot be read the feed line
   says « Connexion interrompue · <cause> · nouvel essai » with the time since
   the first failure, never « En direct » next to a « ne répond pas » lock. A

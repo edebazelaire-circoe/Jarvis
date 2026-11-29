@@ -108,8 +108,12 @@ class BrainConfigService:
     def __init__(self, graph: ArchitectureGraphService, *, store: BrainConfigStore | None = None,
                  prompts: PromptOverrideStore | None = None, catalog: CatalogProvider | None = None,
                  environ: Mapping[str, str] | None = None, journal: Any = None,
-                 after_settings_write: Callable[[dict[str, Any]], None] | None = None) -> None:
+                 after_settings_write: Callable[[dict[str, Any]], None] | None = None,
+                 main_brain_lock: str | None = None) -> None:
         self.graph = graph
+        #: Mode assistant Symphonia (`docs/symphonia-assistant-mode.md` § 3) : la raison dite à la personne quand le
+        #: choix du cerveau principal (`provider`, `model` de Core) est verrouillé ; `None` en mode local.
+        self.main_brain_lock = main_brain_lock
         self.store = store or BrainConfigStore(graph.runtime_root)
         if prompts is None:
             from jarvis.runtime.prompt_catalog import default_prompt_registry
@@ -219,14 +223,17 @@ class BrainConfigService:
         agent_cli = effective_agent_cli(settings.get("agent_cli"), environ=self.environ)
         model = resolve_agent_settings(settings, agent_cli, environ=self.environ)["model"]
         items = await catalog.items("subagents", "text")
+        locked = self.main_brain_lock
         fields["provider"] = _field(
-            agent_cli, editable=True, applies=Applies.CORE_RESTART, owner="agent_cli",
-            reason="Le CLI cerveau relit ce choix à son lancement (Back Brain : au démarrage de Core).",
-            choices=_cli_choices(items, agent_cli, catalog, edition_capabilities(self.environ)))
+            agent_cli, editable=locked is None, applies=Applies.CORE_RESTART, owner="agent_cli",
+            reason=locked or "Le CLI cerveau relit ce choix à son lancement (Back Brain : au démarrage de Core).",
+            choices=_cli_choices(items, agent_cli, catalog, edition_capabilities(self.environ)),
+            **({"locked_by": "assistant_mode"} if locked else {}))
         fields["model"] = _field(
-            model, editable=True, applies=Applies.CORE_RESTART, owner=f"agent_cli_settings.{agent_cli}.model",
-            reason="Vide : le CLI garde son modèle par défaut. Relu au lancement du CLI cerveau.",
-            choices=_model_choices(items, model, catalog, agent_id=agent_cli, default_label=CLI_DEFAULT_LABEL))
+            model, editable=locked is None, applies=Applies.CORE_RESTART, owner=f"agent_cli_settings.{agent_cli}.model",
+            reason=locked or "Vide : le CLI garde son modèle par défaut. Relu au lancement du CLI cerveau.",
+            choices=_model_choices(items, model, catalog, agent_id=agent_cli, default_label=CLI_DEFAULT_LABEL),
+            **({"locked_by": "assistant_mode"} if locked else {}))
         fields["instructions"] = self._instructions("backend.system.addition", _PROMPT_APPLIES["core"])
         level = loaded.document.delegation_for("core")
         launched = launched_delegation(self.runtime_root)

@@ -218,7 +218,7 @@
      disent ; la bascule, la création et le renommage n'ouvrent aucune couche et restent permis. */
   const RUN_BLOCKED='Indisponible pendant la lecture : arrêtez la présentation dans Variantes, puis réessayez.';
   const ARCHIVE_ACTIVE_REASON='Le Board actif ne peut pas être archivé : basculez d’abord sur un autre Board.';
-  const NEW_SESSION_HINT='Nouvelle conversation avec Jarvis sur ce Board. Le Board, ses tâches et le travail en cours sont conservés.';
+  const NEW_SESSION_HINT='Nouvelle conversation avec Maestro sur ce Board. Le Board, ses tâches et le travail en cours sont conservés.';
   const ARCHIVED_HINT='Archivés : lisibles dans le gestionnaire Sessions & Boards, ils ne s’ouvrent plus.';
   const INSPECT_MISSING='Le gestionnaire Sessions & Boards n’est pas installé : ouvrez Sessions & Boards depuis le dock (WSP).';
 
@@ -382,10 +382,10 @@
      Slice 08), tout reste disponible, comme avant. */
   const SOON=Object.freeze({
     tag:'Bientôt disponible',
-    said:label=>`${label} : bientôt disponible. Cette édition de Jarvis crée des Boards Présentation.`,
+    said:label=>`${label} : bientôt disponible. Cette édition de Maestro crée des Boards Présentation.`,
     row:label=>`Board ${label} : ce type n’est pas disponible dans cette édition. Il reste lisible, renommable et archivable, mais ne s’ouvre pas.`,
   });
-  const KIND_WAIT='Lecture des types de Board auprès de Jarvis…';
+  const KIND_WAIT='Lecture des types de Board auprès de Maestro…';
 
   /* `edition` : l'état de `JarvisProductEdition` (`{status, model, error, since}`), ou `null` sans source. */
   function kindChoiceOf(kind,edition){
@@ -405,7 +405,7 @@
     if(!edition.model){
       if(edition.status==='error'&&edition.error){
         const said=refusalOf(edition.error);
-        const cause=said.code==='timeout'?'Jarvis n’a pas répondu à temps.':said.text;
+        const cause=said.code==='timeout'?'Maestro n’a pas répondu à temps.':said.text;
         return {tone:'bad',retry:true,code:said.code,
           text:`Types de Board illisibles — ${cause} La création attend leur lecture.`,
           detail:said.detail&&said.detail!==said.text?`${said.code} · ${said.detail}`:said.code};
@@ -462,19 +462,19 @@
     ENTRY_FAILED:'entry_failed',INACTIVE:'inactive'});
   const PRESENCE_TEXT=Object.freeze({
     listening:Object.freeze({line:'Écoute la salle',tone:'live',
-      said:'Séance PRESENTATION : Jarvis écoute la salle.'}),
+      said:'Séance PRESENTATION : Maestro écoute la salle.'}),
     deaf:Object.freeze({line:'Sourd à la salle',tone:'warn',
       said:'Séance PRESENTATION ouverte mais sourde à la salle : la transcription '
-        +'ambiante est indisponible. Jarvis n’entend que ce qui lui est adressé.'}),
+        +'ambiante est indisponible. Maestro n’entend que ce qui lui est adressé.'}),
     refused:Object.freeze({line:'Refusé par la voix',tone:'bad',
       said:'PRESENTATION refusé : l’architecture vocale ne le porte pas (une session '
         +'continue est requise, le Duplex est exclu). Changez-la dans Réglages › Avancé & Diagnostics › Architecture & compatibilité.',
       /* Édition produit (surfaces de développement cachées, Slice 08 presentation-edition) : la page citée plus haut
          n'y est pas montrée ; la phrase ne renvoie pas vers une impasse et ne parle pas le jargon du moteur vocal. */
-      saidProduct:'La séance de présentation n’a pas pu démarrer : la configuration vocale actuelle de Jarvis ne la '
-        +'permet pas. Jarvis reste adressable, mais n’écoute pas la salle. Ce réglage se change en mode développeur.'}),
+      saidProduct:'La séance de présentation n’a pas pu démarrer : la configuration vocale actuelle de Maestro ne la '
+        +'permet pas. Maestro reste adressable, mais n’écoute pas la salle. Ce réglage se change en mode développeur.'}),
     entry_failed:Object.freeze({line:'Entrée échouée',tone:'bad',
-      said:'PRESENTATION n’a pas pu ouvrir le micro partagé : Jarvis reste adressable, '
+      said:'PRESENTATION n’a pas pu ouvrir le micro partagé : Maestro reste adressable, '
         +'mais n’écoute pas la salle.'}),
     inactive:Object.freeze({line:'Séance inactive',tone:'idle',
       said:'Aucune séance PRESENTATION ne tourne encore.'}),
@@ -2151,7 +2151,7 @@ ${H} .bd-sr,${P} .bd-sr{position:absolute;width:1px;height:1px;padding:0;margin:
       const boardTitle=text(block.active&&block.active.title);
       if(askConfirm){
         const yes=await askConfirm({title:'Démarrer une nouvelle session ?',confirmLabel:'Nouvelle session',
-          lines:[`Nouvelle conversation avec Jarvis, sur le Board « ${boardTitle} ».`,
+          lines:[`Nouvelle conversation avec Maestro, sur le Board « ${boardTitle} ».`,
             'Le Board, ses tâches et le travail en arrière-plan sont conservés.',
             'La conversation actuelle est close ; elle reste dans l’historique.']});
         if(!yes){log('info','boards.new_session_cancelled',{});return null}

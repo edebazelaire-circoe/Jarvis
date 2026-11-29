@@ -1,0 +1,9 @@
+{
+  "ok": false,
+  "status": 401,
+  "code": "auth_required",
+  "message": "Authentification requise : connectez-vous pour accéder à Symphonia.",
+  "details": {"reason": "no_session"},
+  "error": "Authentification requise : connectez-vous pour accéder à Symphonia.",
+  "error_code": "auth_required"
+}

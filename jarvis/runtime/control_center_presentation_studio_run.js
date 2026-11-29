@@ -127,16 +127,16 @@
   function voiceState(view){
     if(!view.jarvis_speaks)return null;
     const presenter=view.presenter||{};
-    if(view.speaking==='jarvis')return {state:'speaking',text:'Jarvis parle'};
-    if(view.phase==='paused'||view.phase==='detour')return {state:'paused',text:'Jarvis se tait (pause)'};
-    if(presenter.line==='pending'&&view.phase==='playing')return {state:'waiting',text:'Jarvis va parler…'};
-    return {state:'quiet',text:'Jarvis se tait'};
+    if(view.speaking==='jarvis')return {state:'speaking',text:'Maestro parle'};
+    if(view.phase==='paused'||view.phase==='detour')return {state:'paused',text:'Maestro se tait (pause)'};
+    if(presenter.line==='pending'&&view.phase==='playing')return {state:'waiting',text:'Maestro va parler…'};
+    return {state:'quiet',text:'Maestro se tait'};
   }
   /* WHY a run is paused, in the user's words: the voice cases are named (Core's `presenter.interrupt_source`), never a silent pause. */
   const INTERRUPT_CAUSE=Object.freeze({
     user_turn:'vous avez pris la parole',
-    floor_taken:'un son a été capté : Jarvis s’est arrêté pour vous laisser la parole',
-    speech_interrupted:'la parole de Jarvis a été coupée'});
+    floor_taken:'un son a été capté : Maestro s’est arrêté pour vous laisser la parole',
+    speech_interrupted:'la parole de Maestro a été coupée'});
   function pauseReason(v){
     const presenter=v&&v.presenter||{};
     if(presenter.interrupted){
@@ -154,18 +154,18 @@
     const phase=v.phase||'idle';
     const pending=v.pending==='pause'?' · pause demandée':v.pending==='detour'?' · détour demandé':'';
     const scene=v.scene||{},pos=v.position||{},item=v.item||{};
-    const who=item.presenter==='user'?'vous':item.presenter==='jarvis'?'Jarvis':'silence';
+    const who=item.presenter==='user'?'vous':item.presenter==='jarvis'?'Maestro':'silence';
     const el=v.elapsed||{};
     const ms=Math.max(0,Number.isFinite(elapsedMs)?elapsedMs:(el.item_ms||0));
     const next=v.next;
     const lines=[];
-    if(v.jarvis_speaks)lines.push('Jarvis présente : mode réglé sur SIMPLE pour cette lecture, rétabli à l\'arrêt.');
+    if(v.jarvis_speaks)lines.push('Maestro présente : mode réglé sur SIMPLE pour cette lecture, rétabli à l\'arrêt.');
     if(v.art_direction==='fallback')lines.push('Direction artistique de secours (aucune n\'a été choisie).');
     else if(v.art_direction==='none')lines.push('Répétition sans direction artistique.');
     if(v.pending)lines.push(v.pending==='pause'?'Pause demandée : elle prend effet à la fin de l\'élément en cours (séquence ou parole qui ne se coupe pas).':
       'Détour demandé : il s\'affiche à la fin de l\'élément en cours.');
     const cause=pauseReason(v);
-    if(cause&&(phase==='paused'||v.pending==='pause'))lines.push(`En pause : ${cause}. Jarvis attend votre « continuer » (il reprendra la ligne depuis son début), il ne repart jamais seul.`);
+    if(cause&&(phase==='paused'||v.pending==='pause'))lines.push(`En pause : ${cause}. Maestro attend votre « continuer » (il reprendra la ligne depuis son début), il ne repart jamais seul.`);
     if(v.follower==='absent')lines.push(P.FOLLOWER_ABSENT);
     else if(v.follower==='waiting')lines.push(P.FOLLOWER_WAITING);
     const pageWait=v.page_wait?P.pageWaitText(v.page_wait,scene):null;

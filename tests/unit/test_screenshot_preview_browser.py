@@ -266,7 +266,7 @@ async def test_delete_refusal_keeps_preview_and_capture_truth(stack, tmp_path):
     r = out["reads"]
     refused = r["refused"]
     assert refused["hidden"] is False and refused["note"]["text"] == (
-        "Suppression refusée : elle n’existe plus chez Jarvis Core (artifact_not_found).")
+        "Suppression refusée : elle n’existe plus chez Maestro Core (artifact_not_found).")
     assert "true" not in [b[2] for b in refused["buttons"]], "actions stay usable after a refusal"
     assert r["wrong"] == [400, "invalid_artifact"]
     recent = await stack.core.captures.recent(limit=5)

@@ -86,10 +86,10 @@ def test_interrupted_speech_states_only_the_heard_duration_the_events_carry():
     with_played = make_event(T.MOUTH_SPEECH_INTERRUPTED, "sp", producer=voice, ms=3000, attributes={"played_ms": 1420},
                              **ids)
     text = render_transcript([started, with_played], conversation_id="conv-a")
-    assert "Jarvis [interrompu après 1,4 s entendues] : Une longue phrase." in text
+    assert "Maestro [interrompu après 1,4 s entendues] : Une longue phrase." in text
     unknown = replace(with_played, attributes={"reason": "voice_background"})
     text = render_transcript([started, unknown], conversation_id="conv-a")
-    assert "Jarvis [interrompu, durée entendue inconnue] : Une longue phrase." in text
+    assert "Maestro [interrompu, durée entendue inconnue] : Une longue phrase." in text
 
 
 def test_reflex_and_missing_text_are_labelled_never_invented():
@@ -97,8 +97,8 @@ def test_reflex_and_missing_text_are_labelled_never_invented():
     reflex = make_event(T.MOUTH_REFLEX_STARTED, "x", producer=voice, correlation_id="c", attributes={"output_id": "o"})
     started = make_event(T.MOUTH_SPEECH_STARTED, "sp", producer=voice, ms=10, speech_id="sp", span_id="sp")
     text = render_transcript([reflex, started], conversation_id="conv-a")
-    assert "[10:00:00.000] Jarvis (réflexe) : (texte non enregistré)" in text
-    assert "[10:00:00.010] Jarvis [en cours] : (texte non enregistré)" in text
+    assert "[10:00:00.000] Maestro (réflexe) : (texte non enregistré)" in text
+    assert "[10:00:00.010] Maestro [en cours] : (texte non enregistré)" in text
 
 
 def test_diagnostic_items_never_reach_the_plain_transcript():
@@ -118,7 +118,7 @@ def test_anomalies_are_named_in_detailed_mode_only():
     plain = render_transcript([opened, early], conversation_id="conv-a")
     detailed = render_transcript([opened, early], conversation_id="conv-a", mode=TranscriptMode.DETAILED)
     assert "anomalies" not in plain
-    assert "Jarvis [anomalies : close_before_open] : Texte." in detailed
+    assert "Maestro [anomalies : close_before_open] : Texte." in detailed
 
 
 def test_empty_and_unknown_conversations_render_an_explicit_empty_state():
@@ -240,7 +240,7 @@ def test_an_explicit_local_offset_shifts_times_and_days_and_is_stated():
     paris = render_transcript(events, conversation_id="conv-t", utc_offset_minutes=120)
     assert "Mode : simple · heures UTC+02:00 · 25 événements lus" in paris
     assert "[12:00:00.000] Utilisateur : Jarvis, prépare le dossier de vol de Paul." in paris
-    assert "— 2026-09-17 —\n[12:00:05.000] Jarvis [en cours]" in paris
+    assert "— 2026-09-17 —\n[12:00:05.000] Maestro [en cours]" in paris
     late = make_event(T.USER_TRANSCRIPT_ACCEPTED, "late", ms=15 * 3600 * 1000, content="Tard.")  # 01:00 UTC next day
     assert "— 2026-09-16 —\n[19:30:00.000] Utilisateur : Tard." in render_transcript(
         [late], conversation_id="conv-a", utc_offset_minutes=-330)

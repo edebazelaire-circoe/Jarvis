@@ -77,24 +77,24 @@ class AgendaSettings:
 #: français, type, bornes, défaut. Une seule table ; la page et l'outil la lisent.
 FIELDS: tuple[dict[str, Any], ...] = (
     {"key": "enabled", "type": "boolean", "label": "Rappels de rendez-vous",
-     "help": "Interrupteur général. Éteint, JARVIS ne relève plus l'agenda et ne dit plus rien de lui-même "
+     "help": "Interrupteur général. Éteint, Maestro ne relève plus l'agenda et ne dit plus rien de lui-même "
              "à propos des rendez-vous. Agit à chaud.",
      "default": True},
     {"key": "lead_minutes", "type": "text", "label": "Rappels avant l'heure (minutes)",
-     "help": "Combien de minutes avant un rendez-vous JARVIS vous le rappelle, séparées par des virgules : "
+     "help": "Combien de minutes avant un rendez-vous Maestro vous le rappelle, séparées par des virgules : "
              "« 30, 10 » = un rappel à 30 minutes puis un à 10. Jusqu'à 4 valeurs, de 1 à 1440. "
              "Vide = aucun rappel avant l'heure.",
      "default": ", ".join(str(m) for m in DEFAULT_LEAD_MINUTES)},
     {"key": "morning_time", "type": "text", "label": "Rappel du matin (heure)",
-     "help": "Heure (HH:MM) à laquelle JARVIS vous rappelle, le matin même, les rendez-vous d'avant midi "
+     "help": "Heure (HH:MM) à laquelle Maestro vous rappelle, le matin même, les rendez-vous d'avant midi "
              "pas encore commencés. Vide = pas de rappel du matin.",
      "default": DEFAULT_MORNING_TIME},
     {"key": "evening_time", "type": "text", "label": "Rappel de la veille au soir (heure)",
-     "help": "Heure (HH:MM) à laquelle JARVIS vous prévient, la veille, des rendez-vous du lendemain matin "
+     "help": "Heure (HH:MM) à laquelle Maestro vous prévient, la veille, des rendez-vous du lendemain matin "
              "(avant midi). Vide = pas de rappel la veille.",
      "default": DEFAULT_EVENING_TIME},
     {"key": "late_minutes", "type": "number", "label": "Rappel « rendez-vous en cours / manqué » (minutes après l'heure)",
-     "help": "Combien de minutes après le début JARVIS vous dit que le rendez-vous est en cours, si vous ne lui avez "
+     "help": "Combien de minutes après le début Maestro vous dit que le rendez-vous est en cours, si vous ne lui avez "
              "pas parlé depuis le dernier rappel. 0 = jamais.",
      "minimum": 0, "maximum": 120, "step": 1, "default": DEFAULT_LATE_MINUTES},
     {"key": "refresh_minutes", "type": "number", "label": "Relecture de l'agenda (minutes)",
