@@ -648,12 +648,14 @@ html[data-jarvis-theme="cosmos"] .choice.theme-choice.selected{
   apiObject.register({
     id:'cosmos',name:'Cosmos',status:'experimental',preview:'cosmos',
     description:'Interface épurée et incarnation réactive aux états de Maestro.',
-    mount(){setCosmosTools(true);cosmosRenderer.mount()},
-    unmount(){cosmosRenderer.unmount();setCosmosTools(false)},
+    mount(){setCosmosTools(true);cosmosRenderer.mount();orbActivity.sync()},
+    unmount(){orbActivity.stop();cosmosRenderer.unmount();setCosmosTools(false)},
     setState(next){cosmosRenderer.setSnapshot(next)},
   });
 
   window.JarvisThemeAPI=apiObject;
+  /* Lecture rapide de l'activité de la boule (tests navigateur, diagnostic) : `state()` dit si elle tourne. */
+  window.JarvisOrbActivity=Object.freeze({state:()=>orbActivity.state(),fresh:()=>orbActivity.fresh()});
 
   function appearanceHtml(){
     const active=apiObject.current();
@@ -708,19 +710,86 @@ html[data-jarvis-theme="cosmos"] .choice.theme-choice.selected{
     registerSettingsSection(THEME_SCENE_SECTION);
   }
 
+  /* `/api/status` (sondé chaque seconde) porte l'état de la boule tant que la lecture rapide ci-dessous n'est pas
+     fraîche : sans elle (autre thème, page masquée, route en échec), rien ne change pour la page. */
   function bridgeStatusApi(){
     const baseApi=api;
     api=async function(path,opts){
       const value=await baseApi(path,opts);
-      if(typeof path==='string'&&path.split('?')[0]==='/api/status'&&value&&typeof value==='object'){
+      if(typeof path==='string'&&path.split('?')[0]==='/api/status'&&value&&typeof value==='object'&&!orbActivity.fresh()){
         apiObject.setState({state:value.voice_state||'idle',online:value.voice_online===true});
       }
       return value;
     };
     baseApi('/api/status').then(value=>{
-      apiObject.setState({state:value.voice_state||'idle',online:value.voice_online===true});
-    }).catch(()=>apiObject.setState({state:'idle',online:false}));
+      if(!orbActivity.fresh())apiObject.setState({state:value.voice_state||'idle',online:value.voice_online===true});
+    }).catch(()=>{if(!orbActivity.fresh())apiObject.setState({state:'idle',online:false})});
   }
+
+  /* ---- maestro activity follower (docs/symphonia-assistant-mode.md § 8 bis) ----------------------------------------
+     « Exactement la même activité que dans sa fenêtre » (l'Humain, 2026-11-29) : la boule de l'accueil de Symphonia
+     (Desktop) lit `GET /api/maestro/activity` toutes les 200 ms ; la boule de CETTE fenêtre la lit au même rythme,
+     tant que le thème Cosmos est actif ET la page visible — les deux changent dans la même fenêtre d'environ 200 ms,
+     depuis la même source (`read_voice_signal`, que `/api/status` utilise aussi). Une lecture à la fois, la suivante
+     200 ms après le DÉBUT de la précédente ; ordonnées par (`epoch`, `seq`) ; une lecture de moins d'une seconde
+     porte la boule, `/api/status` (1 s, inchangé pour tout le reste) la reprend sinon. Le circuit imprimé n'en lit
+     rien. Un échec n'éteint rien — la boule reste juste par `/api/status` — : il est dit une fois par série sur la
+     console (avertissement), le retour aussi ; une route absente (404 : un serveur qui ne la sert pas) arrête la
+     lecture rapide jusqu'au prochain montage ou retour de la page. */
+  const orbActivity=(function(){
+    const ROUTE='/api/maestro/activity',EVERY_MS=200,FRESH_MS=1000,DEADLINE_MS=1000;
+    const now=()=>(typeof performance!=='undefined'&&performance.now)?performance.now():Date.now();
+    const st={timer:0,busy:false,running:false,epoch:null,seq:-1,at:-Infinity,failing:false,generation:0,visibilityBound:false};
+    function wanted(){
+      return apiObject.current()===THEME_ID&&(typeof document==='undefined'||document.visibilityState!=='hidden');
+    }
+    function stop(){
+      st.running=false;st.generation+=1;st.at=-Infinity;
+      if(st.timer)clearTimeout(st.timer);st.timer=0;st.busy=false;
+    }
+    function sync(){
+      if(!st.visibilityBound&&typeof document!=='undefined'&&document.addEventListener){
+        st.visibilityBound=true;document.addEventListener('visibilitychange',()=>sync());
+      }
+      if(!wanted()){if(st.running)stop();return}
+      if(st.running)return;
+      st.running=true;st.generation+=1;read(st.generation);
+    }
+    async function read(generation){
+      if(!st.running||generation!==st.generation||st.busy)return;
+      st.busy=true;const started=now();
+      const abort=typeof AbortController==='function'?new AbortController():null;
+      const deadline=setTimeout(()=>{if(abort)abort.abort()},DEADLINE_MS);
+      try{
+        const response=await fetch(ROUTE,{cache:'no-store',headers:{accept:'application/json'},signal:abort?abort.signal:undefined});
+        if(response.status===404){
+          if(generation===st.generation){console.warn('[cosmos] orb_activity_route_absent',ROUTE);stop()}
+          return;
+        }
+        if(!response.ok)throw new Error(`HTTP ${response.status}`);
+        const value=await response.json();
+        if(generation!==st.generation)return;
+        if(!value||value.schema!=='maestro.activity'||value.schema_version!==1||typeof value.online!=='boolean'||!VALID_STATES.has(value.state))
+          throw new Error('maestro.activity: unexpected envelope');
+        if(value.epoch===st.epoch&&value.seq<st.seq)return;
+        st.epoch=value.epoch;st.seq=value.seq;st.at=now();
+        if(st.failing){st.failing=false;console.info('[cosmos] orb_activity_recovered')}
+        const shown=apiObject.snapshot;
+        if(!shown||shown.state!==value.state||shown.online!==value.online)apiObject.setState({state:value.state,online:value.online});
+      }catch(error){
+        if(generation===st.generation&&!st.failing){st.failing=true;console.warn('[cosmos] orb_activity_read_failed',String(error&&error.message||error))}
+      }finally{
+        clearTimeout(deadline);
+        if(generation===st.generation){
+          st.busy=false;
+          if(st.running)st.timer=setTimeout(()=>read(generation),Math.max(0,EVERY_MS-(now()-started)));
+        }
+      }
+    }
+    return {sync,stop,fresh:()=>st.running&&now()-st.at<FRESH_MS,state:()=>({running:st.running,epoch:st.epoch,seq:st.seq,failing:st.failing}),
+      EVERY_MS,FRESH_MS,ROUTE};
+  })();
+  /* ---- end of the maestro activity follower ---- */
 
   setTimeout(()=>{
     ensureStyle();

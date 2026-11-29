@@ -378,6 +378,17 @@ et `.voice_heartbeat`, battement valable 5 s). Le Control Center les publie auss
 - **Cadence** : le lecteur (Desktop) la sonde toutes les 200 ms **tant que l'accueil de Symphonia la montre**, et
   jamais sinon ; `launcher.json` (réécrit au plus toutes les 2 s) n'en est pas la source. Côté Symphonia :
   `docs/concepts/desktop-shell.md` § 15 (action et événement `maestro.activity` du Desktop Bridge).
+- **La boule de la fenêtre lit la même route au même rythme** (« exactement la même activité que dans sa fenêtre ») :
+  `control_center_work.js` (`orbActivity`, exposé `window.JarvisOrbActivity`) la sonde toutes les 200 ms **tant que le
+  thème Cosmos est actif et la page visible** — une lecture à la fois, la suivante 200 ms après le début de la
+  précédente, ordonnées par (`epoch`, `seq`), l'état appliqué une fois par changement. Une lecture de moins d'une
+  seconde porte la boule ; `/api/status` (toujours sondé chaque seconde pour tout le reste) la reprend sinon. Page
+  masquée, autre thème (le circuit imprimé n'en lit rien) : plus aucune lecture rapide ; de retour, elle reprend. Un
+  échec ne casse rien (la boule reste juste par `/api/status`) : un avertissement console par série
+  (`[cosmos] orb_activity_read_failed`), le retour aussi (`orb_activity_recovered`) ; une route absente (404) arrête la
+  lecture rapide (`orb_activity_route_absent`). Mesuré contre un vrai Control Center : voir
+  `tasks/maestro-latency-navigation-home-app-store/slices/05-maestro-activity-bridge/evidence/` côté Symphonia.
+  Épinglé par `tests/unit/test_maestro_activity_window.py`.
 - **Version** : un champ ajouté plus tard reste en version 1 (le lecteur ignore ce qu'il ne connaît pas) ; un champ
   qui change de sens fait une version 2. Un Jarvis d'avant cette route répond 404 : Desktop dit alors l'activité
   « inconnue », sans rien simuler.
