@@ -191,12 +191,15 @@ REFLEX_INSTRUCTION = (
 #
 # Dimensionnement : l'audio assistant coûte 1 jeton par 50 ms (page « Realtime costs »
 # d'OpenAI), soit 20 jetons/s, et la transcription de la même phrase est produite dans les
-# mêmes jetons de sortie (environ 15 à 20 pour dix mots). 100 jetons ≈ 4 s d'audio plus la
-# transcription d'une phrase de dix mots : un réflexe conforme (3 à 10 mots, 1,5 à 3,5 s)
-# n'est pas touché, une génération qui s'emballe s'arrête vers 4 s (`status: incomplete`).
+# mêmes jetons de sortie (environ 1,8 jeton par mot français). Le réflexe conforme le plus
+# long — dix mots, au débit lent que la persona demande (« grave, posé », environ
+# 2,2 mots/s) — dure 4,5 s : 91 jetons d'audio + 18 de texte ≈ 109. 120 le laisse passer
+# avec 10 % de marge : un réflexe conforme n'est jamais coupé au milieu d'un mot. Une
+# génération qui s'emballe s'arrête vers (120 − ~20 de texte) / 20 ≈ 5 s d'audio
+# (`status: incomplete`), au lieu des 16,4 s entendues.
 # Valeur dérivée, pas mesurée : la mesure est `voice.assistant.generated` (`status`,
 # `audio_ms`, `output_tokens`), et `JARVIS_REFLEX_MAX_OUTPUT_TOKENS` la corrige sans code.
-REFLEX_MAX_OUTPUT_TOKENS = 100
+REFLEX_MAX_OUTPUT_TOKENS = 120
 MAX_OUTPUT_TOKENS_LIMIT = 4096
 
 

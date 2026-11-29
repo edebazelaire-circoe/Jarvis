@@ -284,7 +284,7 @@ async def test_a_started_reflex_plays_every_item_it_generates_so_only_the_provid
     await scheduler._maybe_speak_reflex()
     output = scheduler._live_reflex.output_id
     [create] = [item for item in wire.sent if item["type"] == "response.create"]
-    assert create["response"]["max_output_tokens"] == 100
+    assert create["response"]["max_output_tokens"] == 120
 
     sentence = "Je prends un instant pour examiner cela."
     wire.push(type="response.created", response={"id": "preamble", "metadata": {OUTPUT_ID_METADATA_KEY: output}})

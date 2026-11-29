@@ -8,7 +8,8 @@ son absence sur la parole du cerveau (jamais raccourcie), la consigne d'une seul
 phrase et le réglage de calibrage.
 
 Ce qui n'est pas prouvé ici : qu'un vrai modèle s'arrête au plafond, ni que
-100 jetons valent 4 s chez ce fournisseur. C'est la recette HV-01, lue dans
+120 jetons laissent passer un réflexe lent de dix mots et arrêtent une génération qui
+s'emballe vers 5 s chez ce fournisseur. C'est la recette HV-01, lue dans
 `voice.assistant.generated` (`docs/OPERATIONS.md`).
 """
 from __future__ import annotations
@@ -38,9 +39,21 @@ async def test_the_reflex_response_carries_a_hard_provider_cap_and_the_brain_spe
     await session.speak(SpeechRequest(conversation_id="conversation", text="Une longue réponse utile."))
 
     reflex, brain = (message["response"] for message in websocket.sent)
-    assert reflex["max_output_tokens"] == REFLEX_MAX_OUTPUT_TOKENS == 100
+    assert reflex["max_output_tokens"] == REFLEX_MAX_OUTPUT_TOKENS == 120
     # La réponse utile n'est jamais raccourcie : aucun plafond sur la parole du cerveau.
     assert "max_output_tokens" not in brain
+
+
+def test_the_default_cap_lets_a_slow_ten_word_reflex_through_and_stops_a_runaway_near_five_seconds():
+    """The derivation of `REFLEX_MAX_OUTPUT_TOKENS`, kept executable (QA S01 rework 1)."""
+    audio_tokens_per_s = 20        # OpenAI « Realtime costs »: 1 token per 50 ms of assistant audio
+    text_tokens_per_word = 1.8     # the transcript of the same words, counted in the same output tokens
+    slow_words_per_s = 2.2         # the persona's « grave, posé » diction
+    slow_ten_word_reflex = 10 / slow_words_per_s * audio_tokens_per_s + 10 * text_tokens_per_word
+
+    assert slow_ten_word_reflex * 1.10 <= REFLEX_MAX_OUTPUT_TOKENS, "a compliant reflex is never cut mid-word"
+    runaway_audio_s = (REFLEX_MAX_OUTPUT_TOKENS - 2 * 10) / audio_tokens_per_s
+    assert runaway_audio_s <= 5.0, "a runaway generation stops around five seconds of audio"
 
 
 async def test_the_cap_can_be_calibrated_and_is_checked_before_any_socket_opens():

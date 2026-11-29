@@ -93,7 +93,7 @@ async def test_a_reflex_repeated_inside_one_generation_is_one_line_with_two_audi
     try:
         output_id = await facade.speak_reflex(transcript="Compare les prix", output_id="reflex-1", correlation_id="turn-1")
         [create] = [item for item in wire.sent if item["type"] == "response.create"]
-        assert create["response"]["max_output_tokens"] == 100, "the provider cap is on the wire"
+        assert create["response"]["max_output_tokens"] == 120, "the provider cap is on the wire"
 
         wire.push(type="response.created", response={"id": "resp-reflex", "metadata": {OUTPUT_ID_METADATA_KEY: output_id}})
         stream_message(wire, "resp-reflex", "item-a", REFLEX, deltas=10)

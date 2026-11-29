@@ -1698,7 +1698,7 @@ Main environment overrides:
 | `JARVIS_VOICE_ARCH` | `legacy` (default, computed) or `continuous_brain`; see "Deux architectures vocales" below. The **Architecture** choice of the Control Center (tab Mode vocal) takes precedence; this variable only applies while that choice is left on "Par défaut" |
 | `JARVIS_REFLEX_ENABLED` | cerveau réflexe du mode continu : `1` (défaut) ou `0`. La case **Cerveau réflexe (mode continu)** des réglages Voice passe devant ; la variable ne s'applique que tant que cette case n'a jamais été enregistrée |
 | `JARVIS_REFLEX_DELAY_MS` | silence toléré avant que le réflexe parle ; défaut 1200. `0` = jamais. Le champ **Délai avant accusé de réception** du Control Center passe devant |
-| `JARVIS_REFLEX_MAX_OUTPUT_TOKENS` | calibrage du plafond de sortie du réflexe envoyé au fournisseur (`max_output_tokens`, entier de 1 à 4096) ; absent : 100 (≈ 4 s, `REFLEX_MAX_OUTPUT_TOKENS`). Lu au démarrage de Voice ; illisible : le défaut, et `voice.reflex.setting_invalid`. Voir « Le cerveau réflexe » |
+| `JARVIS_REFLEX_MAX_OUTPUT_TOKENS` | calibrage du plafond de sortie du réflexe envoyé au fournisseur (`max_output_tokens`, entier de 1 à 4096) ; absent : 120 (un réflexe lent de dix mots passe, une génération qui s'emballe s'arrête vers 5 s ; `REFLEX_MAX_OUTPUT_TOKENS`). Lu au démarrage de Voice ; illisible : le défaut, et `voice.reflex.setting_invalid`. Voir « Le cerveau réflexe » |
 | `JARVIS_REFLEX_REQUIRE_WORK` | retour arrière : `1` n'autorise le réflexe que si Core a publié un `brain.work.started` corrélé. Défaut `0` depuis la remise en route du 18 septembre 2026 — cette exigence rendait le réflexe muet dès que le cerveau répondait sans déclarer de travail de fond (et toujours, jusqu'au correctif de corrélation du 29 novembre 2026 : voir « Le cerveau réflexe ») |
 | `JARVIS_ACTIVE_TIMEOUT_S` | useful-inactivity timeout of an ACTIVE voice session; default 90. `0` = jamais : seule la touche de réveil (F9) ou « Jarvis mute » met fin à la conversation. Toute autre valeur doit être >= 5. Le champ « Délai d'inactivité » des réglages du Control Center passe devant |
 | `JARVIS_AGENT_CLI` | `claude` (default) or `codex` |
@@ -4650,9 +4650,12 @@ toujours un délai nul.
 
 **Longueur bornée par le fournisseur** (handoff `maestro-latency-navigation-home-app-store`,
 Slice 01, PM-D1). Le `response.create` du réflexe porte `max_output_tokens`
-(`REFLEX_MAX_OUTPUT_TOKENS`, `jarvis/adapters/openai_realtime.py`) : 100 jetons, soit
-environ 4 s d'audio (1 jeton par 50 ms d'audio assistant chez OpenAI) plus la
-transcription d'une phrase de dix mots. Avant ce plafond, seule la consigne bornait la
+(`REFLEX_MAX_OUTPUT_TOKENS`, `jarvis/adapters/openai_realtime.py`) : 120 jetons. L'audio
+assistant coûte 1 jeton par 50 ms chez OpenAI (20 jetons/s) et la transcription se paie
+dans les mêmes jetons (environ 1,8 par mot) : le réflexe conforme le plus long, dix mots
+au débit lent de la persona (« grave, posé », environ 2,2 mots/s, soit 4,5 s), coûte
+environ 109 jetons et passe avec 10 % de marge ; une génération qui s'emballe s'arrête
+vers 5 s d'audio. Avant ce plafond, seule la consigne bornait la
 longueur, et un réflexe de 16,4 s a été entendu sous Windows le 29 novembre 2026 ; un
 réflexe lancé n'est jamais coupé et la réponse utile attend sa fin. Atteint, le
 plafond arrête la génération (`status: incomplete` dans `voice.assistant.generated`,
@@ -4783,7 +4786,7 @@ Une valeur illisible laisse le texte hors du journal (`voice.trace_text.setting_
    réglages. Pour voir le texte, ajouter `JARVIS_VOICE_TRACE_TEXT=1` au `.env` du dépôt
    (ou à l'environnement du processus Voice) **et** redémarrer la voix (aucun agent ne le
    fait seul). Vérifier au journal `voice.trace_text.enabled` et, dans `voice.stack`,
-   `reflex_max_output_tokens` (`null` = 100) et `voice_trace_text`.
+   `reflex_max_output_tokens` (`null` = 120) et `voice_trace_text`.
 2. **Jouer** les tours de HV-01 : plusieurs tours courts, un long, puis une interruption
    de Maestro pendant qu'il parle. Noter l'heure de début.
 3. **Extraire** de `<racine runtime>\trace.jsonl` (checkout de développement :
@@ -4817,7 +4820,7 @@ Une valeur illisible laisse le texte hors du journal (`voice.trace_text.setting_
    - **réponse utile qui accuse elle-même réception** : ligne `brain.speech` avec `chars`
      supérieur à `requested_chars` (la surface a ajouté des mots) ; égal, mais le texte
      demandé commence lui-même par un accusé : c'est la rédaction du PA (Symphonia) ;
-   - **plafond** : réflexe `status: incomplete`, `output_tokens` proche de 100 — la
+   - **plafond** : réflexe `status: incomplete`, `output_tokens` proche de 120 — la
      génération s'emballait et a été arrêtée. Un réflexe normal (dix mots au plus) coupé
      ainsi demande d'augmenter `JARVIS_REFLEX_MAX_OUTPUT_TOKENS` ;
    - **porte du réflexe** : `voice.reflex.decided` dit désormais `confirmed_work_wait`

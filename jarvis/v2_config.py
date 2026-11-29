@@ -232,20 +232,24 @@ def reflex_max_output_tokens() -> int | None:
     """Plafond de jetons du réflexe imposé au fournisseur ; None = le défaut de l'adaptateur.
 
     Le défaut et sa justification vivent avec le seul fournisseur qui l'applique
-    (`openai_realtime.REFLEX_MAX_OUTPUT_TOKENS`, 100 jetons ≈ 4 s) : cette
+    (`openai_realtime.REFLEX_MAX_OUTPUT_TOKENS`, 120 jetons ≈ 5 s au plus) : cette
     variable n'est qu'un réglage de calibrage, pour corriger la valeur sur poste
     sans changer le code si la mesure (`voice.assistant.generated`) le demande.
     """
 
+    # Import local : la borne appartient à l'adaptateur, et la configuration ne doit pas le charger au démarrage.
+    from jarvis.adapters.openai_realtime import MAX_OUTPUT_TOKENS_LIMIT
+
     raw = os.getenv(REFLEX_MAX_OUTPUT_TOKENS_ENV)
     if raw is None or not raw.strip():
         return None
+    refused = f"{REFLEX_MAX_OUTPUT_TOKENS_ENV} must be an integer from 1 to {MAX_OUTPUT_TOKENS_LIMIT}"
     try:
         value = int(raw.strip())
     except ValueError as exc:
-        raise ConfigurationError(f"{REFLEX_MAX_OUTPUT_TOKENS_ENV} must be an integer from 1 to 4096") from exc
-    if not 1 <= value <= 4096:
-        raise ConfigurationError(f"{REFLEX_MAX_OUTPUT_TOKENS_ENV} must be an integer from 1 to 4096")
+        raise ConfigurationError(refused) from exc
+    if not 1 <= value <= MAX_OUTPUT_TOKENS_LIMIT:
+        raise ConfigurationError(refused)
     return value
 
 
