@@ -42,8 +42,8 @@ async def rig(pipeline, *, declared_work=True):
     scheduler.update_speech_context(context(conversation, "request"))
     scheduler._running = True
     if declared_work:
-        await scheduler.handle_core_event(ProtocolEnvelope(message_type="brain.work.started", payload={
-            "conversation_id": conversation, "correlation_id": "request", "work_id": "work"}))
+        await scheduler.handle_core_event(ProtocolEnvelope(message_type="brain.work.started", payload={"work_id": "work"},
+                                                           correlation_id="request", conversation_id=conversation))
     audio = SoundDeviceRealtimeAudio()
     audio._output = DeviceStream()
     bridge = RealtimeConversationBridge(core=client, session=facade, conversation_id=conversation, audio=audio,

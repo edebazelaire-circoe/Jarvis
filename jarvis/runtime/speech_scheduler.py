@@ -1772,7 +1772,14 @@ class SpeechScheduler:
         elif message_type == BRAIN_PRESENTATION_VERDICT:
             self._apply_verdicts(payload)
         elif message_type in (BRAIN_WORK_STARTED, BRAIN_WORK_COMPLETED, BRAIN_WORK_FAILED):
-            correlation, work_id = payload.get("correlation_id"), payload.get("work_id")
+            # Contrat de Core : la corrélation d'un `brain.work.*` est celle de
+            # l'**enveloppe** (`BrainOrchestrator._publish`) ; sa charge utile n'a
+            # que `work_id`, `job_id`, `kind`/`result_ref`/`error_class` et un
+            # résumé (`docs/handoff-realtime-brain/docs/05-event-contracts.md`).
+            # La lire dans la charge utile ne trouvait jamais rien : aucun
+            # travail n'était retenu pour le réflexe, `work_terminal` ne le
+            # retenait jamais (Slice 01 maestro-latency, 29 novembre 2026).
+            correlation, work_id = envelope.correlation_id, payload.get("work_id")
             if isinstance(correlation, str) and correlation and len(correlation) <= 256 and isinstance(work_id, str) and work_id and len(work_id) <= 256:
                 active = message_type == BRAIN_WORK_STARTED
                 # A late start cannot resurrect work already observed terminal.

@@ -2,6 +2,12 @@
 
 All cross-process Core events remain `ProtocolEnvelope` objects. Every brain event must carry `conversation_id`; work/speech events should also carry a stable `correlation_id` and explicit `work_id` / `speech_id` where relevant.
 
+Where the correlation lives (as built, checked 2026-11-29): `BrainOrchestrator._publish` always sets it on the
+**envelope** (`ProtocolEnvelope.correlation_id`, kept by `CoreClient.events()`). Some payloads repeat it
+(`brain.turn.accepted`, `brain.speech.requested`, `brain.presentation.*`); the `brain.work.*` payloads below do
+**not**. A consumer reads a work event's correlation from the envelope (`SpeechScheduler.handle_core_event`; until
+Slice 01 of `maestro-latency-navigation-home-app-store` it read the payload and never matched any work).
+
 ## `brain.turn.accepted`
 
 Purpose: acknowledge that Core persisted and accepted an authoritative completed user turn for brain processing.

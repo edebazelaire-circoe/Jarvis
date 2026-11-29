@@ -1976,8 +1976,8 @@ async def test_an_acknowledgement_is_spoken_when_the_brain_is_slow():
     scheduler = SpeechScheduler(core=EmptyCore(), conversation_id=CONVERSATION, session=session, journal=journal, reflex_delay_s=0.05)
     await scheduler.start()
     try:
-        await scheduler.handle_core_event(ProtocolEnvelope(message_type="brain.work.started", payload={
-            "conversation_id": CONVERSATION, "correlation_id": "c1", "work_id": "work-1"}))
+        await scheduler.handle_core_event(ProtocolEnvelope(message_type="brain.work.started", payload={"work_id": "work-1"},
+                                                           correlation_id="c1", conversation_id=CONVERSATION))
         scheduler.request_reflex("Est-ce qu'on est à jour au niveau des commits ?", correlation_id="c1", avoid=("Je regarde.",))
         await until(lambda: session.reflexes)
     finally:

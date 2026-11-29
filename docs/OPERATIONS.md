@@ -1699,7 +1699,7 @@ Main environment overrides:
 | `JARVIS_REFLEX_ENABLED` | cerveau réflexe du mode continu : `1` (défaut) ou `0`. La case **Cerveau réflexe (mode continu)** des réglages Voice passe devant ; la variable ne s'applique que tant que cette case n'a jamais été enregistrée |
 | `JARVIS_REFLEX_DELAY_MS` | silence toléré avant que le réflexe parle ; défaut 1200. `0` = jamais. Le champ **Délai avant accusé de réception** du Control Center passe devant |
 | `JARVIS_REFLEX_MAX_OUTPUT_TOKENS` | calibrage du plafond de sortie du réflexe envoyé au fournisseur (`max_output_tokens`, entier de 1 à 4096) ; absent : 100 (≈ 4 s, `REFLEX_MAX_OUTPUT_TOKENS`). Lu au démarrage de Voice ; illisible : le défaut, et `voice.reflex.setting_invalid`. Voir « Le cerveau réflexe » |
-| `JARVIS_REFLEX_REQUIRE_WORK` | retour arrière : `1` n'autorise le réflexe que si Core a publié un `brain.work.started` corrélé. Défaut `0` depuis la remise en route du 18 septembre 2026 — cette exigence rendait le réflexe muet dès que le cerveau répondait sans déclarer de travail de fond |
+| `JARVIS_REFLEX_REQUIRE_WORK` | retour arrière : `1` n'autorise le réflexe que si Core a publié un `brain.work.started` corrélé. Défaut `0` depuis la remise en route du 18 septembre 2026 — cette exigence rendait le réflexe muet dès que le cerveau répondait sans déclarer de travail de fond (et toujours, jusqu'au correctif de corrélation du 29 novembre 2026 : voir « Le cerveau réflexe ») |
 | `JARVIS_ACTIVE_TIMEOUT_S` | useful-inactivity timeout of an ACTIVE voice session; default 90. `0` = jamais : seule la touche de réveil (F9) ou « Jarvis mute » met fin à la conversation. Toute autre valeur doit être >= 5. Le champ « Délai d'inactivité » des réglages du Control Center passe devant |
 | `JARVIS_AGENT_CLI` | `claude` (default) or `codex` |
 | `JARVIS_CLAUDE_MODEL` | model passed to `claude --model`; empty means the CLI default |
@@ -4620,7 +4620,13 @@ d'accusé. Le déclencheur est le silence, pas une déclaration de travail : le
 cerveau répond le plus souvent lui-même, sans tâche de fond, et exiger un
 `brain.work.started` corrélé l'a laissé muet du 13 au 18 septembre 2026
 (51 décisions `work_unconfirmed` dans `runtime/trace.jsonl`, aucun réflexe
-prononcé).
+prononcé). Précision du 29 novembre 2026 : jusque-là, l'ordonnanceur lisait la
+corrélation d'un `brain.work.*` dans sa charge utile, où Core ne la met pas (elle est
+sur l'enveloppe) ; **aucun** travail n'était donc jamais retenu, avec ou sans tâche de
+fond. Corrigé (`SpeechScheduler.handle_core_event`) : un travail déclaré donne la raison
+`confirmed_work_wait` au lieu de `brain_silent_wait`, et un travail déjà terminé retient
+le réflexe avant qu'il ne parte (`work_terminal`) — en mode Maestro, Core publie
+`brain.work.completed` juste avant la parole de la réponse.
 
 Ce qui l'empêche de parler à contretemps n'a pas changé : une réponse du cerveau
 déjà prête annule le préambule avant qu'il ne commence à jouer
