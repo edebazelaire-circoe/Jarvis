@@ -611,6 +611,7 @@ Ce que l'on lit pour diagnostiquer :
 | `core.back_brain.assistant_mode_refused` | Core a refusé de créer une tâche Back Brain (§ 3) : un client à corriger |
 | `settings.assistant_mode_locked` | un changement du cerveau ou de l'architecture vocale refusé (`settings`) |
 | `voice.assistant_mode.contained` / `.stack_refused` | voix composée en `continuous_brain` / refusée (Gemini Live) |
+| `voice.assistant.generated`, `voice.reflex.decided` | ce que la voix a généré pour chaque réponse du PA et chaque réflexe (identifiants, provenance, durée, sans texte par défaut), et la porte du réflexe : [OPERATIONS.md](OPERATIONS.md), « Tracer ce que la voix a généré » (recette Windows comprise) |
 | `ui.assistant_status_unavailable` / `_recovered` | le bloc `assistant` de Core n'a pas pu être relayé (code), puis de nouveau |
 | `launcher.login_link_deposited`, `launcher.already_running`, `launcher.already_running_other_mode`, `launcher.ports_in_use`, `launcher.assistant_status` | lanceur (§ 9) : `trace.jsonl` (préfixe `launcher.`) et `<racine runtime>/logs/launcher.log` (sans préfixe) |
 

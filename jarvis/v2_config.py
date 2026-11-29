@@ -249,6 +249,22 @@ def reflex_max_output_tokens() -> int | None:
     return value
 
 
+# -- Diagnostic local de la voix ----------------------------------------------
+#
+# `voice.assistant.generated` (`jarvis/runtime/voice_generation_trace.py`) ne porte
+# par défaut que des identifiants, des comptes et des durées. Ce réglage, local et
+# explicite, y ajoute le texte généré (600 caractères au plus) le temps d'un
+# diagnostic : à activer pour une capture, puis à retirer, et à supprimer la trace
+# qui en résulte (`docs/OPERATIONS.md`, « Tracer ce que la voix a généré »).
+VOICE_TRACE_TEXT_ENV = "JARVIS_VOICE_TRACE_TEXT"
+
+
+def voice_trace_text_enabled() -> bool:
+    """Le texte généré par la voix entre-t-il dans le journal ? Non, sauf `JARVIS_VOICE_TRACE_TEXT=1`."""
+
+    return _bool_env(VOICE_TRACE_TEXT_ENV, False)
+
+
 def reflex_requires_confirmed_work() -> bool:
     """Retour arrière : n'autoriser le réflexe qu'avec un travail attesté.
 
