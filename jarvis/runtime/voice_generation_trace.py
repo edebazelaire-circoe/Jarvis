@@ -15,7 +15,9 @@ que la voix a généré ») :
   rapport avec `words` ;
 - **deux sorties** : deux lignes, deux `output_id` / `response_id`, la même
   `correlation_id` ;
-- une réponse utile qui ajoute son propre accusé : `chars` > `requested_chars`.
+- une réponse utile qui ajoute son propre accusé : `words` dépasse `requested_words`
+  d'au moins deux mots (un nombre écrit en chiffres, lu en lettres, en ajoute parfois
+  un ; seul le texte de diagnostic le confirme).
 
 Confidentialité : identifiants, provenance, comptes et durées seulement. Le texte
 généré n'entre dans la ligne que si le réglage local de diagnostic est actif
@@ -68,6 +70,7 @@ _SENTENCE_END = re.compile(r"[.!?…]+")
 class _Generation:
     provenance: str = PROVENANCE_UNREQUESTED
     requested_chars: int | None = None
+    requested_words: int | None = None
     audio_bytes: int = 0
     audio_ms: float = 0.0
     #: Parties vues dans l'audio, dans l'ordre : `(item_id, content_index)`.
@@ -97,14 +100,20 @@ class VoiceGenerationTrace:
         #: Total cumulé de jetons de sortie de la session, pour en tirer ceux de chaque réponse.
         self._output_tokens_total: int | None = 0
 
-    def register(self, output_id: str | None, provenance: str, *, requested_chars: int | None = None) -> None:
-        """Dire d'où vient une sortie que JARVIS vient de demander (avant ou juste après l'envoi)."""
+    def register(self, output_id: str | None, provenance: str, *, requested_text: str | None = None) -> None:
+        """Dire d'où vient une sortie que JARVIS vient de demander (avant ou juste après l'envoi).
+
+        `requested_text` : le texte que le cerveau a demandé de dire ; seules sa longueur
+        et son nombre de mots sont retenus.
+        """
 
         if not output_id:
             return
         generation = self._entry(output_id)
         generation.provenance = provenance
-        generation.requested_chars = requested_chars
+        if requested_text is not None:
+            generation.requested_chars = len(requested_text.strip())
+            generation.requested_words = len(requested_text.split())
 
     def observe(self, event: VoiceEvent) -> dict[str, object] | None:
         """Suivre un évènement canonique ; au `response.done`, rendre les données de la ligne."""
@@ -185,6 +194,7 @@ class VoiceGenerationTrace:
             "chars": sum(len(text) for text in texts) if known else None,
             "words": sum(len(text.split()) for text in texts) if known else None,
             "requested_chars": generation.requested_chars,
+            "requested_words": generation.requested_words,
             "repeated_sentences": repeated_sentences(texts) if known else None,
             "audio_ms": round(generation.audio_ms),
             "audio_bytes": generation.audio_bytes,

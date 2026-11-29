@@ -259,11 +259,11 @@ class RealtimeFrontendSession:
             await self._dispatcher.register_speech(correlation, request.text)
         # Registered before the send when the output is reserved, so no provider event outruns it.
         provenance = request.provenance.value
-        self._generation_trace.register(output_id, provenance, requested_chars=len(request.text))
+        self._generation_trace.register(output_id, provenance, requested_text=request.text)
         result = await self.frontend.append_spoken_result(VoiceTextUpdate(request.text), operation=self._operation(correlation))
         self._require(result)
         if result.output_id != output_id:
-            self._generation_trace.register(str(result.output_id), provenance, requested_chars=len(request.text))
+            self._generation_trace.register(str(result.output_id), provenance, requested_text=request.text)
         self._flush_prompt_evidence()
         return str(result.output_id)
 
@@ -407,7 +407,9 @@ class RealtimeFrontendSession:
             if data is not None and self.journal is not None:
                 self.journal.emit(GENERATED_KIND, "Assistant generation finished",
                                   data={"conversation_id": self.conversation_id, **data})
-        except Exception as exc:  # noqa: BLE001 - capture: instrumentation never changes speech delivery
+        except Exception as exc:  # noqa: BLE001 - capture: a failing trace computation must not stop speech
+            # A failing journal write itself is not caught here: it propagates like every other journal
+            # write of this facade (`voice.realtime.usage`, `voice.prompt`).
             if self.journal is None:
                 return  # intentional: no journal attached yet, there is nowhere to say it and speech must go on
             self.journal.emit(GENERATED_FAILED_KIND, "Assistant generation not traced", level="warning",

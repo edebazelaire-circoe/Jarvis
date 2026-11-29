@@ -114,7 +114,8 @@ async def test_a_reflex_repeated_inside_one_generation_is_one_line_with_two_audi
         "audio_items": 2, "audio_parts": 2,
         "parts": [{"item_id": "item-a", "content_index": 0, "chars": len(REFLEX), "words": 7},
                   {"item_id": "item-b", "content_index": 0, "chars": len(REFLEX), "words": 7}],
-        "chars": 2 * len(REFLEX), "words": 14, "requested_chars": None, "repeated_sentences": 1,
+        "chars": 2 * len(REFLEX), "words": 14, "requested_chars": None, "requested_words": None,
+        "repeated_sentences": 1,
         "audio_ms": 4000, "audio_bytes": 192000, "output_tokens": 120,
         "monotonic_ms": line["monotonic_ms"], "text_included": False,
     }
@@ -143,9 +144,11 @@ async def test_the_brain_answer_line_carries_its_speech_identity_and_requested_l
     assert (line["provenance"], line["speech_id"], line["output_id"], line["response_id"]) == (
         "brain.speech", request.id, "answer-1", "resp-answer")
     assert (line["correlation_id"], line["work_id"]) == ("turn-2", "brain-turn:turn-2")
-    assert line["requested_chars"] == len(answer)
-    # H2 made visible without any text: the surface said more than the brain asked.
+    assert (line["requested_chars"], line["requested_words"]) == (len(answer), len(answer.split()))
+    # H2 made visible without any text: the surface said more than the brain asked (one word here;
+    # the runbook flags two or more, and confirms with the text diagnostic).
     assert line["chars"] - line["requested_chars"] == len("D'accord. ")
+    assert line["words"] - line["requested_words"] == 1
     assert (line["audio_items"], line["repeated_sentences"], line["audio_ms"]) == (1, 0, 600)
 
 
