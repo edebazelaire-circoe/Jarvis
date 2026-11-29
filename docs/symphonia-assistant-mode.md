@@ -217,8 +217,10 @@ aucune jarre de cookies, pas d'`Origin`, `X-Maestro-Protocol: 1`), redirections 
    idempotent côté serveur) ; puis `symphonia_unreachable`. Refus `reregister` : ré-enregistrer puis un seul nouvel
    essai. `TurnDispatched.from_payload(…, expected_session_id=…)` exige l'écho, sinon `protocol_mismatch`.
 3. Sondage `GET …/messages/<turn_id>` : le premier **tout de suite** après l'envoi confirmé, puis toutes les
-   `TURN_POLL_INTERVAL_S` (1 s) — dormir avant le premier ajoutait jusqu'à une seconde à chaque réponse déjà prête
-   (handoff `maestro-latency-navigation-home-app-store`, PM-D3 ; le fil reste « about once a second »). `TurnOutcome` :
+   `TURN_POLL_INTERVAL_S` (1 s) — dormir avant le premier ajoutait jusqu'à une seconde à une issue déjà prête
+   (handoff `maestro-latency-navigation-home-app-store`, PM-D3 ; le fil reste « about once a second »). Pour un tour
+   plus long qu'une seconde la phase des sondages suivants est inchangée : l'attente due au sondage reste de 0 à
+   1 s (0,5 s en moyenne). `TurnOutcome` :
    `done` → `COMPLETED` + `SPEECH` du texte `message.content` (rien n'est dit s'il est vide) ;
    `failed` → parole d'erreur + `FAILED` `symphonia_turn_stopped` (`assistant_turn_stopped`) ou `symphonia_turn_failed`
    (le `error.code` du serveur va au diagnostic, jamais dans la parole) ; `turn_not_found` → `symphonia_turn_lost`.

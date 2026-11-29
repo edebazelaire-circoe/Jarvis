@@ -1070,8 +1070,10 @@ class SymphoniaPersonalAssistantBrainBackend:
         """Sonder l'issue (§ 5.3) jusqu'au délai du tour (§ 5.4) : tout de suite, puis chaque `turn_poll_interval_s`.
 
         Le premier sondage part sans attendre (PM-D3, Slice 01 maestro-latency) : dormir
-        d'abord ajoutait jusqu'à une seconde à chaque réponse déjà prête. La cadence
-        des suivants ne change pas (« about once a second », contrat Symphonia).
+        d'abord ajoutait jusqu'à une seconde à une issue déjà prête (refus, rejeu, PA
+        très rapide). La cadence des suivants ne change pas (« about once a second »,
+        contrat Symphonia), donc leur phase non plus : pour un tour plus long qu'une
+        seconde, l'attente résiduelle due au sondage reste de 0 à 1 s (0,5 s en moyenne).
         """
 
         loop = asyncio.get_running_loop()
