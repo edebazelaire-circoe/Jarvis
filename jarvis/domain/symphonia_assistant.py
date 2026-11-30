@@ -604,6 +604,10 @@ class SideEffect(StrEnum):
     READ = "read"
     WRITE = "write"
     DESTRUCTIVE = "destructive"
+    #: Contrat C3 de maestro-hands-welcome-open-pages (décision Humain D4) : réversible, sans donnée de la personne,
+    #: n'agit que sur l'ordinateur où tourne Maestro. Symphonia ne l'accepte que pour une table fermée de noms
+    #: (`barehands`) ; Jarvis ne l'annonce que pour la capacité `barehands` (`symphonia_capabilities.py`).
+    LOCAL_CONTROL = "local_control"
 
 
 @dataclass(frozen=True, slots=True)
@@ -680,7 +684,7 @@ class CapabilityDescriptor:
         try:
             side_effect = SideEffect(data["side_effect"])
         except ValueError as exc:
-            raise WireError("capability.side_effect must be read, write or destructive") from exc
+            raise WireError("capability.side_effect must be read, write, destructive or local_control") from exc
         return cls(data["name"], data["title"], data["description"], side_effect, data["input_schema"],
                    data["output_example"], data.get("timeout_seconds", DEFAULT_CAPABILITY_TIMEOUT_S))
 

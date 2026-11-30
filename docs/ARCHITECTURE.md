@@ -586,6 +586,12 @@ Desktop's home-page orb, the Control Center also publishes the two facts its own
 orb draws (`voice_state`, `voice_online`, read by the same rule as `/api/status`) in a
 versioned, content-free, loopback-only envelope: `GET /api/maestro/activity`
 (`jarvis/runtime/maestro_activity.py`, contract § 8 bis of symphonia-assistant-mode.md).
+Bare Hands can drive Symphonia Desktop's main window (task maestro-hands-welcome-open-pages,
+contract C4): the Control Center page publishes the hand (aim point normalised to the hand's working
+frame, pinch events) to `POST /api/barehands/remote/frames` — the page is its only writer — and Desktop
+reads it as SSE on `GET /api/barehands/remote/stream` (`jarvis/runtime/barehands_remote.py`,
+[barehands-contracts.md](barehands-contracts.md) § 18). The PA may only switch Bare Hands on or to sleep,
+through the one `local_control` capability `barehands` (symphonia-assistant-mode.md § 10).
 
 Each brain turn carries an optional `context` field on that route: the surface's
 addressing verdict (`addressed` / `uncertain`), the public working state, as
