@@ -167,7 +167,8 @@ async def test_the_relay_never_forwards_a_voice_report():
     relay = ChatRelayRoutes(transport=lambda: None, journal=None)  # type: ignore[arg-type]
     paths = {route.path for route in relay.routes()}
     assert paths == {"/api/chat/state", "/api/chat/voice/disable", "/api/chat/turns", "/api/chat/uploads",
-                     "/api/boards/drop", "/api/boards/drop-link"}  # dépôt sur le Board (Slice 08), même relais
+                     "/api/boards/drop", "/api/boards/drop-link",  # dépôt sur le Board (Slice 08), même relais
+                     "/api/voice/wake", "/api/assistant/welcome"}  # Maestro s'ouvre actif (Slice 03 mhw)
     # `_agent_id` est un fournisseur (lisibilité par le Brain, Slice 07), pas un état du Chat.
     assert set(vars(relay)) == {"_transport", "_journal", "_agent_id"}  # aucun état du Chat dans le Control Center
     client = LocalCoreClient(host="127.0.0.1", port=9, token=TOKEN)
@@ -202,3 +203,54 @@ async def test_core_unreachable_is_a_503_without_core_status(tmp_path):
         assert response.status == 503 and body["code"] == "core_unreachable" and body["core_status"] is None
         assert body["ok"] is False
         assert journal.kinds == ["chat.request.core_unreachable"]
+
+
+# ---------------------------------------------------------------------- réveil à la réouverture (Slice 03 mhw, § 9.5)
+
+
+async def test_desktop_wakes_the_voice_through_the_control_center_without_origin_or_body(stack):
+    """Desktop appelle `POST /api/voice/wake` depuis son main : boucle locale, sans `Origin`, sans corps."""
+
+    stack, client = stack
+    await client.voice_channel_report(report(1, "background"), timeout_s=2.0)
+    status, woken, _ = await stack.call("POST", "/api/voice/wake")
+    assert status == 202 and woken["state"] == "background" and woken["status"] == "pending"
+    # La demande voyage vers Voice dans la réponse de son rapport, et la séance qui s'ouvre la conclut.
+    answer = await client.voice_channel_report(report(2, "background"), timeout_s=2.0)
+    assert answer["wake_request"]["request_id"] == woken["request_id"]
+    await client.voice_channel_report(report(3, "connecting"), timeout_s=2.0)
+    status, again, _ = await stack.call("POST", "/api/voice/wake", json={"client_request_id": str(uuid.uuid4())})
+    assert (status, again) == (200, {"state": "connecting", "request_id": None, "status": None})
+    relayed = [e["data"] for e in stack.trace() if e.get("kind") == "voice.wake.relayed"]
+    assert [(e["status"], e["state"], e["origin"]) for e in relayed] == [(202, "background", False),
+                                                                         (200, "connecting", False)]
+    assert stack.core.voice_channel.snapshot()["chat_writable"] is False  # la Voix s'ouvre : le Chat se verrouille
+
+
+async def test_the_wake_route_is_guarded_and_strict(stack):
+    stack, _ = stack
+    for headers in ({"Sec-Fetch-Site": "cross-site"}, {"Origin": "https://evil.example"},
+                    {"Origin": "http://127.0.0.1:1", "Sec-Fetch-Site": "same-site"}):
+        status, _, _ = await stack.call("POST", "/api/voice/wake", headers=headers)
+        assert status == 403, headers
+    status, body, _ = await stack.call("POST", "/api/voice/wake", data=b'{"x": 1}',
+                                       headers={"Content-Type": "application/json"})
+    assert (status, body["code"]) == (400, "invalid_request")
+    status, body, _ = await stack.call("POST", "/api/voice/wake", data=b'{"client_request_id": "x"}')
+    assert (status, body["code"]) == (415, "invalid_content_type")
+    status, body, _ = await stack.call("POST", "/api/voice/wake", data=b"x" * 2000,
+                                       headers={"Content-Type": "application/json"})
+    assert (status, body["code"]) == (413, "request_too_large")
+    async with aiohttp.ClientSession() as session:
+        async with session.post(stack.core_url + "/v1/voice/channel/wake", json={}) as response:
+            assert response.status == 401
+
+
+async def test_the_welcome_route_says_local_mode_outside_the_assistant_mode(stack):
+    stack, client = stack
+    for method in ("GET", "POST"):
+        status, body, _ = await stack.call(method, "/api/assistant/welcome", json={})
+        assert (status, body["code"], body["core_status"]) == (409, "assistant_welcome_local_mode", 409), method
+    with pytest.raises(CoreProtocolError) as refused:
+        await client.request_assistant_welcome(requested_by="voice")
+    assert refused.value.code == "assistant_welcome_local_mode"

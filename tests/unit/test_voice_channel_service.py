@@ -260,3 +260,80 @@ def test_a_broken_journal_never_changes_the_lock():
                     "lifecycle_state": "active", "conversation_id": None, "ack": None})
     assert service.disable({"client_request_id": cid()})[0] == 202
     assert service.write_gate() == "voice_switching"
+
+
+# ---------------------------------------------------------------------- réveil à la réouverture (Slice 03 mhw, § 9.5)
+
+
+def test_a_wake_request_reaches_voice_once_and_is_settled_by_the_opening(env):
+    from jarvis.domain.voice_channel import VOICE_WAKE_TIMEOUT_S
+
+    service, clock, diagnostics = env
+    voice = Voice(service)
+    assert voice.report("background")["wake_request"] is None
+    client_id = cid()
+    status, body = service.wake({"client_request_id": client_id})
+    assert status == 202 and body["state"] == "background" and body["status"] == "pending"
+    assert body["request_id"].startswith("vcw-")
+    assert service.wake({"client_request_id": client_id}) == (202, body)  # même clé : la même demande
+    assert service.wake({"client_request_id": cid()})[1]["request_id"] == body["request_id"]  # une seule à la fois
+    answer = voice.report("background")
+    assert answer["wake_request"]["request_id"] == body["request_id"]
+    assert answer["disable_request"] is None
+    assert service.write_gate() is None  # un réveil demandé ne verrouille pas le Chat : seule la Voix ouverte le fait
+    assert voice.report("connecting")["wake_request"] is None  # la séance s'ouvre : demande conclue
+    assert diagnostics.kinds()[-2:] == ["core.voice_channel.wake_requested", "core.voice_channel.wake_settled"]
+    assert diagnostics.lines[-1][1] == {"request_id": body["request_id"], "status": "accepted", "code": None}
+    assert VOICE_WAKE_TIMEOUT_S == 10.0
+
+
+def test_a_wake_request_voice_never_follows_expires_and_says_so(env):
+    service, clock, diagnostics = env
+    voice = Voice(service)
+    voice.report("background")
+    _, body = service.wake({"client_request_id": cid()})
+    clock.now += 10.0
+    voice.report("background")
+    assert voice.report("background")["wake_request"] is None
+    [settled] = [data for kind, data in diagnostics.lines if kind == "core.voice_channel.wake_settled"]
+    assert settled == {"request_id": body["request_id"], "status": "expired", "code": "voice_wake_expired"}
+    status, again = service.wake({"client_request_id": cid()})  # une nouvelle demande est possible ensuite
+    assert status == 202 and again["request_id"] != body["request_id"]
+
+
+@pytest.mark.parametrize("state", ["active", "connecting"])
+def test_nothing_to_wake_when_the_voice_is_already_open(env, state):
+    service, _, diagnostics = env
+    Voice(service).report(state)
+    assert service.wake({"client_request_id": cid()}) == (200, {"state": state, "request_id": None, "status": None})
+    assert diagnostics.kinds()[-1] == "core.voice_channel.wake_not_needed"
+
+
+def test_nothing_to_wake_without_a_voice_process(env):
+    service, clock, _ = env
+    clock.now += 10.0  # après la grâce, sans rapport : aucun Voice
+    assert service.wake({"client_request_id": cid()}) == (200, {"state": "absent", "request_id": None,
+                                                                "status": None})
+
+
+def test_a_wake_during_a_switch_to_the_chat_is_refused(env):
+    service, _, diagnostics = env
+    Voice(service).report("active")
+    service.disable({"client_request_id": cid()})
+    status, body = service.wake({"client_request_id": cid()})
+    assert status == 409 and body["error"]["code"] == "voice_switching"
+    assert diagnostics.kinds()[-1] == "core.voice_channel.wake_refused"
+
+
+def test_a_wake_during_the_startup_grace_waits_for_the_first_report(env):
+    service, _, _ = env
+    status, body = service.wake({"client_request_id": cid()})
+    assert status == 202 and body["state"] == "unknown"
+    assert Voice(service).report("background")["wake_request"]["request_id"] == body["request_id"]
+
+
+@pytest.mark.parametrize("payload", [{}, {"client_request_id": "nope"}, {"client_request_id": cid(), "x": 1}, []])
+def test_wake_payload_is_strict(env, payload):
+    service, _, _ = env
+    with pytest.raises(ValueError):
+        service.wake(payload)

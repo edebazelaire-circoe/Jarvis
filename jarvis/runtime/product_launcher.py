@@ -60,8 +60,8 @@ import urllib.request
 import webbrowser
 
 from jarvis.domain.symphonia_assistant import (
-    LOGIN_LINK_ENV, LOGIN_LINK_FILE_ENV, AssistantMode, AssistantModeConfig, AssistantModeError, WireError,
-    login_link_inbox, login_link_token, resolve_assistant_mode,
+    LAUNCH_ID_ENV, LOGIN_LINK_ENV, LOGIN_LINK_FILE_ENV, AssistantMode, AssistantModeConfig, AssistantModeError,
+    WireError, login_link_inbox, login_link_token, new_launch_id, resolve_assistant_mode,
 )
 from jarvis.installation import Installation, InstallMode, detect_installation
 from jarvis.runtime.assistant_status import LOCAL_BLOCK, assistant_block_from_health
@@ -343,7 +343,9 @@ def plan_from_environment(environ: Mapping[str, str] | None = None, *, assistant
     # Le lien de connexion ne voyage jamais dans l'environnement d'un enfant : le lanceur l'a déposé dans la boîte de
     # Core (`deposit_login_link`). Le mode, lui, est toujours explicite (§ 1), y compris `local`.
     base = {key: value for key, value in env.items() if key not in (LOGIN_LINK_ENV, LOGIN_LINK_FILE_ENV)}
-    base = {**base, "PYTHONIOENCODING": "utf-8", **mode.to_environment()}
+    # Un `launch_id` neuf par lancement, le même pour chaque enfant (§ 9.5) : la garde « un accueil du PA par
+    # lancement » de Core. Celui d'une invocation de focus (§ 9.2) ne sert à rien : elle sort sans démarrer d'enfant.
+    base = {**base, "PYTHONIOENCODING": "utf-8", **mode.to_environment(), LAUNCH_ID_ENV: new_launch_id()}
     roles = [Role("core", ("core",), True), Role("ui", ("control-center",), True, {"JARVIS_OPEN_BROWSER": "0"})]
     if str(env.get("JARVIS_LAUNCH_VOICE", "1")).strip().lower() not in {"0", "false", "no", "off"}:
         roles.append(Role("voice", ("voice",), False))
@@ -1006,7 +1008,8 @@ def main(*, notify: Callable[[str, str], None] = default_notify, environ: Mappin
     log = LauncherLog(plan.runtime_root / LOG_DIR / "launcher.log", RuntimeJournal(plan.runtime_root))
     log.emit("start", "Lanceur démarré", mode=installation.mode.value, created=created, pid=os.getpid(),
              assistant_mode=assistant.mode.value, symphonia_origin=assistant.symphonia_origin,
-             mode_source=assistant.source, state_file=plan.state_file is not None)
+             mode_source=assistant.source, state_file=plan.state_file is not None,
+             launch_id=plan.env[LAUNCH_ID_ENV])
     deposited: Path | None = None
     if assistant.is_symphonia:
         try:

@@ -58,6 +58,8 @@ controls: [SECURITY.md](SECURITY.md) › control 22.
 | `POST /api/boards/drop?board_id=` | Control Center | `PUT /v1/uploads/{client_upload_id}?purpose=board&board_id=` | *Board drop* |
 | `POST /api/boards/drop-link` | Control Center | `POST /v1/uploads/links` | *Board drop* |
 | `GET /api/sessions/current` | Control Center | `GET /v1/sessions/current` (`context.artifacts_root`) | *Reference given to the Brain* |
+| `POST /api/voice/wake` | Control Center | `POST /v1/voice/channel/wake` (wake request carried back to Voice in the report answer, like `disable_request`) | [symphonia-assistant-mode.md](symphonia-assistant-mode.md) § 9.5 |
+| `GET` / `POST /api/assistant/welcome` | Control Center | `GET` / `POST /v1/assistant/welcome` (launch welcome; its answer is a Brain bubble, the system turn never a User bubble) | [symphonia-assistant-mode.md](symphonia-assistant-mode.md) § 9.5 |
 
 Every `/api/chat*` and `/api/boards/drop*` route sits behind the Control
 Center origin guard; every `/v1` route needs Core's token. Held by

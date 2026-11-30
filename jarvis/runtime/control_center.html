@@ -3074,6 +3074,8 @@ const ASSISTANT={block:null};
 function renderAssistant(block){
   const status=window.JarvisAssistantStatus;if(!status)return;
   status.remember(block);ASSISTANT.block=block||null;
+  /* Accueil de lancement quand la Voix ne le dira pas (Slice 03 maestro-hands-welcome-open-pages, § 9.5). */
+  if(window.JarvisAssistantWelcome)JarvisAssistantWelcome.gate(block);
   const view=status.project(block,Date.now()),banner=$('#assistantBanner');
   if(!view.visible){if(!banner.hidden){banner.hidden=true;console.info('[assistant] assistant_banner.hidden '+JSON.stringify({mode:view.mode,state:view.state||null}))}return}
   const changed=banner.hidden||banner.dataset.state!==view.state;

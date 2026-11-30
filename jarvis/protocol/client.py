@@ -58,8 +58,11 @@ FORWARDABLE_PREFIXES = ("/v1/boards", "/v1/edition/connectors", "/v1/sessions", 
 #: Dépôt d'une URL sur le Board affiché (Slice 08, `chat_relay.py`) : le chemin exact, jamais une autre route d'upload.
 #: Export explicite d'un fichier final (presentation-edition-v1 Slice 03, `export_relay.py`) : les deux chemins exacts.
 #: Préparation du produit (presentation-edition-v1 Slice 07, `product_readiness.py`) : `GET /v1/health`, lecture seule.
+#: Maestro s'ouvre actif (maestro-hands-welcome-open-pages, Slice 03, `chat_relay.py`) : le réveil de la Voix à la
+#: réouverture et l'accueil de lancement demandé par la page — les deux chemins exacts.
 FORWARDABLE_PATHS = (re.compile(r"/v1/conversations/[^/?#]+/brain-turns"), re.compile(r"/v1/uploads/links"),
-                     re.compile(r"/v1/exports(?:/root)?"), re.compile(r"/v1/health"))
+                     re.compile(r"/v1/exports(?:/root)?"), re.compile(r"/v1/health"),
+                     re.compile(r"/v1/voice/channel/wake"), re.compile(r"/v1/assistant/welcome"))
 
 
 def is_forwardable(path: str) -> bool:
@@ -684,6 +687,30 @@ class LocalCoreClient:
         session = await self._http()
         async with session.post(self.base_url + "/v1/voice/channel/disable", headers=self.headers,
                                 json={"client_request_id": client_request_id}) as response:
+            return await self._json(response)
+
+    # ------------------------------------------------------------ accueil de lancement (Slice 03 mhw, client § 9.5)
+
+    async def assistant_welcome_status(self) -> dict[str, Any]:
+        """`GET /v1/assistant/welcome` : `{launch_id, status: pending|submitted, ...}` ; 409 hors mode assistant."""
+
+        session = await self._http()
+        async with session.get(self.base_url + "/v1/assistant/welcome", headers=self.headers) as response:
+            return await self._json(response)
+
+    async def request_assistant_welcome(self, *, requested_by: str = "voice",
+                                        voice_opened: bool | None = None) -> dict[str, Any]:
+        """`POST /v1/assistant/welcome` : idempotent (`outcome` `submitted` / `already_submitted`) ; refus en erreur.
+
+        `voice_opened` (la Voix seulement) : dit à Core que la séance de ce lancement s'est ouverte.
+        """
+
+        body: dict[str, Any] = {"requested_by": requested_by}
+        if voice_opened is not None:
+            body["voice_opened"] = voice_opened
+        session = await self._http()
+        async with session.post(self.base_url + "/v1/assistant/welcome", headers=self.headers,
+                                json=body) as response:
             return await self._json(response)
 
     async def chat_state(self) -> dict[str, Any]:
