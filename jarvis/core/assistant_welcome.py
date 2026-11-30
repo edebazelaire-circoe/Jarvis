@@ -1,0 +1,153 @@
+"""L'accueil de lancement côté Core : `GET` / `POST /v1/assistant/welcome` (`docs/symphonia-assistant-mode.md` § 9.5).
+
+Tâche maestro-hands-welcome-open-pages, Slice 03 (contrat C6). À l'ouverture de Maestro en mode assistant, le PA
+accueille la personne par un message qu'il génère (décision Humain D2). Deux demandeurs, une seule garde :
+
+- la **Voix**, après s'être activée d'elle-même (déclencheur `launch`) et abonnée à `/v1/events` : la réponse du PA est
+  dite (Core ne rejoue rien, d'où cet ordre) et écrite au Chat ;
+- la **page du Control Center**, quand la Voix est coupée ou indisponible : la réponse est écrite, pas dite.
+
+La garde est ici, en mémoire : **au plus un accueil par processus Core et par `launch_id`**. Le `launch_id` vient du
+lanceur (`JARVIS_LAUNCH_ID`, le même pour Core, le Control Center et la Voix) ; sans lui, Core en tire un pour son
+processus (`new_launch_id`). Un redémarrage de la Voix, un lancement de focus (§ 9.2, qui ne touche à aucun enfant) ou
+un second onglet ne refont donc pas d'accueil : la seconde demande rend `already_submitted`. Symphonia tient sa propre
+garde (un accueil par Maestro Session, rejeu par `client_request_id`).
+
+Le tour soumis est un tour `source = system` dont la corrélation est `greeting:<launch_id>` : le backend Symphonia le
+reconnaît (`greeting_launch_id`) et l'envoie en `kind: "greeting"` avec un message vide. Son texte persisté par Core
+(`WELCOME_TURN_TEXT`) n'est donc jamais transmis, et un tour système n'est jamais une bulle de la personne au Chat
+(`docs/chat.md` › *Projection*). Le tour vise la conversation de la liaison courante, celle du Chat et de la Voix.
+
+Refus : mode local `409 assistant_welcome_local_mode` (rendu par la route, ce service n'existe pas dans ce mode) ;
+connexion pas `ready` `409 assistant_welcome_not_ready` — la garde n'est pas consommée, l'appelant redemandera ;
+Core à l'arrêt `503 core_stopping`. Journal `core.assistant.welcome.*` (identifiants seulement).
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+
+from jarvis.domain.symphonia_assistant import ConnectionState, greeting_correlation_id
+from jarvis.domain.v2 import AddressingDecision, BrainTurnInput, BrainTurnSource, utc_now
+
+WELCOME_SCHEMA_VERSION = 1
+WELCOME_LOCAL_MODE = "assistant_welcome_local_mode"
+WELCOME_NOT_READY = "assistant_welcome_not_ready"
+#: Qui demande l'accueil : la Voix (dit et écrit) ou la page du Control Center (écrit). Tracé, jamais une branche.
+WELCOME_REQUESTERS = frozenset({"voice", "page"})
+#: Texte du tour que Core persiste (un tour exige un texte) : jamais transmis au PA, jamais montré au Chat.
+WELCOME_TURN_TEXT = "[Maestro ouvert : accueil de lancement demandé au PA]"
+JOURNAL_PREFIX = "core.assistant.welcome."
+
+
+class WelcomeRefused(Exception):
+    """Refus stable d'une demande d'accueil : `(statut HTTP, code, message, détails)`."""
+
+    def __init__(self, status: int, code: str, message: str, **details: str) -> None:
+        super().__init__(message)
+        self.status = status
+        self.code = code
+        self.details = details
+
+
+@dataclass(frozen=True, slots=True)
+class _Submitted:
+    correlation_id: str
+    conversation_id: str
+    turn_id: str
+    submitted_at: datetime
+    requested_by: str
+
+
+class AssistantWelcome:
+    """La garde « un accueil par lancement » et la soumission du tour d'accueil à l'orchestrateur."""
+
+    def __init__(self, *, brain: Any, sessions: Any, assistant_status: Callable[[], Mapping[str, object]],
+                 launch_id: str, launch_id_source: str, diagnostics: Any = None,
+                 clock: Callable[[], datetime] = utc_now) -> None:
+        self._brain = brain
+        self._sessions = sessions
+        self._assistant_status = assistant_status
+        self.launch_id = launch_id
+        #: `env` (reçu du lanceur) ou `process` (tiré par ce Core) : dit au journal et dans `status()`.
+        self.launch_id_source = launch_id_source
+        self._correlation_id = greeting_correlation_id(launch_id)
+        self._diagnostics = diagnostics
+        self._clock = clock
+        self._lock = asyncio.Lock()
+        self._submitted: _Submitted | None = None
+
+    def status(self) -> dict[str, object]:
+        """`GET /v1/assistant/welcome` : `pending` tant qu'aucun accueil n'est parti pour ce lancement."""
+
+        sent = self._submitted
+        return {"schema_version": WELCOME_SCHEMA_VERSION, "launch_id": self.launch_id,
+                "launch_id_source": self.launch_id_source, "status": "pending" if sent is None else "submitted",
+                "correlation_id": self._correlation_id,
+                "conversation_id": None if sent is None else sent.conversation_id,
+                "turn_id": None if sent is None else sent.turn_id,
+                "submitted_at": None if sent is None else sent.submitted_at.isoformat(),
+                "requested_by": None if sent is None else sent.requested_by}
+
+    async def request(self, requested_by: str) -> tuple[int, dict[str, object]]:
+        """Soumettre l'accueil s'il n'est pas déjà parti : `(202, statut)`, `(200, statut)` déjà fait, ou `WelcomeRefused`.
+
+        Sérialisé : deux demandes simultanées (Voix et page) n'en soumettent qu'une.
+        """
+
+        async with self._lock:
+            if self._submitted is not None:
+                self._trace("already_submitted", "accueil déjà demandé pour ce lancement : rien de plus",
+                            data={"launch_id": self.launch_id, "requested_by": requested_by,
+                                  "first_requested_by": self._submitted.requested_by})
+                return 200, {**self.status(), "outcome": "already_submitted"}
+            connection = self._connection()
+            if connection != ConnectionState.READY.value:
+                self._trace("refused", "accueil refusé : la connexion à Symphonia n'est pas prête", level="info",
+                            data={"launch_id": self.launch_id, "requested_by": requested_by,
+                                  "code": WELCOME_NOT_READY, "connection": connection})
+                raise WelcomeRefused(409, WELCOME_NOT_READY, f"the Symphonia connection is {connection}, not ready",
+                                     connection=connection)
+            view = await self._sessions.current()
+            conversation_id = view.binding.conversation_id
+            turn = BrainTurnInput(conversation_id=conversation_id, text=WELCOME_TURN_TEXT,
+                                  correlation_id=self._correlation_id, source=BrainTurnSource.SYSTEM,
+                                  addressing=AddressingDecision.ADDRESSED)
+            try:
+                acceptance = await self._brain.submit(turn)
+            except RuntimeError as exc:
+                # `submit()` refuse tout tour pendant l'arrêt de Core : la garde reste libre.
+                raise WelcomeRefused(503, "core_stopping", str(exc)[:200]) from None
+            self._submitted = _Submitted(self._correlation_id, conversation_id, acceptance.turn_id, self._clock(),
+                                         requested_by)
+            self._trace("submitted", "accueil de lancement soumis au PA",
+                        data={"launch_id": self.launch_id, "requested_by": requested_by,
+                              "conversation_id": conversation_id, "correlation_id": self._correlation_id,
+                              "turn_id": acceptance.turn_id, "duplicate": acceptance.duplicate})
+            return 202, {**self.status(), "outcome": "submitted"}
+
+    def _connection(self) -> str:
+        try:
+            block = self._assistant_status()
+        except Exception as exc:  # noqa: BLE001 - capture: `assistant_status` never raises by contract; said if it does
+            self._trace("refused", "état de la connexion illisible", level="error",
+                        data={"launch_id": self.launch_id, "exception_type": type(exc).__name__})
+            return "unknown"
+        value = block.get("connection") if isinstance(block, Mapping) else None
+        return value if isinstance(value, str) else "unknown"
+
+    def _trace(self, kind: str, message: str, *, level: str = "info", data: dict[str, object] | None = None) -> None:
+        if self._diagnostics is None:
+            return
+        try:
+            self._diagnostics.emit(JOURNAL_PREFIX + kind, message, level=level, data=data or {})
+        except Exception:  # noqa: BLE001 - argued silence: a broken journal never changes whether the PA welcomes
+            pass
+
+
+__all__ = ["AssistantWelcome", "JOURNAL_PREFIX", "WELCOME_LOCAL_MODE", "WELCOME_NOT_READY", "WELCOME_REQUESTERS",
+           "WELCOME_SCHEMA_VERSION", "WELCOME_TURN_TEXT", "WelcomeRefused"]

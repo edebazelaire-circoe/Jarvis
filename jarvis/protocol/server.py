@@ -9,6 +9,7 @@ import re
 from aiohttp import web
 
 from jarvis.core.v2_app import JarvisCoreApplication
+from jarvis.core.assistant_welcome import WELCOME_LOCAL_MODE, WELCOME_REQUESTERS, AssistantWelcome, WelcomeRefused
 from jarvis.domain.scene import SceneActor, SceneCommand
 from jarvis.domain.scene_purge import ScenePurgeCode, ScenePurgeError
 from jarvis.domain.symphonia_assistant import (
@@ -131,7 +132,8 @@ class LocalProtocolServer:
     def __init__(self, core: JarvisCoreApplication, *, host: str, port: int, token: str,
                  installation: Mapping[str, object] | None = None,
                  assistant_status: Callable[[], Mapping[str, object]] | None = None,
-                 assistant_mode: AssistantModeConfig | None = None) -> None:
+                 assistant_mode: AssistantModeConfig | None = None,
+                 assistant_welcome: AssistantWelcome | None = None) -> None:
         self.core = core
         #: Mode et provenance des racines (`jarvis.data_root.installation_diagnostics`), sans chemin absolu.
         self.installation = dict(installation) if installation is not None else None
@@ -142,6 +144,9 @@ class LocalProtocolServer:
         #: de `_brain_backend_from_env`). En mode assistant Symphonia, la route Back Brain (agent local) est refusée :
         #: « un seul cerveau répond » tient dans Core, pas seulement par l'absence d'émetteur (client § 3).
         self._assistant_mode = assistant_mode if assistant_mode is not None else AssistantModeConfig()
+        #: Accueil de lancement (§ 9.5, Slice 03 maestro-hands-welcome-open-pages) : construit par le composition root
+        #: en mode assistant seulement ; sans lui, `/v1/assistant/welcome` répond `409 assistant_welcome_local_mode`.
+        self._assistant_welcome = assistant_welcome
         self.host = validate_loopback_host(host)
         self.port = port
         if len(token) < 32:
@@ -239,6 +244,11 @@ class LocalProtocolServer:
             web.post("/v1/voice/channel/report", self.voice_channel_report),
             web.post("/v1/voice/channel/disable", self.voice_channel_disable),
             web.get("/v1/chat/state", self.chat_state),
+            # Maestro s'ouvre actif (maestro-hands-welcome-open-pages, Slice 03, client § 9.5) : réveil de la Voix à la
+            # réouverture (Control Center -> Core -> Voix par la réponse du rapport) et accueil de lancement par le PA.
+            web.post("/v1/voice/channel/wake", self.voice_channel_wake),
+            web.get("/v1/assistant/welcome", self.assistant_welcome_status),
+            web.post("/v1/assistant/welcome", self.request_assistant_welcome),
             # Boards (handoff board-session, Slice 02). `active` before
             # `{board_id}`: aiohttp matches in registration order.
             web.get("/v1/boards", self.list_boards),
@@ -1224,6 +1234,57 @@ class LocalProtocolServer:
         """
 
         status, payload = self.core.voice_channel.disable(await self._voice_channel_body(request))
+        return web.json_response(payload, status=status)
+
+    # ------------------------------------------------------------ Maestro s'ouvre actif (Slice 03 mhw, client § 9.5)
+
+    async def voice_channel_wake(self, request: web.Request) -> web.Response:
+        """`POST /v1/voice/channel/wake` (Control Center) : réveiller la Voix à la réouverture. 202 demande, 200 rien à faire.
+
+        La demande voyage vers Voice dans la réponse de son rapport (`wake_request`), comme « Passer au chat ». Aucun
+        accueil : la Voix s'ouvre en silence. 409 `voice_switching` pendant une désactivation en cours.
+        """
+
+        status, payload = self.core.voice_channel.wake(await self._voice_channel_body(request))
+        return web.json_response(payload, status=status)
+
+    def _welcome_unavailable(self) -> web.Response | None:
+        if self._assistant_welcome is None:
+            return web.json_response({"error": {"code": WELCOME_LOCAL_MODE,
+                                                "message": "the launch welcome exists in Symphonia assistant mode only"}},
+                                     status=409)
+        return self._sessions_unavailable()
+
+    async def assistant_welcome_status(self, request: web.Request) -> web.Response:
+        """`GET /v1/assistant/welcome` : `pending` ou `submitted` pour ce lancement (`launch_id`)."""
+
+        if request.query:
+            raise ValueError("unexpected welcome query")
+        unavailable = self._welcome_unavailable()
+        if unavailable is not None:
+            return unavailable
+        return web.json_response(self._assistant_welcome.status())
+
+    async def request_assistant_welcome(self, request: web.Request) -> web.Response:
+        """`POST /v1/assistant/welcome` `{"requested_by": "voice"|"page"}` : idempotent, un accueil par lancement.
+
+        202 soumis, 200 déjà soumis (`outcome`), 409 `assistant_welcome_not_ready` (connexion pas prête, garde libre),
+        409 `assistant_welcome_local_mode`, 503 `core_stopping`.
+        """
+
+        if request.query:
+            raise ValueError("unexpected welcome query")
+        body = await self._voice_channel_body(request)
+        if not isinstance(body, dict) or set(body) != {"requested_by"} or body["requested_by"] not in WELCOME_REQUESTERS:
+            raise ValueError("welcome request must be exactly {\"requested_by\": \"voice\" | \"page\"}")
+        unavailable = self._welcome_unavailable()
+        if unavailable is not None:
+            return unavailable
+        try:
+            status, payload = await self._assistant_welcome.request(body["requested_by"])
+        except WelcomeRefused as refused:
+            return web.json_response({"error": {"code": refused.code, "message": str(refused), **refused.details}},
+                                     status=refused.status)
         return web.json_response(payload, status=status)
 
     async def chat_state(self, request: web.Request) -> web.Response:

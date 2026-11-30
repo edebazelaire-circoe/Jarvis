@@ -979,6 +979,9 @@ async def test_run_core_v2_starts_the_connection_after_core_and_publishes_its_st
         return {"mode": "symphonia"}
 
     class Core:
+        #: Lus par la garde d'accueil de lancement (§ 9.5), construite en mode assistant seulement.
+        brain = sessions = None
+
         def __init__(self, **kwargs):
             del kwargs
 
@@ -1031,6 +1034,9 @@ async def test_run_core_v2_starts_the_connection_after_core_and_publishes_its_st
     assert await app._run_core_v2() == 0
     assert servers[2]["assistant_mode"].is_symphonia and servers[2]["assistant_mode"].symphonia_origin == \
         "http://127.0.0.1:8000"
+    # Accueil de lancement (Slice 03 mhw) : la garde n'existe qu'en mode assistant.
+    assert servers[1]["assistant_welcome"] is None and servers[0]["assistant_welcome"] is None
+    assert servers[2]["assistant_welcome"].launch_id.startswith("jvl_")
 
 
 # ---------------------------------------------------------------------- accueil de lancement (§ 5.9, Slice 03 mhw)

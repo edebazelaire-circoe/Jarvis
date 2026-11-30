@@ -942,6 +942,31 @@ def _adopt_legacy_data_root(settings):
     return settings
 
 
+def _assistant_welcome(core, assistant_status, journal):
+    """La garde d'accueil de ce lancement (`jarvis/core/assistant_welcome.py`), `launch_id` reçu du lanceur ou tiré ici.
+
+    `JARVIS_LAUNCH_ID` illisible : dit au journal, puis un `launch_id` propre à ce processus (l'accueil a lieu quand
+    même : seule la garde entre processus Core d'un même lancement est perdue).
+    """
+
+    from jarvis.core.assistant_welcome import AssistantWelcome
+    from jarvis.domain.symphonia_assistant import LAUNCH_ID_ENV, WireError, new_launch_id, parse_launch_id
+
+    raw = os.environ.get(LAUNCH_ID_ENV, "").strip()
+    launch_id, source = None, "process"
+    if raw:
+        try:
+            launch_id, source = parse_launch_id(raw), "env"
+        except WireError as exc:
+            journal.emit("core.assistant.launch_id_invalid", f"{LAUNCH_ID_ENV} illisible : un launch_id propre à ce Core",
+                         level="warning", data={"code": exc.code, "chars": len(raw)})
+    launch_id = launch_id or new_launch_id()
+    journal.emit("core.assistant.launch", "Lancement de Maestro : accueil du PA attendu une fois",
+                 data={"launch_id": launch_id, "launch_id_source": source})
+    return AssistantWelcome(brain=core.brain, sessions=core.sessions, assistant_status=assistant_status,
+                            launch_id=launch_id, launch_id_source=source, diagnostics=journal)
+
+
 async def _run_core_v2() -> int:
     from jarvis.adapters.openai_live_sideband import (
         PROVIDER_MAX_SESSION_SECONDS, OpenAILiveSidebandCloser, aiohttp_live_sideband_connector,
@@ -1029,9 +1054,12 @@ async def _run_core_v2() -> int:
     assistant_status = getattr(brain_backend, "assistant_status", None)
     assistant_status = assistant_status if callable(assistant_status) else None
     start_brain_connection = getattr(brain_backend, "start_connection", None)
+    # Accueil de lancement (§ 9.5, Slice 03 maestro-hands-welcome-open-pages) : en mode assistant seulement.
+    assistant_welcome = (_assistant_welcome(core, assistant_status, RuntimeJournal(settings.runtime_root))
+                         if assistant_mode.is_symphonia and assistant_status is not None else None)
     server = LocalProtocolServer(core, host=settings.core_host, port=settings.core_port, token=token,
                                  installation=installation, assistant_status=assistant_status,
-                                 assistant_mode=assistant_mode)
+                                 assistant_mode=assistant_mode, assistant_welcome=assistant_welcome)
     # Tool Brain (handoff jarvis-tool-brain-ui-orchestrator, Slice 5) : `JARVIS_TOOL_BRAIN=shadow` l'observe et
     # l'enregistre sans rien exécuter ; `off` (défaut) ne construit rien. Le cerveau principal n'est pas touché.
     from jarvis.runtime.tool_brain_wiring import build_tool_brain
@@ -1799,6 +1827,16 @@ async def _run_voice_v2() -> int:
     timeout_task = asyncio.create_task(
         _voice_timeout_loop(voice, signals, journal, switch_coordinator), name="jarvis-voice-timeout",
     )
+    # Maestro s'ouvre actif (§ 9.5, Slice 03 maestro-hands-welcome-open-pages) : en mode assistant, une tâche unique
+    # active la Voix une fois Symphonia prête, puis demande l'accueil du PA. Jamais la pile qui en remplace une autre.
+    opening_task = None
+    if assistant_mode.is_symphonia:
+        if switch_handoff is None:
+            from jarvis.runtime.assistant_opening import open_on_launch
+            opening_task = asyncio.create_task(open_on_launch(voice, core, journal), name="jarvis-voice-launch-opening")
+        else:
+            journal.emit("voice.launch_opening.skipped", "Pile vocale remplacée : ni ouverture d'elle-même, ni accueil",
+                         data={"reason": "voice_switch", "request_id": switch_handoff.get("request_id")})
     key = manual_key.upper()
     spoken = "Hey Jarvis" if any(isinstance(b, OwnStreamWakeWordBackend) for b in voice_wake_backends) else "Jarvis"
     wake_hint = f"Dites '{spoken}' ou appuyez sur {key}" if voice_wake_backends else f"Appuyez sur {key}"
@@ -1848,6 +1886,8 @@ async def _run_voice_v2() -> int:
                          data={"reason": released, "code": released})
     finally:
         timeout_task.cancel(); await asyncio.gather(timeout_task, return_exceptions=True)
+        if opening_task is not None:
+            opening_task.cancel(); await asyncio.gather(opening_task, return_exceptions=True)
         try:
             await voice.close()
         finally:
@@ -2268,6 +2308,8 @@ class VoiceChannelReporting:
     pending_ack: dict[str, object] | None = None
     #: Panne de supervision en cours (journalisée une fois par épisode).
     degraded: bool = False
+    #: Dernière demande de réveil (réouverture de Maestro, Slice 03 mhw) déjà confiée à la boucle de Voice.
+    handled_wake_id: str | None = None
 
 
 async def _report_voice_channel(voice, journal, channel: VoiceChannelReporting) -> None:
@@ -2288,6 +2330,7 @@ async def _report_voice_channel(voice, journal, channel: VoiceChannelReporting) 
         return
     if answer.get("accepted", True) is True:
         channel.pending_ack = None
+    _honour_voice_wake(voice, journal, channel, answer.get("wake_request"))
     request = answer.get("disable_request")
     request_id = request.get("request_id") if isinstance(request, dict) else None
     if not isinstance(request_id, str) or request_id == channel.handled_request_id:
@@ -2308,6 +2351,31 @@ async def _report_voice_channel(voice, journal, channel: VoiceChannelReporting) 
 
 def _voice_state(voice) -> str | None:
     return getattr(getattr(getattr(voice, "runtime", None), "state", None), "value", None)
+
+
+def _honour_voice_wake(voice, journal, channel: VoiceChannelReporting, request: object) -> None:
+    """Réveil à la réouverture de Maestro (Slice 03 maestro-hands-welcome-open-pages, client § 9.5), une fois par demande.
+
+    Confié à la boucle de Voice (`request_open("reopen")`) sans l'attendre : ce tic de supervision ne reste pas bloqué
+    pendant que le fournisseur répond. Core conclut la demande en voyant `connecting` / `active` dans un rapport, sinon
+    elle expire et le dit. Aucun accueil : la séance s'ouvre en silence. Ne lève pas.
+    """
+
+    request_id = request.get("request_id") if isinstance(request, dict) else None
+    if not isinstance(request_id, str) or request_id == channel.handled_wake_id:
+        return
+    channel.handled_wake_id = request_id
+    state = _voice_state(voice)
+    opener = getattr(voice, "request_open", None)
+    if state != "background" or not callable(opener):
+        if journal is not None:
+            journal.emit("voice.channel.wake_ignored", "Réouverture de Maestro : la voix n'est pas au repos",
+                         data={"request_id": request_id, "voice_state": state})
+        return
+    opener("reopen")
+    if journal is not None:
+        journal.emit("voice.channel.wake_requested", "Réouverture de Maestro : la voix se réveille",
+                     data={"request_id": request_id})
 
 
 async def _honour_voice_disable(voice, journal, request_id: str) -> dict[str, object]:

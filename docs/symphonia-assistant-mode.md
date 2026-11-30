@@ -547,6 +547,103 @@ arrête le lancement (**1** `state_file_unwritable` : Desktop n'aurait aucun moy
 Desktop sait que Jarvis est utilisable quand `phase = running` et `assistant.connection = ready` ; un fichier absent
 après la sortie du processus = échec, expliqué par le code de sortie et la ligne stderr.
 
+### 9.5 Maestro s'ouvre actif : Voix active, accueil du PA, réveil à la réouverture — [construit] [éprouvé en bac à sable] (tâche maestro-hands-welcome-open-pages, Slice 03, contrat C6)
+
+Décisions Humain D2 (l'accueil est **généré par le PA**, jamais un texte figé) et D3 (à l'ouverture, Maestro est actif
+tout de suite, sans mot d'éveil). Le tour envoyé au PA : § 5.9.
+
+**Le lancement a un identifiant.** Le lanceur tire un `launch_id` (`jvl_` + 16 hexadécimaux, `new_launch_id`) par
+lancement et le passe à chacun de ses enfants (`JARVIS_LAUNCH_ID`, journal `launcher.start` → `launch_id`). Core le
+lit au démarrage (`core.assistant.launch`, `launch_id_source: env`) ; sans lui (processus lancés à la main), Core en
+tire un pour son processus (`process`) ; illisible : `core.assistant.launch_id_invalid` (`warning`) puis `process`.
+Une invocation de focus (§ 9.2 point 4) ne démarre aucun enfant : son identifiant ne sert à rien.
+
+**La Voix s'ouvre d'elle-même** (`jarvis/runtime/assistant_opening.py`, `open_on_launch`, tâche
+`jarvis-voice-launch-opening` de `_run_voice_v2`, en mode assistant seulement ; jamais pour une pile qui en remplace
+une autre — `switch_handoff`, `voice.launch_opening.skipped` `voice_switch`) :
+
+1. attendre `assistant.connection == "ready"` sur `/v1/health` (sondé chaque seconde, au plus **90 s**) ; au-delà,
+   `not_ready` : rien n'est ouvert ni demandé (la page s'en charge, écrit seulement) ;
+2. `GET /v1/assistant/welcome` : un accueil déjà parti pour ce lancement (Voix redémarrée, page qui l'a demandé faute de
+   Voix) → `skipped` `already_welcomed`, la Voix reste au repos ;
+3. ouvrir la séance par le déclencheur **`launch`** : `PersistentVoiceRuntime.open_unattended` met la demande en file
+   (`request_open`) et c'est la boucle `run()`, seule propriétaire de la séance, qui l'ouvre (`voice.unattended_open`) ;
+   au plus **60 s** (`launch_opening_open_timeout`). Un geste de la personne arrivé au même instant passe devant.
+   Pas d'accueil figé (`voice_greeting.py` ne parle qu'au déclencheur `wake`), et plus du tout dans ce processus
+   (`_greeted` posé : le PA a déjà accueilli) ;
+4. attendre que l'ordonnanceur de parole soit abonné à `/v1/events` (`SpeechScheduler.wait_subscribed`, au plus
+   **10 s**) : Core ne rejoue rien, une parole publiée avant serait perdue ;
+5. `POST /v1/assistant/welcome` `{"requested_by": "voice"}`. Demandé **même si la séance n'a pas pu s'ouvrir**
+   (fournisseur injoignable, clé absente) : l'accueil est alors écrit au Chat, pas dit (`welcome_requested` →
+   `spoken: false`).
+
+**La garde est dans Core** (`jarvis/core/assistant_welcome.py`, `AssistantWelcome`) : **au plus un accueil par
+processus Core et par `launch_id`**, demandes sérialisées (Voix et page en même temps : une seule soumission). Elle
+n'est **pas** consommée par un refus (connexion pas prête, Core qui s'arrête) : l'appelant redemande. Core soumet un tour
+`source = system`, corrélation `greeting:<launch_id>`, sur la conversation de la liaison courante (celle du Chat et de
+la Voix) ; son texte persisté (`WELCOME_TURN_TEXT`) n'est jamais transmis ni montré. Un Core redémarré dans le même
+lancement retrouve le tour durable de cette corrélation (doublon : aucun second envoi). Symphonia tient sa propre garde
+(un accueil par Maestro Session, rejeu par `client_request_id`).
+
+| Route | Appelée par | Réponse |
+| --- | --- | --- |
+| Core `GET /v1/assistant/welcome` | la Voix | `{schema_version: 1, launch_id, launch_id_source, status: "pending" \| "submitted", correlation_id, conversation_id, turn_id, submitted_at, requested_by}` |
+| Core `POST /v1/assistant/welcome` `{"requested_by": "voice" \| "page"}` (corps fermé) | la Voix ; le relais du Control Center | 202 `outcome: "submitted"` ; 200 `"already_submitted"` ; 409 `assistant_welcome_not_ready` (+ `connection`) ; 409 `assistant_welcome_local_mode` (mode local, aussi sur `GET`) ; 503 `core_stopping` ; 400 corps |
+| Control Center `GET` / `POST /api/assistant/welcome` | la page | relais (`chat_relay.py`) ; `requested_by` toujours forcé à `page`, le corps du navigateur n'est pas relayé |
+| Core `POST /v1/voice/channel/wake` `{"client_request_id": "<uuid>"}` | le relais du Control Center | 202 `{request_id: "vcw-…", state, status: "pending"}` (idempotent par clé ; une demande vivante à la fois) ; 200 rien à faire (`active`, `connecting`, `absent` : aucun Voice) ; 409 `voice_switching` (« Passer au chat » en cours) |
+| Control Center `POST /api/voice/wake` | Desktop, depuis son main (§ 9.4 `ui_url`) | corps vide (sans `Content-Type`) ou `{"client_request_id"}` en JSON ; relais tel quel |
+
+Les deux routes du Control Center sont gardées comme `/api/chat` (dans `READ_GUARDED_ROUTES` par `GUARDED_PREFIXES` de
+`chat_relay.py`) : Host de bouclage, `Origin` de bouclage s'il existe — un appel **sans `Origin`** est accepté, comme
+`/api/barehands/commands` —, jamais `Sec-Fetch-Site: cross-site`, jamais une écriture `same-site`.
+
+**Voix coupée ou indisponible : la page demande l'accueil** (`control_center_assistant.js`,
+`window.JarvisAssistantWelcome`, appelé à chaque battement de `/api/status` par `renderAssistant`). Au premier `ready`
+vu, elle lit `GET /api/voice/lifecycle` : `off`, `stopping`, `degraded` ou `not_running` → demande tout de suite ;
+sinon (une Voix tourne et le fera) → demande après une grâce de **45 s** (Core répond alors `already_submitted`).
+Une demande par chargement de page ; un refus (`assistant_welcome_not_ready`, Core injoignable) est redemandé au plus
+deux fois, à 10 s. Aucune action de la personne : pas de toast, une ligne console par issue
+(`[assistant] welcome_requested` / `welcome_request_refused`). L'accueil est écrit ; il n'est dit que si une séance
+vocale écoute à ce moment.
+
+**Réouverture : la Voix se réveille, sans nouvel accueil.** Quand la personne clique Maestro alors qu'il tourne déjà
+(Desktop, Slice 06 : fenêtre recréée ou ramenée), Desktop appelle `POST /api/voice/wake`. Core garde la demande
+(`WakeRequest`, `jarvis/domain/voice_channel.py`) et la rend à Voice dans la réponse de son rapport d'une seconde
+(`wake_request: {request_id, requested_at}`, à côté de `disable_request`, même canal Core → Voix). Voice la confie une
+fois à sa boucle (`request_open("reopen")`, sans attendre le fournisseur dans le tic de supervision) : déclencheur
+`reopen`, aucun accueil. Core conclut la demande dès qu'un rapport dit `connecting` ou `active` ; sinon elle expire en
+**10 s** (`voice_wake_expired`, journalisé). Un Voice d'avant cette Slice ignore le champ : la demande expire et le
+dit.
+
+**Inchangé** : la mise en veille après `active_timeout_s` d'inactivité ; le Chat verrouillé pendant que la Voix est
+active (« Passer au chat »).
+
+**Preuve** : `tests/unit/test_assistant_opening.py` — la chaîne entière en mémoire (faux Symphonia → vrai backend →
+vrai Core avec sa garde → vrai client → vrai `PersistentVoiceRuntime` `continuous_brain` et son ordonnanceur, seuls la
+session fournisseur, l'audio et le mot d'éveil étant les doubles du profil `virtual`) : Voix `active` sans touche, une
+seule parole demandée à la surface (la réponse du PA, jamais l'accueil figé), une bulle du PA et aucune bulle de la
+personne au Chat, pas de second accueil (Voix relancée, page) ; Voix coupée : accueil écrit, une Voix lancée ensuite
+reste au repos ; réveil par `/v1/voice/channel/wake` sans accueil ; issues dégradées. `test_assistant_welcome.py`
+(garde, route, `launch_id`), `test_voice_channel_service.py` / `test_voice_channel_protocol.py` (réveil : service,
+Desktop sans `Origin` ni corps, garde), `test_voice_channel_reporter.py` (réveil côté Voix, boucle `run()`),
+`test_assistant_status_js.py` (décisions de la page). **Non vérifié ici** : l'audio réel (poste sans micro ni
+haut-parleur) — contrôle Humain HV-1 sur Windows.
+
+**[éprouvé en bac à sable, 2026-11-30, Linux]** `python -m jarvis launch --mode symphonia-assistant` (ports et racines
+propres, `JARVIS_LAUNCH_VOICE=0`) contre le faux Symphonia lancé comme processus (accueil scripté, 1,5 s), la Voix
+étant le runtime de `_run_voice_v2` (`PersistentVoiceRuntime`, `open_on_launch`, `_voice_timeout_loop`, bus visuel et
+journal réels) avec les doubles du profil `virtual` pour la session fournisseur, l'audio et le mot d'éveil (ni clé
+fournisseur ni périphérique audio sur ce poste). Lancement 1 : connexion `ready`, Voix `active` sans touche 1,0 s
+après le début de l'attente (`voice.unattended_open` `launch`), accueil `kind: "greeting"` `jarvis:greeting:jvl_…`
+envoyé une fois, réponse du PA demandée à la surface vocale 2 s plus tard (`speak` de la session), deux
+`brain.message.published` de la corrélation `greeting:<launch_id>` repliés en une bulle « Alfred » au Chat, aucun
+`user.transcript.accepted`. Voix endormie puis `curl -X POST /api/voice/wake` (sans `Origin` ni corps) : 202, la Voix se
+rouvre en moins d'une seconde (`reopen`), rien n'est dit, aucun second accueil ; le même appel avec
+`Sec-Fetch-Site: cross-site` ou un `Origin` étranger : 403. Lancement 2 (Voix non lancée, `degraded`
+`voice_not_launched`) : la page du Control Center ouverte dans Chrome sans tête demande l'accueil d'elle-même
+(`[assistant] welcome_requested` `voice_degraded`, 202) et la bulle s'affiche au Chat ; une invocation de focus sort en
+0 sans nouvel accueil (un accueil par lancement).
+
 ## 10. Capacités locales (Slice 04, vue client) — [construit] [éprouvé]
 
 Le PA peut demander à Jarvis d'exécuter une capacité locale (`maestro.<nom>`, fil Symphonia § 8). Code :
@@ -614,6 +711,16 @@ Le chemin normal est journalisé en `info`. Jamais un jeton, un cookie, un lien,
 l'Assistant personnel de Symphonia » (`url` : l'origine) ; le serveur de Core écrit
 `core.back_brain.assistant_mode_refused` (`warning`, code, `conversation_id`) quand il refuse une tâche Back Brain
 (§ 3).
+
+**[construit, tâche maestro-hands-welcome-open-pages, Slice 03] Maestro s'ouvre actif** (§ 9.5 ; identifiants et
+codes seulement, jamais un texte) :
+
+| Où | Genres |
+| --- | --- |
+| Lanceur | `launcher.start` porte `launch_id` |
+| Core (`trace.jsonl`) | `core.assistant.launch` (`launch_id`, `launch_id_source`), `core.assistant.launch_id_invalid` (`warning`) ; `core.assistant.welcome.submitted` (`launch_id`, `requested_by`, `conversation_id`, `correlation_id`, `turn_id`), `.already_submitted` (`requested_by`, `first_requested_by`), `.refused` (`code`, `connection`) ; `core.voice_channel.wake_requested`, `.wake_settled` (`status`, `code` : `voice_wake_expired`), `.wake_not_needed` (`voice_state`), `.wake_refused` (`voice_switching`) |
+| Voix | `voice.launch_opening.waiting`, `.health_unreachable` (une fois par série), `.not_ready` (`connection`, `waited_s`), `.skipped` (`already_welcomed` \| `voice_switch`), `.opened` / `.not_opened` (`state`), `.not_subscribed`, `.welcome_requested` (`outcome`, `spoken`, `turn_id`), `.welcome_status_failed`, `.welcome_failed` (`code`) ; `voice.unattended_open` (`trigger` : `launch` \| `reopen`, `requests`, `state_after`) ; `voice.channel.wake_requested` / `.wake_ignored` (`voice_state`) |
+| Control Center | `voice.wake.relayed` (`status`, `code`, `state`, `request_id`, `origin` : présence d'un `Origin`), `assistant.welcome.relayed` (`status`, `code`, `outcome`) ; page : console `[assistant] welcome_requested` / `welcome_request_refused` |
 
 **[construit, Slice 04]** Capacités locales (`core.brain.symphonia.action.*`, identifiants et codes seulement, jamais un
 argument ni un résultat) : `action.manifest` (`capabilities` : les noms annoncés), `action.capabilities_refused`
