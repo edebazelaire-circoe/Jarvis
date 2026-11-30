@@ -698,12 +698,19 @@ class LocalCoreClient:
         async with session.get(self.base_url + "/v1/assistant/welcome", headers=self.headers) as response:
             return await self._json(response)
 
-    async def request_assistant_welcome(self, *, requested_by: str = "voice") -> dict[str, Any]:
-        """`POST /v1/assistant/welcome` : idempotent (`outcome` `submitted` / `already_submitted`) ; refus en erreur."""
+    async def request_assistant_welcome(self, *, requested_by: str = "voice",
+                                        voice_opened: bool | None = None) -> dict[str, Any]:
+        """`POST /v1/assistant/welcome` : idempotent (`outcome` `submitted` / `already_submitted`) ; refus en erreur.
 
+        `voice_opened` (la Voix seulement) : dit à Core que la séance de ce lancement s'est ouverte.
+        """
+
+        body: dict[str, Any] = {"requested_by": requested_by}
+        if voice_opened is not None:
+            body["voice_opened"] = voice_opened
         session = await self._http()
         async with session.post(self.base_url + "/v1/assistant/welcome", headers=self.headers,
-                                json={"requested_by": requested_by}) as response:
+                                json=body) as response:
             return await self._json(response)
 
     async def chat_state(self) -> dict[str, Any]:

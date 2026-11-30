@@ -100,21 +100,28 @@ async def opening_stack(tmp_path, monkeypatch, symphonia: FakeSymphonia, *, voic
         sessions.append(FakeRealtimeSession(name=f"s{len(sessions) + 1}"))
         return sessions[-1]
 
-    journal = RecordingJournal()
-    wakeword = FakeWakeWord()
-    runtime = PersistentVoiceRuntime(wakeword=wakeword, core=client, realtime_factory=factory, journal=journal,
-                                     signals=RecordingSignals(), auto_turn=True,
-                                     voice_arch=VoiceArchitecture.CONTINUOUS_BRAIN, greet_on_first_wake=True)
-    run_task = asyncio.create_task(runtime.run(), name="test-voice-runtime") if voice else None
+    run_tasks: list[asyncio.Task] = []
+
+    def start_voice() -> SimpleNamespace:
+        """Un processus Voice (premier, ou relancé dans le même lancement) : son runtime, son journal, sa boucle."""
+
+        journal, wakeword = RecordingJournal(), FakeWakeWord()
+        runtime = PersistentVoiceRuntime(wakeword=wakeword, core=client, realtime_factory=factory, journal=journal,
+                                         signals=RecordingSignals(), auto_turn=True,
+                                         voice_arch=VoiceArchitecture.CONTINUOUS_BRAIN, greet_on_first_wake=True)
+        run_tasks.append(asyncio.create_task(runtime.run(), name=f"test-voice-runtime-{len(run_tasks)}"))
+        return SimpleNamespace(voice=runtime, journal=journal, wakeword=wakeword)
+
+    first = start_voice() if voice else SimpleNamespace(voice=None, journal=RecordingJournal(), wakeword=None)
     stack = SimpleNamespace(core=core, backend=backend, backend_journal=backend_journal, core_journal=core_journal,
-                            welcome=welcome, client=client, port=port, voice=runtime, journal=journal,
-                            sessions=sessions, wakeword=wakeword)
+                            welcome=welcome, client=client, port=port, voice=first.voice, journal=first.journal,
+                            sessions=sessions, wakeword=first.wakeword, start_voice=start_voice)
     try:
         yield stack
     finally:
-        if run_task is not None:
-            run_task.cancel()
-            await asyncio.gather(run_task, return_exceptions=True)
+        for task in run_tasks:
+            task.cancel()
+        await asyncio.gather(*run_tasks, return_exceptions=True)
         await client.close()
         await server.stop()
         await core.stop()
@@ -151,8 +158,9 @@ async def test_maestro_opens_active_without_a_key_and_the_pa_welcome_is_spoken_a
         await wait_until(lambda: any(request.text == GREETING for request in session.spoken),
                          message="the PA welcome reached the voice surface")
         items, page = await chat_items(stack)
-        # La Voix redémarrée et la page ne refont pas d'accueil (garde de Core, une par lancement).
-        again = await open_on_launch(stack.voice, stack.client, stack.journal, ready_timeout_s=1, poll_s=0.05)
+        # Une Voix relancée dans le même lancement reste au repos ; la page ne refait pas d'accueil.
+        restarted = stack.start_voice()
+        again = await open_on_launch(restarted.voice, stack.client, restarted.journal, ready_timeout_s=1, poll_s=0.05)
         by_page = await stack.client.request_assistant_welcome(requested_by="page")
         status = await stack.client.assistant_welcome_status()
 
@@ -167,27 +175,55 @@ async def test_maestro_opens_active_without_a_key_and_the_pa_welcome_is_spoken_a
     types = [stored.event.event_type for stored in page.events]
     assert ConversationEventType.USER_TRANSCRIPT_ACCEPTED not in types
     assert ConversationEventType.BRAIN_MESSAGE_PUBLISHED in types
-    assert again == "already_welcomed" and by_page["outcome"] == "already_submitted"
+    assert again == "already_opened" and restarted.voice.runtime.state is VoiceLifecycleState.BACKGROUND
+    assert len(stack.sessions) == 1  # la Voix relancée n'a ouvert aucune séance
+    assert by_page["outcome"] == "already_submitted"
     assert status["status"] == "submitted" and status["requested_by"] == "voice" and status["launch_id"] == LAUNCH
+    assert status["voice_opened"] is True
     submitted = logged(stack.core_journal, "core.assistant.welcome.submitted")
     assert [row["requested_by"] for row in submitted] == ["voice"]
     assert logged(stack.journal, "voice.launch_opening.welcome_requested")[0]["spoken"] is True
-    assert logged(stack.journal, "voice.launch_opening.skipped")[0]["reason"] == "already_welcomed"
+    assert logged(restarted.journal, "voice.launch_opening.skipped")[0]["reason"] == "already_opened"
 
 
-async def test_voice_off_the_page_welcome_is_written_and_a_later_voice_stays_asleep(symphonia, tmp_path, monkeypatch):
+async def test_page_welcomes_first_then_the_voice_still_opens_without_a_second_welcome(
+        symphonia, tmp_path, monkeypatch):
+    """Course de la revue (D3) : la page envoie l'accueil pendant que la Voix démarre encore (premier lancement lent).
+
+    Le processus Voice n'existe pas encore quand l'accueil part (sa parole est donc perdue, Core ne rejoue rien) ; il
+    démarre ensuite, et cette première Voix du lancement s'ouvre quand même, sans touche (Maestro est actif dès
+    l'ouverture) ; l'accueil, déjà écrit, n'est pas renvoyé. Ensuite seulement, une Voix relancée reste au repos.
+    """
+
     async with opening_stack(tmp_path, monkeypatch, symphonia, voice=False) as stack:
         await wait_until(lambda: stack.backend.connection.state is ConnectionState.READY)
         answer = await stack.client.request_assistant_welcome(requested_by="page")
         await wait_until(lambda: not stack.core.brain.active_turn_count, message="the welcome turn settled")
         items, _ = await chat_items(stack)
-        outcome = await open_on_launch(stack.voice, stack.client, stack.journal, ready_timeout_s=5, poll_s=0.05)
-        state = stack.voice.runtime.state
+        before = await stack.client.assistant_welcome_status()
+        first = stack.start_voice()  # la Voix, lente au premier lancement, arrive après la page
+        outcome = await open_on_launch(first.voice, stack.client, first.journal, ready_timeout_s=5, poll_s=0.05,
+                                       subscribe_timeout_s=5)
+        state = first.voice.runtime.state
+        restarted = stack.start_voice()
+        again = await open_on_launch(restarted.voice, stack.client, restarted.journal, ready_timeout_s=1, poll_s=0.05)
+        after = await stack.client.assistant_welcome_status()
 
     assert answer["outcome"] == "submitted" and answer["requested_by"] == "page"
-    assert [(item.role, item.text) for item in items] == [("brain", GREETING)]
-    assert outcome == "already_welcomed" and state is VoiceLifecycleState.BACKGROUND and stack.sessions == []
+    assert [(item.role, item.text) for item in items] == [("brain", GREETING)]  # écrit par la page
+    assert before["voice_opened"] is False
+    assert outcome == "welcome_already_sent" and state is VoiceLifecycleState.ACTIVE  # ouverte sans touche
+    assert first.wakeword.queue.empty()
+    assert len(stack.sessions) == 1 and stack.sessions[0].spoken == []  # aucun second accueil
     assert len(greetings_sent(symphonia)) == 1
+    [requested] = logged(first.journal, "voice.launch_opening.welcome_requested")
+    assert requested["outcome"] == "already_submitted" and requested["spoken"] is False
+    assert requested["requested_by"] == "page"
+    assert again == "already_opened" and restarted.voice.runtime.state is VoiceLifecycleState.BACKGROUND
+    assert len(stack.sessions) == 1
+    assert after["voice_opened"] is True and after["requested_by"] == "page"
+    assert [row["welcome_already_submitted"] for row in logged(stack.core_journal,
+                                                               "core.assistant.welcome.voice_opened")] == [True]
 
 
 async def test_reopening_maestro_wakes_the_voice_without_a_second_welcome(symphonia, tmp_path, monkeypatch):
@@ -235,8 +271,8 @@ class Voice:
 
 
 class Core:
-    def __init__(self, healths: list, *, welcome_status: str = "pending", refusal: Exception | None = None) -> None:
-        self.healths, self.welcome_status, self.refusal, self.requests = list(healths), welcome_status, refusal, []
+    def __init__(self, healths: list, *, voice_opened: bool = False, refusal: Exception | None = None) -> None:
+        self.healths, self.voice_opened, self.refusal, self.requests = list(healths), voice_opened, refusal, []
 
     async def health(self) -> dict:
         item = self.healths.pop(0) if len(self.healths) > 1 else self.healths[0]
@@ -245,10 +281,11 @@ class Core:
         return {"ready": True, "assistant": {"mode": "symphonia", "connection": item}}
 
     async def assistant_welcome_status(self) -> dict:
-        return {"status": self.welcome_status, "launch_id": LAUNCH, "requested_by": "page"}
+        return {"status": "submitted" if self.voice_opened else "pending", "launch_id": LAUNCH,
+                "voice_opened": self.voice_opened}
 
-    async def request_assistant_welcome(self, *, requested_by: str) -> dict:
-        self.requests.append(requested_by)
+    async def request_assistant_welcome(self, *, requested_by: str, voice_opened: bool | None = None) -> dict:
+        self.requests.append((requested_by, voice_opened))
         if self.refusal is not None:
             raise self.refusal
         return {"outcome": "submitted", "launch_id": LAUNCH, "turn_id": "t1"}
@@ -267,12 +304,22 @@ async def test_core_unreachable_while_starting_is_said_once_then_the_opening_pro
     core = Core([ConnectionRefusedError("starting"), ConnectionRefusedError("starting"), "connecting", "ready"])
     assert await open_on_launch(voice, core, journal, ready_timeout_s=5, poll_s=0.01) == "welcomed"
     assert len(logged(journal, "voice.launch_opening.health_unreachable")) == 1
-    assert voice.opened == ["launch"] and core.requests == ["voice"]
+    assert voice.opened == ["launch"] and core.requests == [("voice", True)]
+
+
+async def test_only_a_voice_that_already_opened_in_this_launch_keeps_a_restarted_voice_at_rest():
+    journal, voice, core = RecordingJournal(), Voice(), Core(["ready"], voice_opened=True)
+    assert await open_on_launch(voice, core, journal, ready_timeout_s=1, poll_s=0.01) == "already_opened"
+    assert voice.opened == [] and core.requests == []
+    assert logged(journal, "voice.launch_opening.skipped")[0]["reason"] == "already_opened"
 
 
 async def test_a_voice_that_cannot_open_still_asks_for_the_written_welcome():
+    """Elle ne se dit pas ouverte : une Voix relancée plus tard pourra encore s'ouvrir d'elle-même."""
+
     journal, voice, core = RecordingJournal(), Voice(VoiceLifecycleState.BACKGROUND), Core(["ready"])
     assert await open_on_launch(voice, core, journal, ready_timeout_s=1, poll_s=0.01) == "welcomed"
+    assert core.requests == [("voice", False)]
     assert logged(journal, "voice.launch_opening.not_opened")[0]["code"] == "launch_opening_not_opened"
     assert logged(journal, "voice.launch_opening.welcome_requested")[0]["spoken"] is False
 
@@ -297,7 +344,8 @@ async def test_an_opening_that_never_ends_is_bounded_and_the_welcome_is_still_as
     assert await open_on_launch(voice, core, journal, ready_timeout_s=1, poll_s=0.01, open_timeout_s=0.1) == "welcomed"
     [row] = logged(journal, "voice.launch_opening.not_opened")
     assert row["code"] == "launch_opening_open_timeout" and row["state"] == "connecting"
-    assert core.requests == ["voice"] and logged(journal, "voice.launch_opening.welcome_requested")[0]["spoken"] is False
+    assert core.requests == [("voice", False)]
+    assert logged(journal, "voice.launch_opening.welcome_requested")[0]["spoken"] is False
 
 
 def test_the_bounds_are_the_contract_ones():

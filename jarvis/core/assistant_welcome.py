@@ -13,6 +13,11 @@ processus (`new_launch_id`). Un redémarrage de la Voix, un lancement de focus (
 un second onglet ne refont donc pas d'accueil : la seconde demande rend `already_submitted`. Symphonia tient sa propre
 garde (un accueil par Maestro Session, rejeu par `client_request_id`).
 
+Second fait, distinct de l'accueil : **une Voix de ce lancement s'est-elle déjà ouverte ?** (`voice_opened`, dit par
+la Voix dans sa demande). C'est lui, et lui seul, qui retient au repos une Voix relancée. Que la page ait envoyé
+l'accueil avant (Voix encore en démarrage) n'empêche jamais la première Voix de s'ouvrir : Maestro est actif dès
+l'ouverture (D3) ; elle n'envoie simplement pas de second accueil.
+
 Le tour soumis est un tour `source = system` dont la corrélation est `greeting:<launch_id>` : le backend Symphonia le
 reconnaît (`greeting_launch_id`) et l'envoie en `kind: "greeting"` avec un message vide. Son texte persisté par Core
 (`WELCOME_TURN_TEXT`) n'est donc jamais transmis, et un tour système n'est jamais une bulle de la personne au Chat
@@ -80,6 +85,8 @@ class AssistantWelcome:
         self._clock = clock
         self._lock = asyncio.Lock()
         self._submitted: _Submitted | None = None
+        #: Première ouverture d'une Voix pour ce lancement (dite par la Voix) : une Voix relancée reste au repos.
+        self._voice_opened_at: datetime | None = None
 
     def status(self) -> dict[str, object]:
         """`GET /v1/assistant/welcome` : `pending` tant qu'aucun accueil n'est parti pour ce lancement."""
@@ -91,15 +98,23 @@ class AssistantWelcome:
                 "conversation_id": None if sent is None else sent.conversation_id,
                 "turn_id": None if sent is None else sent.turn_id,
                 "submitted_at": None if sent is None else sent.submitted_at.isoformat(),
-                "requested_by": None if sent is None else sent.requested_by}
+                "requested_by": None if sent is None else sent.requested_by,
+                "voice_opened": self._voice_opened_at is not None,
+                "voice_opened_at": None if self._voice_opened_at is None else self._voice_opened_at.isoformat()}
 
-    async def request(self, requested_by: str) -> tuple[int, dict[str, object]]:
+    async def request(self, requested_by: str, *, voice_opened: bool = False) -> tuple[int, dict[str, object]]:
         """Soumettre l'accueil s'il n'est pas déjà parti : `(202, statut)`, `(200, statut)` déjà fait, ou `WelcomeRefused`.
 
-        Sérialisé : deux demandes simultanées (Voix et page) n'en soumettent qu'une.
+        `voice_opened` (la Voix seulement) : sa séance s'est ouverte ; retenu avant toute autre règle, même si l'accueil
+        est refusé ou déjà parti — c'est un fait sur la Voix, pas sur l'accueil. Sérialisé : deux demandes simultanées
+        (Voix et page) n'en soumettent qu'une.
         """
 
         async with self._lock:
+            if voice_opened and self._voice_opened_at is None:
+                self._voice_opened_at = self._clock()
+                self._trace("voice_opened", "une Voix de ce lancement s'est ouverte : une Voix relancée restera au repos",
+                            data={"launch_id": self.launch_id, "welcome_already_submitted": self._submitted is not None})
             if self._submitted is not None:
                 self._trace("already_submitted", "accueil déjà demandé pour ce lancement : rien de plus",
                             data={"launch_id": self.launch_id, "requested_by": requested_by,

@@ -5,17 +5,19 @@ processus Voice, en mode assistant seulement, jamais après une bascule de pile 
 
 1. attendre que la connexion de Core à Symphonia soit `ready` (`/v1/health` → `assistant.connection`), au plus
    `READY_TIMEOUT_S` ; au-delà, rien n'est ouvert (la page du Control Center demandera l'accueil, écrit) ;
-2. lire `GET /v1/assistant/welcome` : un accueil déjà parti pour ce lancement (Voix redémarrée, page qui l'a demandé
-   faute de Voix) → rien, la Voix reste au repos ;
+2. lire `GET /v1/assistant/welcome` : une Voix de ce lancement s'est **déjà ouverte** (`voice_opened` : cette Voix est
+   une Voix relancée) → rien, elle reste au repos. Un accueil déjà envoyé par la page (Voix encore en démarrage) ne
+   retient jamais la première Voix : Maestro est actif dès l'ouverture (D3) ;
 3. ouvrir la séance par le déclencheur `launch` (`PersistentVoiceRuntime.open_unattended`, au plus
    `OPEN_TIMEOUT_S`) : pas l'accueil figé de `voice_greeting.py` ;
 4. attendre que l'ordonnanceur de parole soit abonné à `/v1/events` (Core ne rejoue rien : une parole publiée avant
    serait perdue), au plus `SUBSCRIBE_TIMEOUT_S` ;
-5. demander l'accueil à Core (`POST /v1/assistant/welcome`, `requested_by: "voice"`). Il est demandé même si la
-   séance ne s'est pas ouverte : la réponse du PA est alors écrite au Chat, pas dite.
+5. demander l'accueil à Core (`POST /v1/assistant/welcome`, `requested_by: "voice"`, `voice_opened`). Il est demandé
+   même si la séance ne s'est pas ouverte : la réponse du PA est alors écrite au Chat, pas dite. Si la page l'a déjà
+   envoyé, Core répond `already_submitted` : pas de second accueil, la Voix reste ouverte.
 
 Ne lève jamais (sauf annulation) : chaque issue est une ligne `voice.launch_opening.*` du journal, et la fonction rend
-son code (`welcomed`, `already_welcomed`, `not_ready`, …) pour les tests.
+son code (`welcomed`, `welcome_already_sent`, `already_opened`, `not_ready`, …) pour les tests.
 """
 
 from __future__ import annotations
@@ -60,10 +62,10 @@ async def open_on_launch(voice: Any, core: Any, journal: Any, *, ready_timeout_s
               level="warning", code=getattr(exc, "code", None) or "welcome_status_failed",
               exception_type=type(exc).__name__)
         return "welcome_status_failed"
-    if welcome.get("status") != "pending":
-        trace("skipped", "Accueil déjà parti pour ce lancement : la Voix reste au repos", reason="already_welcomed",
-              launch_id=welcome.get("launch_id"), requested_by=welcome.get("requested_by"))
-        return "already_welcomed"
+    if welcome.get("voice_opened") is True:
+        trace("skipped", "Une Voix de ce lancement s'est déjà ouverte : cette Voix relancée reste au repos",
+              reason="already_opened", launch_id=welcome.get("launch_id"), welcome_status=welcome.get("status"))
+        return "already_opened"
     try:
         state = await asyncio.wait_for(voice.open_unattended("launch"), open_timeout_s)
         code = "launch_opening_not_opened"
@@ -79,16 +81,19 @@ async def open_on_launch(voice: Any, core: Any, journal: Any, *, ready_timeout_s
         trace("not_subscribed", "Parole pas encore abonnée à Core : l'accueil risque de ne pas être dit",
               level="warning", code="launch_opening_not_subscribed", timeout_s=subscribe_timeout_s)
     try:
-        answer = await core.request_assistant_welcome(requested_by="voice")
+        answer = await core.request_assistant_welcome(requested_by="voice", voice_opened=opened)
     except Exception as exc:  # noqa: BLE001 - capture: said with Core's code; the page welcomes after its grace
         code = getattr(exc, "code", None) or "welcome_request_failed"
         trace("welcome_failed", "Accueil du PA non demandé", level="warning", code=code,
               exception_type=type(exc).__name__)
         return code
     outcome = str(answer.get("outcome") or "")
+    # `already_submitted` : la page l'a envoyé avant que cette Voix écoute — écrit, pas dit ; aucun second accueil.
     trace("welcome_requested", "Accueil du PA demandé à Core", outcome=outcome, launch_id=answer.get("launch_id"),
-          spoken=subscribed, turn_id=answer.get("turn_id"))
-    return "welcomed" if outcome == "submitted" else outcome or "welcome_unknown"
+          spoken=subscribed and outcome == "submitted", requested_by=answer.get("requested_by"),
+          turn_id=answer.get("turn_id"))
+    codes = {"submitted": "welcomed", "already_submitted": "welcome_already_sent"}
+    return codes.get(outcome, outcome or "welcome_unknown")
 
 
 async def _wait_ready(core: Any, trace, *, started: float, ready_timeout_s: float, poll_s: float) -> str | None:

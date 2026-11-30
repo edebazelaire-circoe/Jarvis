@@ -74,6 +74,32 @@ async def test_one_welcome_per_launch_the_turn_is_a_system_turn_with_the_greetin
     assert journal.rows[1][2]["first_requested_by"] == "voice"
 
 
+async def test_the_guard_records_a_voice_opening_apart_from_the_welcome_whichever_came_first():
+    """Revue de la Slice 03 (D3) : la page a pu envoyer l'accueil avant que la Voix s'ouvre ; seul le fait « une Voix
+    de ce lancement s'est ouverte » retient une Voix relancée, jamais l'accueil envoyé par la page."""
+
+    brain, journal = Brain(), Journal()
+    guard = welcome(brain, ["ready"], journal)
+    assert (await guard.request("page"))[0] == 202
+    assert guard.status()["voice_opened"] is False and guard.status()["voice_opened_at"] is None
+    status, answer = await guard.request("voice", voice_opened=True)
+    assert (status, answer["outcome"], answer["requested_by"], answer["voice_opened"]) == (
+        200, "already_submitted", "page", True)
+    assert len(brain.turns) == 1  # toujours un seul accueil
+    await guard.request("voice", voice_opened=True)  # une Voix relancée qui se dirait ouverte : rien de plus
+    assert [kind for kind in journal.kinds() if kind.endswith("voice_opened")] == ["core.assistant.welcome.voice_opened"]
+
+
+async def test_a_voice_that_did_not_open_is_not_recorded_and_the_opening_survives_a_refusal():
+    guard = welcome(Brain(), ["ready"], Journal())
+    await guard.request("voice", voice_opened=False)  # séance pas ouverte : une Voix relancée pourra s'ouvrir
+    assert guard.status()["voice_opened"] is False and guard.status()["status"] == "submitted"
+    other = welcome(Brain(), ["reconnecting"], Journal())
+    with pytest.raises(WelcomeRefused):
+        await other.request("voice", voice_opened=True)  # l'accueil est refusé…
+    assert other.status()["voice_opened"] is True  # …mais la Voix s'est bien ouverte : retenu
+
+
 async def test_not_ready_refuses_without_consuming_the_guard():
     brain, journal, connection = Brain(), Journal(), ["reconnecting"]
     guard = welcome(brain, connection, journal)
@@ -130,17 +156,20 @@ async def test_the_core_route_is_strict_and_says_local_mode_without_the_guard(tm
     await local.start_server()
     headers = {"Authorization": f"Bearer {token}"}
     try:
-        for body in ({}, {"requested_by": "desktop"}, {"requested_by": "voice", "x": 1}):
+        for body in ({}, {"requested_by": "desktop"}, {"requested_by": "voice", "x": 1},
+                     {"requested_by": "voice", "voice_opened": "yes"}, {"requested_by": "page", "voice_opened": True},
+                     {"voice_opened": True}):
             response = await with_guard.post("/v1/assistant/welcome", json=body, headers=headers)
             assert response.status == 400, body
         response = await with_guard.get("/v1/assistant/welcome?x=1", headers=headers)
         assert response.status == 400
         response = await with_guard.post("/v1/assistant/welcome", json={"requested_by": "voice"})
         assert response.status == 401
-        response = await with_guard.post("/v1/assistant/welcome", json={"requested_by": "voice"}, headers=headers)
+        response = await with_guard.post("/v1/assistant/welcome", json={"requested_by": "voice", "voice_opened": True},
+                                         headers=headers)
         assert response.status == 202 and (await response.json())["outcome"] == "submitted"
         response = await with_guard.get("/v1/assistant/welcome", headers=headers)
-        assert (await response.json())["status"] == "submitted"
+        assert (await response.json())["status"] == "submitted" and guard.status()["voice_opened"] is True
         for method in ("GET", "POST"):
             response = await local.request(method, "/v1/assistant/welcome", json={"requested_by": "page"},
                                            headers=headers)

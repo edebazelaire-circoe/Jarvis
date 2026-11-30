@@ -564,8 +564,10 @@ une autre — `switch_handoff`, `voice.launch_opening.skipped` `voice_switch`) :
 
 1. attendre `assistant.connection == "ready"` sur `/v1/health` (sondé chaque seconde, au plus **90 s**) ; au-delà,
    `not_ready` : rien n'est ouvert ni demandé (la page s'en charge, écrit seulement) ;
-2. `GET /v1/assistant/welcome` : un accueil déjà parti pour ce lancement (Voix redémarrée, page qui l'a demandé faute de
-   Voix) → `skipped` `already_welcomed`, la Voix reste au repos ;
+2. `GET /v1/assistant/welcome` : une Voix de ce lancement s'est **déjà ouverte** (`voice_opened: true` : cette Voix
+   est une Voix relancée) → `skipped` `already_opened`, elle reste au repos. **Un accueil déjà envoyé par la page ne
+   retient jamais la première Voix** (revue de la Slice 03, D3) : sur un premier lancement lent, la page peut voir la
+   Voix `not_running` / `degraded` au moment de `ready` et envoyer l'accueil avant elle ; la Voix s'ouvre quand même ;
 3. ouvrir la séance par le déclencheur **`launch`** : `PersistentVoiceRuntime.open_unattended` met la demande en file
    (`request_open`) et c'est la boucle `run()`, seule propriétaire de la séance, qui l'ouvre (`voice.unattended_open`) ;
    au plus **60 s** (`launch_opening_open_timeout`). Un geste de la personne arrivé au même instant passe devant.
@@ -573,13 +575,20 @@ une autre — `switch_handoff`, `voice.launch_opening.skipped` `voice_switch`) :
    (`_greeted` posé : le PA a déjà accueilli) ;
 4. attendre que l'ordonnanceur de parole soit abonné à `/v1/events` (`SpeechScheduler.wait_subscribed`, au plus
    **10 s**) : Core ne rejoue rien, une parole publiée avant serait perdue ;
-5. `POST /v1/assistant/welcome` `{"requested_by": "voice"}`. Demandé **même si la séance n'a pas pu s'ouvrir**
-   (fournisseur injoignable, clé absente) : l'accueil est alors écrit au Chat, pas dit (`welcome_requested` →
-   `spoken: false`).
+5. `POST /v1/assistant/welcome` `{"requested_by": "voice", "voice_opened": <la séance s'est ouverte>}`. Demandé
+   **même si la séance n'a pas pu s'ouvrir** (fournisseur injoignable, clé absente) : l'accueil est alors écrit au
+   Chat, pas dit (`welcome_requested` → `spoken: false`), et la Voix ne se dit pas ouverte (une Voix relancée pourra
+   encore s'ouvrir). Déjà envoyé par la page : `already_submitted` (issue `welcome_already_sent`), **aucun second
+   accueil** ; la Voix reste ouverte. Sa parole, publiée avant que ce processus Voice écoute, n'est pas redite (Core ne
+   rejoue rien) — mais une Voix déjà au repos et abonnée quand la page l'envoie s'ouvre pour la dire, une fois (fin de
+   tâche reçue au repos, déclencheur `completion`).
 
 **La garde est dans Core** (`jarvis/core/assistant_welcome.py`, `AssistantWelcome`) : **au plus un accueil par
 processus Core et par `launch_id`**, demandes sérialisées (Voix et page en même temps : une seule soumission). Elle
-n'est **pas** consommée par un refus (connexion pas prête, Core qui s'arrête) : l'appelant redemande. Core soumet un tour
+n'est **pas** consommée par un refus (connexion pas prête, Core qui s'arrête) : l'appelant redemande. Second fait,
+distinct : **une Voix de ce lancement s'est ouverte** (`voice_opened`, dit par la Voix, retenu même si l'accueil est
+refusé ou déjà parti, journal `core.assistant.welcome.voice_opened`) — c'est lui seul qui retient une Voix relancée au
+repos, jamais `requested_by`. Core soumet un tour
 `source = system`, corrélation `greeting:<launch_id>`, sur la conversation de la liaison courante (celle du Chat et de
 la Voix) ; son texte persisté (`WELCOME_TURN_TEXT`) n'est jamais transmis ni montré. Un Core redémarré dans le même
 lancement retrouve le tour durable de cette corrélation (doublon : aucun second envoi ;
@@ -588,8 +597,8 @@ lancement retrouve le tour durable de cette corrélation (doublon : aucun second
 
 | Route | Appelée par | Réponse |
 | --- | --- | --- |
-| Core `GET /v1/assistant/welcome` | la Voix | `{schema_version: 1, launch_id, launch_id_source, status: "pending" \| "submitted", correlation_id, conversation_id, turn_id, submitted_at, requested_by}` |
-| Core `POST /v1/assistant/welcome` `{"requested_by": "voice" \| "page"}` (corps fermé) | la Voix ; le relais du Control Center | 202 `outcome: "submitted"` ; 200 `"already_submitted"` ; 409 `assistant_welcome_not_ready` (+ `connection`) ; 409 `assistant_welcome_local_mode` (mode local, aussi sur `GET`) ; 503 `core_stopping` ; 400 corps |
+| Core `GET /v1/assistant/welcome` | la Voix | `{schema_version: 1, launch_id, launch_id_source, status: "pending" \| "submitted", correlation_id, conversation_id, turn_id, submitted_at, requested_by, voice_opened, voice_opened_at}` |
+| Core `POST /v1/assistant/welcome` `{"requested_by": "voice" \| "page", "voice_opened"?: bool}` (corps fermé ; `voice_opened` de la Voix seulement) | la Voix ; le relais du Control Center | 202 `outcome: "submitted"` ; 200 `"already_submitted"` ; 409 `assistant_welcome_not_ready` (+ `connection`) ; 409 `assistant_welcome_local_mode` (mode local, aussi sur `GET`) ; 503 `core_stopping` ; 400 corps |
 | Control Center `GET` / `POST /api/assistant/welcome` | la page | relais (`chat_relay.py`) ; `requested_by` toujours forcé à `page`, le corps du navigateur n'est pas relayé |
 | Core `POST /v1/voice/channel/wake` `{"client_request_id": "<uuid>"}` | le relais du Control Center | 202 `{request_id: "vcw-…", state, status: "pending"}` (idempotent par clé ; une demande vivante à la fois) ; 200 rien à faire (`active`, `connecting`, `absent` : aucun Voice) ; 409 `voice_switching` (« Passer au chat » en cours) |
 | Control Center `POST /api/voice/wake` | Desktop, depuis son main (§ 9.4 `ui_url`) | corps vide (sans `Content-Type`) ou `{"client_request_id"}` en JSON ; relais tel quel |
@@ -623,8 +632,9 @@ active (« Passer au chat »).
 vrai Core avec sa garde → vrai client → vrai `PersistentVoiceRuntime` `continuous_brain` et son ordonnanceur, seuls la
 session fournisseur, l'audio et le mot d'éveil étant les doubles du profil `virtual`) : Voix `active` sans touche, une
 seule parole demandée à la surface (la réponse du PA, jamais l'accueil figé), une bulle du PA et aucune bulle de la
-personne au Chat, pas de second accueil (Voix relancée, page) ; Voix coupée : accueil écrit, une Voix lancée ensuite
-reste au repos ; réveil par `/v1/voice/channel/wake` sans accueil ; issues dégradées. `test_assistant_welcome.py`
+personne au Chat, pas de second accueil (Voix relancée : reste au repos ; page : `already_submitted`) ; la course de
+la revue — page d'abord, Voix ensuite : la Voix s'ouvre sans touche, aucun second accueil, puis une Voix relancée reste
+au repos ; réveil par `/v1/voice/channel/wake` sans accueil ; issues dégradées. `test_assistant_welcome.py`
 (garde, route, `launch_id`), `test_voice_channel_service.py` / `test_voice_channel_protocol.py` (réveil : service,
 Desktop sans `Origin` ni corps, garde), `test_voice_channel_reporter.py` (réveil côté Voix, boucle `run()`),
 `test_assistant_status_js.py` (décisions de la page). **Non vérifié ici** : l'audio réel (poste sans micro ni
@@ -719,8 +729,8 @@ codes seulement, jamais un texte) :
 | Où | Genres |
 | --- | --- |
 | Lanceur | `launcher.start` porte `launch_id` |
-| Core (`trace.jsonl`) | `core.assistant.launch` (`launch_id`, `launch_id_source`), `core.assistant.launch_id_invalid` (`warning`) ; `core.assistant.welcome.submitted` (`launch_id`, `requested_by`, `conversation_id`, `correlation_id`, `turn_id`), `.already_submitted` (`requested_by`, `first_requested_by`), `.refused` (`code`, `connection`) ; `core.voice_channel.wake_requested`, `.wake_settled` (`status`, `code` : `voice_wake_expired`), `.wake_not_needed` (`voice_state`), `.wake_refused` (`voice_switching`) |
-| Voix | `voice.launch_opening.waiting`, `.health_unreachable` (une fois par série), `.not_ready` (`connection`, `waited_s`), `.skipped` (`already_welcomed` \| `voice_switch`), `.opened` / `.not_opened` (`state`), `.not_subscribed`, `.welcome_requested` (`outcome`, `spoken`, `turn_id`), `.welcome_status_failed`, `.welcome_failed` (`code`) ; `voice.unattended_open` (`trigger` : `launch` \| `reopen`, `requests`, `state_after`) ; `voice.channel.wake_requested` / `.wake_ignored` (`voice_state`) |
+| Core (`trace.jsonl`) | `core.assistant.launch` (`launch_id`, `launch_id_source`), `core.assistant.launch_id_invalid` (`warning`) ; `core.assistant.welcome.submitted` (`launch_id`, `requested_by`, `conversation_id`, `correlation_id`, `turn_id`), `.already_submitted` (`requested_by`, `first_requested_by`), `.refused` (`code`, `connection`), `.voice_opened` (`welcome_already_submitted`) ; `core.voice_channel.wake_requested`, `.wake_settled` (`status`, `code` : `voice_wake_expired`), `.wake_not_needed` (`voice_state`), `.wake_refused` (`voice_switching`) |
+| Voix | `voice.launch_opening.waiting`, `.health_unreachable` (une fois par série), `.not_ready` (`connection`, `waited_s`), `.skipped` (`already_opened` \| `voice_switch`), `.opened` / `.not_opened` (`state`), `.not_subscribed`, `.welcome_requested` (`outcome`, `spoken`, `requested_by`, `turn_id`), `.welcome_status_failed`, `.welcome_failed` (`code`) ; `voice.unattended_open` (`trigger` : `launch` \| `reopen`, `requests`, `state_after`) ; `voice.channel.wake_requested` / `.wake_ignored` (`voice_state`) |
 | Control Center | `voice.wake.relayed` (`status`, `code`, `state`, `request_id`, `origin` : présence d'un `Origin`), `assistant.welcome.relayed` (`status`, `code`, `outcome`) ; page : console `[assistant] welcome_requested` / `welcome_request_refused` |
 
 **[construit, Slice 04]** Capacités locales (`core.brain.symphonia.action.*`, identifiants et codes seulement, jamais un

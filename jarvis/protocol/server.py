@@ -1266,22 +1266,28 @@ class LocalProtocolServer:
         return web.json_response(self._assistant_welcome.status())
 
     async def request_assistant_welcome(self, request: web.Request) -> web.Response:
-        """`POST /v1/assistant/welcome` `{"requested_by": "voice"|"page"}` : idempotent, un accueil par lancement.
+        """`POST /v1/assistant/welcome` `{"requested_by": "voice"|"page", "voice_opened"?: bool}` : un accueil par lancement.
 
-        202 soumis, 200 déjà soumis (`outcome`), 409 `assistant_welcome_not_ready` (connexion pas prête, garde libre),
-        409 `assistant_welcome_local_mode`, 503 `core_stopping`.
+        `voice_opened` vient de la Voix seulement (sa séance s'est ouverte). 202 soumis, 200 déjà soumis (`outcome`),
+        409 `assistant_welcome_not_ready` (connexion pas prête, garde libre), 409 `assistant_welcome_local_mode`,
+        503 `core_stopping`.
         """
 
         if request.query:
             raise ValueError("unexpected welcome query")
         body = await self._voice_channel_body(request)
-        if not isinstance(body, dict) or set(body) != {"requested_by"} or body["requested_by"] not in WELCOME_REQUESTERS:
-            raise ValueError("welcome request must be exactly {\"requested_by\": \"voice\" | \"page\"}")
+        if (not isinstance(body, dict) or "requested_by" not in body or not set(body) <= {"requested_by", "voice_opened"}
+                or body["requested_by"] not in WELCOME_REQUESTERS
+                or ("voice_opened" in body and (type(body["voice_opened"]) is not bool
+                                                or body["requested_by"] != "voice"))):
+            raise ValueError("welcome request must be {\"requested_by\": \"voice\" | \"page\"}, plus "
+                             "\"voice_opened\": true|false from the voice only")
         unavailable = self._welcome_unavailable()
         if unavailable is not None:
             return unavailable
         try:
-            status, payload = await self._assistant_welcome.request(body["requested_by"])
+            status, payload = await self._assistant_welcome.request(body["requested_by"],
+                                                                    voice_opened=body.get("voice_opened") is True)
         except WelcomeRefused as refused:
             return web.json_response({"error": {"code": refused.code, "message": str(refused), **refused.details}},
                                      status=refused.status)
