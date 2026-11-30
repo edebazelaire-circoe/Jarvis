@@ -178,3 +178,38 @@ def test_every_launch_hands_one_fresh_id_to_all_its_children(monkeypatch, tmp_pa
     second = L.plan_from_environment({}, assistant=assistant)
     assert parse_launch_id(first.env[LAUNCH_ID_ENV]) != "jvl_0000000000000000"  # un lancement = un id neuf
     assert first.env[LAUNCH_ID_ENV] != second.env[LAUNCH_ID_ENV]
+
+
+async def test_a_core_restarted_in_the_same_launch_does_not_welcome_twice(tmp_path):
+    """Même `launch_id`, même base : le tour durable de la corrélation `greeting:<launch_id>` est un doublon."""
+
+    from jarvis.core.v2_app import JarvisCoreApplication
+    from jarvis.domain.v2 import BrainRunStatus, BrainTurnResult
+
+    class Backend:
+        def __init__(self) -> None:
+            self.turns: list[str] = []
+
+        async def run_turn(self, turn, state, emit):
+            del state, emit
+            self.turns.append(turn.correlation_id)
+            return BrainTurnResult(correlation_id=turn.correlation_id, status=BrainRunStatus.COMPLETED)
+
+    answers, backends = [], []
+    for _ in range(2):  # deux processus Core successifs du même lancement
+        backend = Backend()
+        core = JarvisCoreApplication(data_root=tmp_path / "data", brain_backend=backend)
+        await core.start()
+        try:
+            guard = AssistantWelcome(brain=core.brain, sessions=core.sessions,
+                                     assistant_status=lambda: {"connection": "ready"}, launch_id=LAUNCH,
+                                     launch_id_source="env")
+            answers.append(await guard.request("voice"))
+            while core.brain.active_turn_count:
+                await asyncio.sleep(0.01)
+        finally:
+            await core.stop()
+        backends.append(backend)
+
+    assert [status for status, _ in answers] == [202, 202]  # la garde mémoire est neuve…
+    assert backends[0].turns == [f"greeting:{LAUNCH}"] and backends[1].turns == []  # …le tour durable ne repart pas

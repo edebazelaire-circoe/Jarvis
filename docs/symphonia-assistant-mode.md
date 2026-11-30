@@ -582,7 +582,8 @@ processus Core et par `launch_id`**, demandes sérialisées (Voix et page en mê
 n'est **pas** consommée par un refus (connexion pas prête, Core qui s'arrête) : l'appelant redemande. Core soumet un tour
 `source = system`, corrélation `greeting:<launch_id>`, sur la conversation de la liaison courante (celle du Chat et de
 la Voix) ; son texte persisté (`WELCOME_TURN_TEXT`) n'est jamais transmis ni montré. Un Core redémarré dans le même
-lancement retrouve le tour durable de cette corrélation (doublon : aucun second envoi). Symphonia tient sa propre garde
+lancement retrouve le tour durable de cette corrélation (doublon : aucun second envoi ;
+`test_a_core_restarted_in_the_same_launch_does_not_welcome_twice`). Symphonia tient sa propre garde
 (un accueil par Maestro Session, rejeu par `client_request_id`).
 
 | Route | Appelée par | Réponse |
