@@ -1,0 +1,15 @@
+{
+  "schema": "barehands.remote",
+  "schema_version": 1,
+  "epoch": "bhr_7f3a9c2e1b4d",
+  "seq": 3,
+  "at": 1764500000080,
+  "lifecycle": "active",
+  "target": "control_center",
+  "hands": [
+    {"slot": 0, "shown": true, "x": 0.5, "y": 0.5, "pressed": true, "secondary_pressed": false, "progress": 1.0}
+  ],
+  "events": [
+    {"phase": "down", "channel": "primary", "slot": 0, "x": 0.5, "y": 0.5, "intent": "undecided", "t": 1764500000080}
+  ]
+}

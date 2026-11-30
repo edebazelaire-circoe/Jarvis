@@ -1,0 +1,13 @@
+{
+  "schema": "barehands.remote",
+  "schema_version": 1,
+  "epoch": "bhr_7f3a9c2e1b4d",
+  "seq": 1,
+  "at": 1764500000000,
+  "lifecycle": "active",
+  "target": "symphonia",
+  "hands": [
+    {"slot": 0, "shown": true, "x": 0.41, "y": 0.63, "pressed": false, "secondary_pressed": false, "progress": 0.12}
+  ],
+  "events": []
+}
