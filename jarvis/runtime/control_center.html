@@ -22,7 +22,7 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:15px 
    @shell-layer 20: #sceneLayer
    @shell-layer 21: .board-drop::before
    @shell-layer 30: #toolWheel, #barehandsPalette, #presentationRail
-   @shell-layer 32: .dock, #railDock, #barehandsHud, #boardsHud
+   @shell-layer 32: .dock, #railDock, #barehandsHud, #boardsHud, #barehandsRemote
    @shell-layer 33: .panel
    @shell-layer 34: .board-drop-card, #boardDropTray, #jvStudioInspector
    @shell-layer 35: .live-banner
@@ -3645,6 +3645,9 @@ const STATUS={
 /* Canal de commandes du cerveau vers Bare Hands (Slice 12), après le pointeur
    qui pose `window.JarvisBarehands` : `control_center_barehands_commands.js`. */
 /*__CONTROL_CENTER_BAREHANDS_COMMANDS_JS__*/
+/* La main pilote Symphonia (contrat C4) : cible de session, flux de la main vers Symphonia Desktop et contrôle
+   « La main pilote », après le pointeur dont il lit `JarvisBarehands.remote` : `control_center_barehands_remote.js`. */
+/*__CONTROL_CENTER_BAREHANDS_REMOTE_JS__*/
 /* Contrôleur de capture (session-context-recording Slice 10, découpé en
    orbital-ui Slice 04) : `control_center_capture_rail.js`. Ne dessine rien : il
    sonde `/api/captures/status` lui-même et publie `JarvisCaptureRail`. */

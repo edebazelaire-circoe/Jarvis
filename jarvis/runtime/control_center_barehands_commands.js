@@ -222,6 +222,24 @@
 
     const active=()=>enabled&&visible;
     const log=(level,event,data)=>{if(deps.log)deps.log(level,event,data||{})};
+    /* **Où la main agit**, dans le reçu d'une commande de cycle de vie
+       (contrat C4 de maestro-hands-welcome-open-pages, Slice 04) :
+       `symphonia` quand Symphonia Desktop lit le flux de la main, sinon
+       `control_center`. Relu **après** la commande, comme le cycle de vie, et
+       chez celui qui le décide (`JarvisBarehandsRemote.target()`) ; absent ou
+       illisible, le reçu n'en dit rien plutôt que d'en inventer un. C'est ce
+       que la capacité `barehands` du PA rend (`{lifecycle, target}`). */
+    const REMOTE_TARGETS=['symphonia','control_center'];
+    function withTarget(receipt){
+      if(typeof deps.target!=='function')return receipt;
+      try{
+        const target=deps.target();
+        return REMOTE_TARGETS.includes(target)?{...receipt,target}:receipt;
+      }catch(error){
+        log('warn','barehands.command_target_unreadable',{error:messageOf(error)});
+        return receipt;
+      }
+    }
 
     /* Ce que la page fait vraiment d'une commande. Rend le reçu, **toujours** :
        cette fonction ne rejette pas, parce qu'un reçu manquant laisse le
@@ -332,12 +350,12 @@
           lifecycle:after,code:null,reason:said?said.slice(0,REASON_MAX_CHARS):null};
       }
       if(spec.targets.indexOf(after)<0)
-        return {outcome:'refused',lifecycle:after,code:LIFECYCLE_REFUSED,
-          reason:`état ${after} au lieu de ${spec.targets.join(' ou ')}`};
+        return withTarget({outcome:'refused',lifecycle:after,code:LIFECYCLE_REFUSED,
+          reason:`état ${after} au lieu de ${spec.targets.join(' ou ')}`});
       /* L'état est acceptable. Reste à dire si quelque chose a **changé** :
          c'est la seule différence entre « c'est fait » et « rien à faire », et
          l'utilisateur n'entend pas la même phrase. */
-      return {outcome:before===after?'duplicate':'applied',lifecycle:after,code:null,reason:null};
+      return withTarget({outcome:before===after?'duplicate':'applied',lifecycle:after,code:null,reason:null});
     }
 
     async function sendReceipt(id,receipt){
@@ -540,6 +558,10 @@
       abort:()=>{if(pollController)pollController.abort()},
       request,
       surface:()=>window.JarvisBarehands,
+      /* Où la main agit (contrat C4) : lu à l'appel, le module du flux est
+         inséré après celui-ci. */
+      target:()=>{const remote=window.JarvisBarehandsRemote;
+        return remote&&typeof remote.target==='function'?remote.target():null},
       now:()=>Date.now(),
       sleep:ms=>new Promise(resolve=>window.setTimeout(resolve,ms)),
       random:Math.random,

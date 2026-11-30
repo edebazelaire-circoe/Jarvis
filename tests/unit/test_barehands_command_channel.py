@@ -642,15 +642,16 @@ async def test_the_switch_travels_through_the_real_settings_file(running, sessio
     valeur gardée en mémoire à côté."""
 
     async with session.get(f"{running.base}/api/status") as response:
-        assert (await response.json())["barehands"] == {"enabled": False}
+        # `remote_consumer` (contrat C4, flux de la main) : aucun lecteur de Desktop dans ce test.
+        assert (await response.json())["barehands"] == {"enabled": False, "remote_consumer": False}
     await running.enable(True)
     stored = json.loads((running.control.runtime_root / "control-center-settings.json").read_text(encoding="utf-8"))
     assert stored[barehands.SETTING_KEY]["enabled"] is True
     async with session.get(f"{running.base}/api/status") as response:
-        assert (await response.json())["barehands"] == {"enabled": True}
+        assert (await response.json())["barehands"] == {"enabled": True, "remote_consumer": False}
     await running.enable(False)
     async with session.get(f"{running.base}/api/status") as response:
-        assert (await response.json())["barehands"] == {"enabled": False}
+        assert (await response.json())["barehands"] == {"enabled": False, "remote_consumer": False}
     # Et la porte du courtier suit le fichier, pas un souvenir.
     assert running.control.barehands_commands.enabled() is False
 

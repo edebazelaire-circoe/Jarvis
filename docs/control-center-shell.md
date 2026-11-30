@@ -246,6 +246,7 @@ override native dialog inertness.
 | 32 | `#barehandsHud` | `control_center_barehands_hud.js` | `#${DOM.hostId} .bh-hud-btn` | Bare Hands control button |
 | 32 | `#barehandsHud` | `control_center_barehands_hud.js` | `#${DOM.hostId} .bh-hud-cap` | its state cap |
 | 32 | `#boardsHud` | `control_center_boards.js` | `${H} .bd-btn` | Board card button (bottom-left, wheel/dossier refactor Slice 02); the host has no rank of its own |
+| 32 | `#barehandsRemote` | `control_center_barehands_remote.js` | `#${HOST_ID}` | « La main pilote : Symphonia / Maestro » (maestro-hands-welcome-open-pages Slice 04, [barehands-contracts.md](barehands-contracts.md) § 18): top-centre, under the launcher row at 700 px and below; shown only while Symphonia Desktop reads the hand stream and Bare Hands runs; a page control, below the choosers and menus that open over it |
 | 33 | `.panel` | `control_center.html` | `.panel` | side panels (`#panel`) and the Chat band (`#chatPanel`, `.panel.chat-panel`) |
 | 34 | `.board-drop-card` | `control_center.html` | `.board-drop-card` | drop card, readable over the left column at 600 px |
 | 34 | `#boardDropTray` | `control_center.html` | `.board-drop-tray` | drop tray, above the status centre |
