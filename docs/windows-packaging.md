@@ -13,6 +13,7 @@ Edition: [product-edition.md](product-edition.md).
 | Python dependency set (top level) and hashed lock | `packaging/windows/requirements.in`, `requirements.lock` | same |
 | Third-party distribution policy (licence, status, exclusions, external deps) | `packaging/windows/third_party_policy.json` | same; the build refuses any gap |
 | Build, verify, lock | `packaging/windows/build_package.py` | same, plus the real build of the Slice 06 LOG |
+| Bare Hands MediaPipe assets in the package (decision D5, both channels) | `build_package.py` (`build_browser_assets`), policy `browser_assets`, `PackageLayout.barehands_assets_dir`, `barehands_test_mode.vendor_root` | `test_windows_packaging.py`, `test_barehands_test_mode.py`, `test_private_runtime.py`, `verify_release.py` (`browser_asset_findings`) |
 | Consumers | Node runners (`node_capability_runner.py`, `remotion_render_runner.py`, `remotion_studio_runner.py`: default `which`), `process_tree.clean_env` (child `PATH`), `screen_capture.find_ffmpeg`, Core `/v1/health` › `installation.runtimes` (`app.py`) | same |
 
 ## Two modes, one rule
@@ -45,6 +46,7 @@ picks; paths with spaces are supported).
   runtime\node\           Node.js 24.21.0 (nodejs.org) with its own npm
   licenses\               licence texts (runtimes, every wheel's dist-info licence files)
   models\wake-word\       INTERNAL build only (see Channels): the three pinned openWakeWord models
+  assets\barehands\       both channels (D5): the MediaPipe allowlist of native Bare Hands (see Bare Hands assets)
   third-party-manifest.json
   runtime-manifest.json   machine-readable runtime manifest (below)
 ```
@@ -109,6 +111,7 @@ Schema `jarvis.runtime-manifest` v1, written by the build, read by
 | `runtimes.<python\|node>` | `version`, `root`, `executable` (relative), `tree_sha256`, `files`, `source` (`url`, archive `sha256`); `node.npm_version` |
 | `app`, `licenses` | `root`, `tree_sha256`, `files` |
 | `models` | internal build only: `root` (`models`), `tree_sha256`, `files`, `wake_word` (`models/wake-word`) |
+| `assets` | both channels since D5: `root` (`assets`), `tree_sha256`, `files`, `barehands` (`assets/barehands`); absent from packages built before D5 |
 | `third_party_manifest_sha256` | SHA-256 of `third-party-manifest.json` |
 | `excluded`, `external`, `provisioned` | ids and reasons copied from the policy |
 | `package_sha256` | SHA-256 of the canonical manifest body: one value identifies the whole package |
@@ -144,8 +147,10 @@ own typed refusal. The readiness view and the repair actions (Slice 07):
 component; the build writes `third-party-manifest.json` (schema
 `jarvis.third-party-manifest` v1: one line per shipped runtime and wheel with
 version, SPDX licence, declared licence and classifiers from the wheel
-metadata, source, SHA-256, notes, licence files) and copies the licence texts
-under `licenses\`.
+metadata, source, SHA-256, notes, licence files; one `model` line per shipped
+model file and one `browser-asset` line per shipped MediaPipe file, with its
+`file`, `sha256`, `size` and source URL) and copies the licence texts under
+`licenses\`.
 
 The build **refuses** (and `test_windows_packaging.py` fails) when: a wheel is
 installed without a policy entry, a policy entry has no wheel, a status is not
@@ -154,9 +159,9 @@ differ.
 
 | Status | Components (presentation edition) |
 | --- | --- |
-| `bundled` | Python 3.14.6 (PSF-2.0), Node.js 24.21.0 (MIT + bundled deps, npm Artistic-2.0), 64 wheels (licences in the policy; notes for pynput LGPL-3.0, certifi MPL-2.0, numpy's GCC runtime) |
+| `bundled` | Python 3.14.6 (PSF-2.0), Node.js 24.21.0 (MIT + bundled deps, npm Artistic-2.0), 64 wheels (licences in the policy; notes for pynput LGPL-3.0, certifi MPL-2.0, numpy's GCC runtime); MediaPipe Tasks Vision 0.10.14 and its hand landmarker model (Apache-2.0, `browser_assets`, decision D5: the six files of the native Bare Hands allowlist, both channels, see *Bare Hands assets*) |
 | `bundled`, internal channel only | the `wakeword` extra: `openwakeword` (Apache-2.0), `onnxruntime` (MIT; its `LICENSE` and `ThirdPartyNotices.txt` live in the package folder, copied through the policy's `license_files`; `flatbuffers` ships no licence file, so its Apache-2.0 text is reproduced from the `requests` wheel through `license_text_from`, with a `NOTICE.txt` saying so) and 10 dependencies (scipy, scikit-learn, tqdm MPL-2.0 AND MIT, joblib, narwhals, threadpoolctl, cloudpickle, colorama, flatbuffers, packaging); the three openWakeWord models (`models`, CC-BY-NC-SA-4.0, with `licenses\openwakeword-models\NOTICE.txt`) |
-| `excluded` | production channel: `openwakeword` + `onnxruntime` + its models (CC BY-NC-SA 4.0, HV-PACKAGE-04: keyboard wake; HD-V12-01 lifts it for the internal channel only), `imageio-ffmpeg` (GPLv3, HV-PACKAGE-03), `pvporcupine` (Picovoice terms, HV-PACKAGE-05), `sherpa-onnx` (Solo Owner, out of V1), Barehands and ai-visualizer (AGPL, HV-PACKAGE-06; the Control Center runs without the face), MediaPipe (ships with Barehands), developer tools |
+| `excluded` | production channel: `openwakeword` + `onnxruntime` + its models (CC BY-NC-SA 4.0, HV-PACKAGE-04: keyboard wake; HD-V12-01 lifts it for the internal channel only), `imageio-ffmpeg` (GPLv3, HV-PACKAGE-03), `pvporcupine` (Picovoice terms, HV-PACKAGE-05), `sherpa-onnx` (Solo Owner, out of V1), Barehands and ai-visualizer (AGPL, HV-PACKAGE-06, every channel; the Control Center runs without the face, and native Bare Hands copies nothing from Barehands), developer tools. MediaPipe used to be listed here (« ships with Barehands »): D5 moved it to `bundled`, the AGPL snapshot stays excluded |
 | `external` | Claude Code CLI (not redistributed, HV-PACKAGE-02; installed with Anthropic's official installer, signed in by Slice 07), Chrome/Edge for Remotion renders (HV-PACKAGE-09) |
 | `provisioned` | Remotion npm packages, fetched by `npm ci` from the pinned lock (Remotion licence, HV-PACKAGE-08) |
 
@@ -164,6 +169,60 @@ Human decisions: `tasks/jarvis-presentation-edition-v1/slices/06-windows-private
 Any open licence decision is a **release gate** (Slices 10/11), not a
 build failure: the default applied is always the safe one (excluded or not
 redistributed).
+
+## Bare Hands assets (decision D5)
+
+Native Bare Hands (the clean-room hand pointer of the Control Center page,
+[barehands-contracts.md](barehands-contracts.md)) needs MediaPipe Tasks Vision
+in the browser. Before D5 the package excluded MediaPipe « with Barehands », so
+an installed product answered `assets_missing`. D5 (Human, 2026-11-30, handoff
+`maestro-hands-welcome-open-pages`): MediaPipe (Apache-2.0) ships in **both
+channels**; the upstream Barehands snapshot (AGPL-3.0-or-later) and
+ai-visualizer stay excluded from every channel.
+
+- **Exactly the allowlist.** The policy entry `browser_assets.mediapipe-tasks-vision`
+  lists the six files of `jarvis/runtime/barehands_test_mode.py::ASSETS`
+  (`vision_bundle.mjs`, the SIMD and no-SIMD `vision_wasm_*internal.{js,wasm}`,
+  `models/hand_landmarker.task`), no more, no less (`browser_asset_files`
+  refuses any difference; `vision_bundle.cjs`, the type declarations and the
+  source maps of the npm archive are never shipped).
+- **Pinned twice.** Each source is pinned by SHA-256 (and size): the npm archive
+  `@mediapipe/tasks-vision-0.10.14.tgz` and the model from
+  `storage.googleapis.com`, the same upstream pins as `third_party/LOCK.json`
+  (the tests compare them). Each shipped file is pinned by SHA-256 and size too.
+  The archives are downloaded **at build time** into the build cache
+  (`<cache>\browser-assets`) and re-verified on every build; a tampered cache
+  file is removed and refused. The product downloads nothing.
+- **Where the product reads them.** `assets\barehands\` mirrors the vendor
+  folder of a checkout (`mediapipe\…`, `models\…`), so `ASSETS` paths are
+  unchanged. `barehands_test_mode.vendor_root(CODE_ROOT)` resolves, in order:
+  `JARVIS_BAREHANDS_VENDOR_DIR` (explicit override), the installed package
+  (`PackageLayout.barehands_assets_dir`, from the install marker), the
+  checkout's `third_party\barehands\vendor` (bootstrap). No variable is needed
+  in the installed product.
+- **Licence.** The npm package ships no `LICENSE` and no `NOTICE`
+  (`package.json`: `"license": "Apache-2.0"`). The build copies the Apache-2.0
+  text from the `requests` wheel (same licence, `license_text_from`, the
+  mechanism already used for `flatbuffers`) into
+  `licenses\mediapipe-tasks-vision\LICENSE`, and writes `NOTICE.txt` next to
+  it: attribution, each shipped file with its SHA-256, the source URLs, the
+  statement that the files are unmodified and that no Barehands (AGPL) code is
+  part of JARVIS.
+- **Checked three times.** The third-party manifest refuses a declared asset that
+  is missing, one whose SHA-256 differs from its pin, any file under `assets\`
+  outside the allowlist, assets shipped by a channel that does not declare
+  them, and an entry without licence text. `verify` (and the installer) track
+  the `assets` tree like `models`. The build probe asks the packaged Python,
+  started without `JARVIS_BAREHANDS_VENDOR_DIR`, where the Control Center would
+  read the assets: inside the package, and every allowlisted name present.
+  `scripts/verify_release.py` (`browser_asset_findings`) fails a release when
+  MediaPipe is not bundled to every channel, its files are not exactly
+  `ASSETS`, or Barehands / ai-visualizer are not excluded from every channel.
+
+Changing the MediaPipe version: bump `third_party/LOCK.json` and the bootstrap
+first, then the policy entry (`version`, source URLs and SHA-256, each file's
+`member`, SHA-256 and size, read from the bootstrapped files), rebuild, run
+`test_windows_packaging.py`.
 
 ## Channels: production and internal builds
 
@@ -231,7 +290,8 @@ runtime archive; extract Python and write `._pth`; `pip download` then
 (both with `--no-cache-dir`: pip writes nothing to the user's cache, the only
 cache is the declared one, Slice 10) of the lock (Windows `cp314` wheels only, no sdist); drop the console-script
 launchers (they embed the build path) and their `RECORD` lines; copy the
-pywin32 DLLs; extract Node; `git archive <rev> jarvis` + marker; precompile;
+pywin32 DLLs; extract Node; the internal wake word models; the MediaPipe assets of
+native Bare Hands (both channels, see *Bare Hands assets*); `git archive <rev> jarvis` + marker; precompile;
 licences and manifests; then a **probe**: the packaged `python.exe` started with
 `PATH` reduced to `System32;Windows;Wbem` must import the product (`jarvis.app`,
 aiohttp, numpy, livekit, sounddevice, mcp, pywin32, Google clients), resolve
@@ -244,7 +304,11 @@ blank profile (`wake_word_settings.load({})`): disabled in production; in the
 internal channel it must be armed (`openwakeword`), the models must be read
 from `models\wake-word` and verified, and the real openWakeWord detector is
 built from them and fed five frames of silence (zeros, no audio device
-opened), which must not trigger.
+opened), which must not trigger. In both channels the probe resolves the Bare
+Hands asset folder the way the Control Center does
+(`barehands_test_mode.vendor_root(CODE_ROOT)`, no `JARVIS_BAREHANDS_VENDOR_DIR`
+in the probe environment): it must be `assets\barehands` of the package and
+every allowlisted name must resolve to a file.
 
 **Reproducible**: two builds of the same revision into two folders give the
 same `package_sha256` (proved in the Slice 06 LOG, then again after the QA
@@ -252,8 +316,8 @@ rework with `compileall -j 1`). The output folder must be empty and outside
 the repository. Archive members are extracted only inside their target folder
 (no `..`, no absolute name, no drive letter).
 
-**`verify`** recomputes every tracked tree (`app`, `licenses`, `models` when
-declared, each runtime), the third-party manifest digest and `package_sha256`,
+**`verify`** recomputes every tracked tree (`app`, `licenses`, `models` and
+`assets` when declared, each runtime), the third-party manifest digest and `package_sha256`,
 reports any file or folder that belongs to no tracked tree (at the package
 root, or directly under `runtime\` beside the declared runtimes) and any
 departure from the package channel (see Channels); it names the channel and
@@ -310,6 +374,11 @@ tester's own browser. Then `python.exe -B -m jarvis core` (and
   `models\wake-word` of the package).
 - Readiness UI, repair actions and the Claude CLI sign-in: Slice 07,
   [product-install.md](product-install.md) › *Readiness*.
+- An installed `presentation` product hides Bare Hands' settings section
+  (developer surface) and does not declare the brain's `jarvis-barehands` MCP
+  server (`jarvis/app.py`): shipping the assets makes Bare Hands *able* to
+  start in the installed product; whether the `presentation` edition exposes it
+  is an edition decision, not a packaging one.
 - macOS (V1.2 Slice 08, not supported before HV-V12-MAC-01): the same package
   tree inside `Jarvis.app/Contents/Resources/package`, POSIX runtime layout
   (`bin/python3`, `bin/node`, `lib/python3.X/site-packages`) chosen by

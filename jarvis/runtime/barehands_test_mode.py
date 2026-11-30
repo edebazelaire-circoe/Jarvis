@@ -10,10 +10,13 @@ Ce module ne tient que ce que le serveur doit décider :
 
 - les réglages persistants, éteints par défaut, rangés sous
   ``barehands_test_mode`` dans ``runtime/control-center-settings.json`` ;
-- la liste blanche des fichiers MediaPipe servis à la page. Ils ne sont pas
-  versionnés : ``scripts/bootstrap_third_party.py`` les a vendorisés sous
-  ``third_party/barehands/vendor`` (Apache-2.0). Aucun code upstream Barehands
-  (AGPL) n'est repris ici ni dans la page.
+- la liste blanche des fichiers MediaPipe servis à la page (Apache-2.0). Ils ne
+  sont pas versionnés. Dans un checkout, ``scripts/bootstrap_third_party.py``
+  les a vendorisés sous ``third_party/barehands/vendor`` ; dans le produit
+  installé, le paquet Windows livre exactement cette liste sous
+  ``assets/barehands`` (décision D5, ``docs/windows-packaging.md``), lue par
+  ``vendor_root`` sans variable d'environnement. Aucun code upstream Barehands
+  (AGPL) n'est repris ici ni dans la page. Le paquet n'en livre rien non plus.
 
 Forme du module de réglages, comme ``scene_settings`` : ``SETTING_KEY``, une
 lecture **tolérante** (``load``), une écriture **stricte** (``apply``, qui lève
@@ -30,6 +33,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 from typing import Any, Mapping
+
+from jarvis import private_runtime
 
 #: Bloc de réglages. Absent, tout est éteint.
 SETTING_KEY = "barehands_test_mode"
@@ -51,7 +56,8 @@ SCHEMA_VERSION = 2
 #: défaut. C'est la couture de migration, pas un champ à ignorer.
 MIGRATED_SCHEMA_VERSIONS = (1,)
 
-#: Surcharge du dossier des assets vendorisés (ex. un worktree sans install).
+#: Surcharge du dossier des assets vendorisés (ex. un worktree sans install). Elle prime partout, produit installé
+#: compris (surcharge explicite d'administrateur, comme ``JARVIS_FFMPEG_EXE``).
 VENDOR_ENV = "JARVIS_BAREHANDS_VENDOR_DIR"
 
 #: Préfixe HTTP des assets, relatif à la page du Control Center.
@@ -353,10 +359,24 @@ def apply(settings: dict[str, Any], payload: Any) -> dict[str, Any]:
 
 
 def vendor_root(project_root: Path, environ: Mapping[str, str] | None = None) -> Path:
+    """Le dossier qui porte les assets de ``ASSETS`` (mêmes chemins relatifs dans les trois cas).
+
+    1. ``JARVIS_BAREHANDS_VENDOR_DIR`` s'il est posé ;
+    2. produit installé (marqueur ``jarvis-product.json`` dans ``project_root``, le ``CODE_ROOT`` du paquet) :
+       ``<paquet>/assets/barehands``, que le build Windows remplit depuis ses sources épinglées (D5) ;
+    3. checkout de développement : ``third_party/barehands/vendor`` du bootstrap.
+
+    Un marqueur illisible lève ``ConfigurationError`` (``private_runtime.layout_for``) : le produit refuse alors de
+    démarrer de toute façon, jamais un repli silencieux sur le dossier d'un checkout.
+    """
+
     env = os.environ if environ is None else environ
     override = str(env.get(VENDOR_ENV, "") or "").strip()
     if override:
         return Path(override).expanduser()
+    layout = private_runtime.layout_for(Path(project_root))
+    if layout is not None:
+        return layout.barehands_assets_dir
     return Path(project_root) / "third_party" / "barehands" / "vendor"
 
 

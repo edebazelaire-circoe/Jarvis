@@ -1,7 +1,7 @@
 {
   "schema": "jarvis.third-party-policy",
   "schema_version": 1,
-  "_comment": "Politique de distribution des composants tiers de l'édition presentation (docs/windows-packaging.md). Chaque roue des verrous du canal construit doit avoir une entrée ; le build et tests/unit/test_windows_packaging.py refusent un trou. Une entrée sans `channels` vaut pour tous les canaux ; `channels: [\"internal\"]` la réserve au build interne (HD-V12-01), `channels: [\"production\"]` sur une exclusion ne s'applique qu'à la production. Les licences sont des expressions SPDX vérifiées sur les métadonnées des roues le 2026-10-26 (base) et le 2026-10-27 (extra wakeword du build interne).",
+  "_comment": "Politique de distribution des composants tiers de l'édition presentation (docs/windows-packaging.md). Chaque roue des verrous du canal construit doit avoir une entrée ; le build et tests/unit/test_windows_packaging.py refusent un trou. Une entrée sans `channels` vaut pour tous les canaux ; `channels: [\"internal\"]` la réserve au build interne (HD-V12-01), `channels: [\"production\"]` sur une exclusion ne s'applique qu'à la production. La section `browser_assets` (les deux canaux, décision D5) épingle par SHA-256 chaque archive source et chaque fichier livré des assets web ; ses fichiers sont exactement la liste blanche `jarvis/runtime/barehands_test_mode.py::ASSETS`. Les licences sont des expressions SPDX vérifiées sur les métadonnées des roues le 2026-10-26 (base) et le 2026-10-27 (extra wakeword du build interne).",
   "channels": {
     "production": {
       "default": true,
@@ -395,6 +395,70 @@
       "notes": "melspectrogram.onnx, embedding_model.onnx, hey_jarvis_v0.1.onnx de la publication openWakeWord v0.5.1 (David Scripka), taille et SHA-256 épinglés par le catalogue ; jamais téléchargés au premier lancement. Avis d'attribution et de licence : licenses/openwakeword-models/NOTICE.txt."
     }
   },
+  "browser_assets": {
+    "mediapipe-tasks-vision": {
+      "title": "MediaPipe Tasks Vision and the MediaPipe hand landmarker model",
+      "license": "Apache-2.0",
+      "status": "bundled",
+      "version": "0.10.14",
+      "decision": "D5 (maestro-hands-welcome-open-pages)",
+      "allowlist": "jarvis/runtime/barehands_test_mode.py::ASSETS",
+      "destination": "assets/barehands",
+      "license_text_from": "requests",
+      "attribution": "The MediaPipe Authors (Google); npm package @mediapipe/tasks-vision, author mediapipe@google.com, https://mediapipe.dev",
+      "licence_note": "The npm package ships no LICENSE and no NOTICE file: its package.json declares \"Apache-2.0\", and third_party/LOCK.json records Apache-2.0 for the hand landmarker model. The Apache-2.0 text is reproduced from the requests wheel (same licence).",
+      "notes": "Nécessaire au Bare Hands natif (réimplémentation clean-room, suivi de la main dans la page du Control Center) : le produit installé lit ces fichiers dans assets/barehands, sans JARVIS_BAREHANDS_VENDOR_DIR. Exactement la liste blanche ASSETS, non modifiés, épinglés SHA-256 (archive et fichier) ; les mêmes pins d'amont que third_party/LOCK.json. L'instantané amont Barehands (AGPL-3.0-or-later), sous lequel le bootstrap range MediaPipe dans un checkout, reste exclu (HV-PACKAGE-06) : rien n'en est copié.",
+      "sources": {
+        "npm": {
+          "url": "https://registry.npmjs.org/@mediapipe/tasks-vision/-/tasks-vision-0.10.14.tgz",
+          "sha256": "3122ba7a70d414ffbb3a1bd194c370594a1bf1c90e467c375a5b8bd25be2c004",
+          "size": 6077665
+        },
+        "hand_landmarker_model": {
+          "url": "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+          "sha256": "fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1",
+          "size": 7819105
+        }
+      },
+      "files": {
+        "vision_bundle.mjs": {
+          "source": "npm",
+          "member": "package/vision_bundle.mjs",
+          "sha256": "e77f281f9619150d937023c355bae170e9120e3b9e43f1e23a2a7bee07197669",
+          "size": 136870
+        },
+        "wasm/vision_wasm_internal.js": {
+          "source": "npm",
+          "member": "package/wasm/vision_wasm_internal.js",
+          "sha256": "9440cf0cc0cea21800e31581ec32aeedcc5fbf9df4509796bbc7d3f99e52ab9c",
+          "size": 209826
+        },
+        "wasm/vision_wasm_internal.wasm": {
+          "source": "npm",
+          "member": "package/wasm/vision_wasm_internal.wasm",
+          "sha256": "f82a8e6c05e08a44cc9f9e7ec5f845935bcbb1b1500ebe8c2f4812fb4e2917dc",
+          "size": 9423986
+        },
+        "wasm/vision_wasm_nosimd_internal.js": {
+          "source": "npm",
+          "member": "package/wasm/vision_wasm_nosimd_internal.js",
+          "sha256": "abe9b6fbeaf86fcb53a5edce3926c82ccb0619e18fed4d9d9ce561ee7f55e054",
+          "size": 209735
+        },
+        "wasm/vision_wasm_nosimd_internal.wasm": {
+          "source": "npm",
+          "member": "package/wasm/vision_wasm_nosimd_internal.wasm",
+          "sha256": "38b61feab2fd7934e05cbe9f68baa308978a5e3b7f85c1913bb8ae89b8ef8b97",
+          "size": 9294247
+        },
+        "models/hand_landmarker.task": {
+          "source": "hand_landmarker_model",
+          "sha256": "fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1",
+          "size": 7819105
+        }
+      }
+    }
+  },
   "excluded": [
     {
       "id": "openwakeword",
@@ -447,7 +511,7 @@
     {
       "id": "barehands",
       "kind": "third-party-source",
-      "reason": "AGPL-3.0-or-later ; aucun chemin Presentation ne l'exige. Absent du paquet (third_party/ non copié).",
+      "reason": "AGPL-3.0-or-later ; aucun chemin Presentation ne l'exige, et le Bare Hands natif (clean-room) n'en reprend rien. Absent du paquet (third_party/ non copié) : seuls les assets MediaPipe Apache-2.0 de la liste blanche sont livrés (`browser_assets`, D5).",
       "decision": "HV-PACKAGE-06"
     },
     {
@@ -455,12 +519,6 @@
       "kind": "third-party-source",
       "reason": "AGPL-3.0-or-later ; le Control Center démarre sans lui (visage désactivé quand il n'est pas installé).",
       "decision": "HV-PACKAGE-06"
-    },
-    {
-      "id": "mediapipe-tasks-vision",
-      "kind": "third-party-source",
-      "reason": "Livré seulement avec l'instantané Barehands (mode test de la main) : exclu avec lui.",
-      "decision": null
     },
     {
       "id": "developer-tools",

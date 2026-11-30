@@ -193,6 +193,20 @@ def test_verify_detects_a_changed_runtime_file(tmp_path):
     assert problem.code is PR.RuntimeProblemCode.INTEGRITY_FAILED and problem.component == "node"
 
 
+def test_the_bare_hands_assets_are_a_tracked_tree_of_every_channel_only_when_declared(tmp_path):
+    """D5 : `assets/barehands` (MediaPipe, les deux canaux) est un arbre suivi s'il est déclaré, en trop sinon ; jamais un
+    composant réservé au build interne."""
+
+    root = tmp_path / "Jarvis"
+    layout = make_package(root)
+    assert layout.barehands_assets_dir == root / "assets" / "barehands"
+    layout.barehands_assets_dir.mkdir(parents=True)
+    (layout.barehands_assets_dir / "vision_bundle.mjs").write_bytes(b"js")
+    assert "assets" in PR.unexpected_entries(root, {})
+    assert "assets" not in PR.unexpected_entries(root, {"assets": {"root": "assets"}})
+    assert PR.channel_problems(root, {"product": {"channel": "production"}}) == []
+
+
 def test_tree_digest_does_not_depend_on_the_install_folder(tmp_path):
     for name in ("a", "b"):
         (tmp_path / name / "sub").mkdir(parents=True)

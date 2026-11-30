@@ -1157,8 +1157,13 @@ Assets : non versionnés, ce sont ceux que `scripts/bootstrap_third_party.py` a
 vendorisés sous `third_party/barehands/vendor` (MediaPipe Tasks Vision 0.10.14,
 Apache-2.0). Le Control Center en sert une liste blanche sous
 `/barehands/assets/…` ; `JARVIS_BAREHANDS_VENDOR_DIR` désigne un autre dossier
-(un worktree sans installation, par exemple). Absents, l'onglet liste les
-fichiers manquants et la caméra n'est jamais ouverte.
+(un worktree sans installation, par exemple). Dans le **produit installé**,
+le paquet Windows livre exactement cette liste blanche sous
+`<dossier d'installation>\assets\barehands` (les deux canaux, décision D5,
+`docs/windows-packaging.md` › *Bare Hands assets*) : aucune variable ni aucun
+bootstrap n'est nécessaire, la variable reste une surcharge prioritaire.
+Absents, l'onglet liste les fichiers manquants et la caméra n'est jamais
+ouverte.
 
 Ce qui n'a pas été repris ni touché, volontairement : le serveur Barehands
 (port 8794), `stage.html` et son moteur de gestes (code AGPL-3.0 : rien n'en est

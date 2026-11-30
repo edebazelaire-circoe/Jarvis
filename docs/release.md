@@ -66,7 +66,10 @@ Static, no model, no browser (`--with-tests` also runs the full test gate):
   all, have no Codex, no `--chrome`, no debug console, no self-development; every package-owned tool
   (`node`, `npm`, `npx`, `python`, `py`, `ffmpeg`, `ffprobe`) is never resolved on the PATH by an
   installed product; no excluded component (openWakeWord, onnxruntime, imageio-ffmpeg, Porcupine,
-  sherpa-onnx, MediaPipe) is back in the wheel lock;
+  sherpa-onnx, the `mediapipe` Python wheel) is back in the wheel lock;
+- **Bare Hands assets** (`browser_asset_findings`, decision D5): the MediaPipe browser assets are bundled to every
+  channel and are exactly the allowlist `barehands_test_mode.ASSETS`; Barehands and ai-visualizer (AGPL) stay
+  excluded from every channel;
 - **execution primitives**: `os.system(` and `shell=True` nowhere in `jarvis/`; `subprocess.run(` only
   in the reviewed files of `SUBPROCESS_RUN_REVIEWED` (a new file is a finding until reviewed; a stale
   entry too). The former rule "no `subprocess.run` at all" was stale since Remotion, capture and the

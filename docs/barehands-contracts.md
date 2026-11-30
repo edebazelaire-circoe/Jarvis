@@ -60,6 +60,12 @@ numéro) et `tasks/jarvis-bare-hands-v1/docs/02-architecture.md` (par leur §).
 - MediaPipe (Apache-2.0) n'atteint la page qu'à travers la liste blanche fermée
   de `jarvis/runtime/barehands_test_mode.py::ASSETS` : un nom absent de cette
   table répond 404, quel que soit l'état du disque.
+- Le paquet Windows (décision D5, les deux canaux) livre **exactement** cette
+  liste blanche sous `assets/barehands`, épinglée par SHA-256 depuis les mêmes
+  sources que `third_party/LOCK.json`, avec le texte Apache-2.0 et un NOTICE ;
+  l'instantané amont Barehands (AGPL) reste exclu de tous les canaux
+  (`docs/windows-packaging.md` › *Bare Hands assets*). Le produit installé les
+  lit sans `JARVIS_BAREHANDS_VENDOR_DIR` (`vendor_root`).
 - Les indices de points MediaPipe ne figurent **que** dans
   `adapters.MEDIAPIPE_LANDMARK`. Au-dessus de cette ligne, tout est exprimé en
   `HandFrame` neutre.

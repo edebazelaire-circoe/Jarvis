@@ -6,13 +6,19 @@ vrai build (celui-ci est prouvé en runtime, LOG de la Slice 06).
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
+import io
 import json
 from pathlib import Path
 import re
+import tarfile
 import zipfile
 
 import pytest
+
+from jarvis import private_runtime as PR
+from jarvis.runtime import barehands_test_mode as BAREHANDS
 
 ROOT = Path(__file__).resolve().parents[2]
 PACKAGING = ROOT / "packaging" / "windows"
@@ -335,7 +341,8 @@ def test_the_build_checks_the_revision_before_reading_any_input(tmp_path, monkey
 GOOD_PROBE = {"installed": True, "executable_in_package": True, "node_private": True, "no_site": True,
               "sys_path_outside_package": [], "excluded_importable": {"onnxruntime": False, "openwakeword": False},
               "ffmpeg": None, "path_tools": {"python": None, "node": None}, "diagnostics": {"status": "ok"},
-              "wake": {"default_enabled": False, "default_provider": "porcupine"}}
+              "wake": {"default_enabled": False, "default_provider": "porcupine"},
+              "barehands": {"root_in_package": True, "missing": []}}
 GOOD_INTERNAL_WAKE = {"default_enabled": True, "default_provider": "openwakeword", "model_dir_in_package": True,
                       "models_verified": ["embedding", "hey_jarvis", "melspectrogram"], "detector": "OpenWakeWordEngine",
                       "silence_detections": [-1, -1, -1, -1, -1]}
@@ -347,7 +354,9 @@ GOOD_INTERNAL_WAKE = {"default_enabled": True, "default_provider": "openwakeword
     ({"sys_path_outside_package": ["C:/elsewhere"]}, "sys.path"),
     ({"excluded_importable": {"onnxruntime": True}}, "onnxruntime"),
     ({"ffmpeg": "C:/x/ffmpeg.exe"}, "ffmpeg"), ({"path_tools": {"node": "C:/node/node.exe"}}, "node"),
-    ({"diagnostics": {"status": "degraded"}}, "degraded")])
+    ({"diagnostics": {"status": "degraded"}}, "degraded"),
+    ({"barehands": {"root_in_package": False, "missing": []}}, "lus hors du paquet"),
+    ({"barehands": {"root_in_package": True, "missing": ["models/hand_landmarker.task"]}}, "hand_landmarker.task")])
 def test_the_probe_names_every_departure_from_the_package_contract(change, expected):
     assert B.probe_problems(GOOD_PROBE) == []
     problems = B.probe_problems(GOOD_PROBE | change)
@@ -547,6 +556,8 @@ def refresh_manifest(out: Path, **product) -> Path:
     manifest["third_party_manifest_sha256"] = PR.file_sha256(out / B.THIRD_PARTY_MANIFEST)
     if (out / "models").is_dir():
         manifest["models"] = {"root": "models", "tree_sha256": PR.tree_sha256(out / "models")[0]}
+    if (out / "assets").is_dir():
+        manifest["assets"] = {"root": "assets", "tree_sha256": PR.tree_sha256(out / "assets")[0]}
     manifest.pop("package_sha256", None)
     manifest["package_sha256"] = B.package_digest(manifest)
     B.write_json(out / PR.RUNTIME_MANIFEST, manifest)
@@ -627,3 +638,214 @@ def test_the_command_line_builds_production_unless_internal_is_asked(monkeypatch
     assert B.main(base) == 0
     assert B.main([*base, "--channel", "internal"]) == 0
     assert seen == ["production", "internal"]
+
+
+# -- Bare Hands natif : assets MediaPipe livrés par les deux canaux (décision D5) -------------------------------------
+
+THIRD_PARTY_LOCK = json.loads((ROOT / "third_party" / "LOCK.json").read_text(encoding="utf-8"))
+MEDIAPIPE = POLICY["browser_assets"]["mediapipe-tasks-vision"]
+
+
+@pytest.mark.parametrize("channel", ["production", "internal"])
+def test_mediapipe_is_bundled_in_every_channel_and_the_agpl_barehands_stays_excluded(channel):
+    policy = B.channel_policy(POLICY, channel)
+    assert set(policy["browser_assets"]) == {"mediapipe-tasks-vision"}
+    excluded = {item["id"]: item for item in policy["excluded"]}
+    assert {"barehands", "ai-visualizer"} <= set(excluded) and "mediapipe-tasks-vision" not in excluded
+    assert "channels" not in excluded["barehands"] and "channels" not in MEDIAPIPE
+    assert MEDIAPIPE["status"] == "bundled" and MEDIAPIPE["license"] == "Apache-2.0"
+    assert MEDIAPIPE["decision"].startswith("D5") and "AGPL" in MEDIAPIPE["notes"]
+    # Le texte Apache-2.0 emprunté vient d'une roue livrée par CE canal, de même licence.
+    lender = policy["python_packages"][MEDIAPIPE["license_text_from"]]
+    assert lender["license"] == MEDIAPIPE["license"]
+
+
+def test_the_shipped_mediapipe_files_are_exactly_the_product_allowlist_at_the_path_it_reads(tmp_path):
+    assert set(MEDIAPIPE["files"]) == set(BAREHANDS.ASSETS) >= set(BAREHANDS.REQUIRED_ASSETS)
+    assert MEDIAPIPE["destination"] == f"{PR.ASSETS_DIR}/{PR.BAREHANDS_ASSETS_SUBDIR}"
+    assert PR.PackageLayout(tmp_path).barehands_assets_dir == tmp_path / MEDIAPIPE["destination"]
+    for served, relative, pin in B.browser_asset_files(MEDIAPIPE):
+        assert relative == BAREHANDS.ASSETS[served][0]
+        assert re.fullmatch(r"[0-9a-f]{64}", pin["sha256"]) and pin["size"] > 0 and pin["source"] in MEDIAPIPE["sources"]
+        if pin["source"] == "npm":  # le membre que `bootstrap_third_party.extract_npm_tgz` range au même chemin
+            assert pin["member"] == "package/" + relative.removeprefix("mediapipe/")
+
+
+def test_the_mediapipe_sources_are_the_upstream_pins_of_the_third_party_lock():
+    lock = THIRD_PARTY_LOCK["browser_assets"]
+    npm, model = MEDIAPIPE["sources"]["npm"], MEDIAPIPE["sources"]["hand_landmarker_model"]
+    assert npm["url"] == lock["mediapipe_tasks_vision"]["url"] and lock["mediapipe_tasks_vision"]["version"] == MEDIAPIPE["version"]
+    assert re.fullmatch(r"[0-9a-f]{64}", npm["sha256"])
+    assert (model["url"], model["sha256"]) == (lock["hand_landmarker_model"]["url"], lock["hand_landmarker_model"]["sha256"])
+    assert MEDIAPIPE["files"]["models/hand_landmarker.task"]["sha256"] == model["sha256"]
+    assert MEDIAPIPE["files"]["models/hand_landmarker.task"]["size"] == model["size"]
+    assert {lock["mediapipe_tasks_vision"]["license"], lock["hand_landmarker_model"]["license"]} == {MEDIAPIPE["license"]}
+
+
+def fake_mediapipe(cache: Path) -> dict:
+    """Sources factices posées dans le cache sous le nom de l'URL épinglée (aucun réseau), et l'entrée qui les épingle.
+
+    L'archive porte aussi `package/vision_bundle.cjs`, hors de la liste blanche : il ne doit jamais être livré."""
+
+    contents = {served: f"asset:{served}".encode() for served in BAREHANDS.ASSETS}
+    folder = cache / "browser-assets"
+    folder.mkdir(parents=True)
+    npm = folder / MEDIAPIPE["sources"]["npm"]["url"].rsplit("/", 1)[-1]
+    members = {pin["member"]: contents[served] for served, pin in MEDIAPIPE["files"].items() if pin["source"] == "npm"}
+    members["package/vision_bundle.cjs"] = b"not allowlisted"
+    with tarfile.open(npm, "w:gz") as bundle:
+        for name, data in members.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            bundle.addfile(info, io.BytesIO(data))
+    model = folder / MEDIAPIPE["sources"]["hand_landmarker_model"]["url"].rsplit("/", 1)[-1]
+    model.write_bytes(contents["models/hand_landmarker.task"])
+    entry = json.loads(json.dumps(MEDIAPIPE))
+    entry["sources"]["npm"] |= {"sha256": PR.file_sha256(npm), "size": npm.stat().st_size}
+    entry["sources"]["hand_landmarker_model"] |= {"sha256": PR.file_sha256(model), "size": model.stat().st_size}
+    for served, pin in entry["files"].items():
+        pin |= {"sha256": hashlib.sha256(contents[served]).hexdigest(), "size": len(contents[served])}
+    return entry
+
+
+def test_the_build_ships_exactly_the_allowlisted_files_from_their_pinned_sources(tmp_path):
+    entry = fake_mediapipe(tmp_path / "cache")
+    out = tmp_path / "pkg"
+    out.mkdir()
+    assets = B.build_browser_assets(out, tmp_path / "cache", {"browser_assets": {"mediapipe-tasks-vision": entry}})
+    assert assets == out / PR.ASSETS_DIR
+    assert {relative for relative, _path in PR.iter_tree(assets)} == {
+        f"{PR.BAREHANDS_ASSETS_SUBDIR}/{relative}" for relative, _type in BAREHANDS.ASSETS.values()}
+    packaged = PR.PackageLayout(out).barehands_assets_dir
+    for served in BAREHANDS.ASSETS:
+        found = BAREHANDS.asset_path(packaged, served)
+        assert found and found[0].read_bytes() == f"asset:{served}".encode()
+    assert BAREHANDS.describe_assets(packaged)["installed"] is True
+    assert B.build_browser_assets(tmp_path / "none", tmp_path / "cache", {"browser_assets": {}}) is None
+
+
+def test_a_browser_asset_or_source_that_differs_from_its_pin_is_refused(tmp_path):
+    entry = fake_mediapipe(tmp_path / "cache")
+    entry["files"]["wasm/vision_wasm_internal.wasm"]["sha256"] = "0" * 64
+    with pytest.raises(B.BuildError, match="wasm/vision_wasm_internal.wasm : SHA-256"):
+        B.build_browser_assets(tmp_path / "pkg", tmp_path / "cache", {"browser_assets": {"mediapipe-tasks-vision": entry}})
+    entry = fake_mediapipe(tmp_path / "cache2")
+    archive = tmp_path / "cache2" / "browser-assets" / "tasks-vision-0.10.14.tgz"
+    archive.write_bytes(b"tampered")
+    with pytest.raises(B.BuildError, match="SHA-256"):
+        B.build_browser_assets(tmp_path / "pkg2", tmp_path / "cache2", {"browser_assets": {"mediapipe-tasks-vision": entry}})
+    assert not archive.exists(), "une archive altérée est retirée du cache"
+
+
+def test_a_policy_that_is_not_the_allowlist_or_lands_outside_assets_is_refused(tmp_path):
+    entry = json.loads(json.dumps(MEDIAPIPE))
+    entry["files"]["vision_bundle.cjs"] = dict(entry["files"]["vision_bundle.mjs"])
+    with pytest.raises(B.BuildError, match=r"en trop \['vision_bundle.cjs'\]"):
+        B.browser_asset_files(entry)
+    del entry["files"]["vision_bundle.cjs"], entry["files"]["models/hand_landmarker.task"]
+    with pytest.raises(B.BuildError, match=r"manquants \['models/hand_landmarker.task'\]"):
+        B.browser_asset_files(entry)
+    for destination in ("app/jarvis", "../outside", "models/barehands"):
+        moved = fake_mediapipe(tmp_path / destination.replace("/", "_").replace(".", "_")) | {"destination": destination}
+        with pytest.raises(B.BuildError, match="destination|chemin refusé"):
+            B.build_browser_assets(tmp_path / "pkg", tmp_path / destination.replace("/", "_").replace(".", "_"),
+                                   {"browser_assets": {"mediapipe-tasks-vision": moved}})
+
+
+def test_the_third_party_manifest_lists_each_mediapipe_file_and_refuses_any_gap(tmp_path):
+    entry = fake_mediapipe(tmp_path / "cache")
+    out = tmp_path / "pkg"
+    out.mkdir()
+    site = fake_site(tmp_path / "site", {"httpx": "0.28.1"})
+    lock = [{"name": "httpx", "version": "0.28.1", "sha256": "a" * 64}]
+    policy = {"python_packages": {"httpx": {"license": "BSD-3-Clause", "status": "bundled"}}, "excluded": [],
+              "external": [], "provisioned": [], "browser_assets": {"mediapipe-tasks-vision": entry}}
+    licenses = {"mediapipe-tasks-vision": ["licenses/mediapipe-tasks-vision/LICENSE",
+                                           "licenses/mediapipe-tasks-vision/NOTICE.txt"]}
+    with pytest.raises(B.BuildError, match="assets web déclarés par la politique du canal mais non livrés"):
+        B.third_party_manifest(site, lock, policy, RUNTIMES, licenses, None, out / PR.ASSETS_DIR)
+    assets = B.build_browser_assets(out, tmp_path / "cache", policy)
+    with pytest.raises(B.BuildError, match="mediapipe-tasks-vision: aucun texte de licence livré"):
+        B.third_party_manifest(site, lock, policy, RUNTIMES, {}, None, assets)
+    manifest = B.third_party_manifest(site, lock, policy, RUNTIMES, licenses, None, assets)
+    rows = [component for component in manifest["components"] if component["kind"] == "browser-asset"]
+    assert sorted(row["file"] for row in rows) == sorted(f"assets/barehands/{relative}" for relative, _ in BAREHANDS.ASSETS.values())
+    for row in rows:
+        pin = entry["files"][row["id"].removeprefix("mediapipe-tasks-vision/")]
+        assert (row["sha256"], row["size"], row["license"], row["version"]) == (pin["sha256"], pin["size"], "Apache-2.0", "0.10.14")
+        assert row["source"] == entry["sources"][pin["source"]]["url"] and row["status"] == "bundled"
+        assert row["license_files"] == licenses["mediapipe-tasks-vision"] and "channels" not in row
+    packaged = PR.PackageLayout(out).barehands_assets_dir
+    (packaged / "mediapipe" / "vision_bundle.cjs").write_bytes(b"x")
+    (packaged / "models" / "hand_landmarker.task").write_bytes(b"changed")
+    (packaged / "mediapipe" / "vision_bundle.mjs").unlink()
+    with pytest.raises(B.BuildError) as refused:
+        B.third_party_manifest(site, lock, policy, RUNTIMES, licenses, None, assets)
+    for expected in ("assets/barehands/mediapipe/vision_bundle.cjs: fichier hors de la liste blanche",
+                     "mediapipe-tasks-vision/models/hand_landmarker.task: SHA-256 différent de l'épingle",
+                     "mediapipe-tasks-vision/vision_bundle.mjs: absent du paquet"):
+        assert expected in str(refused.value)
+    with pytest.raises(B.BuildError, match="assets web livrés alors que la politique du canal n'en déclare aucun"):
+        B.third_party_manifest(site, lock, policy | {"browser_assets": {}}, RUNTIMES, licenses, None, assets)
+
+
+def test_the_mediapipe_licence_text_and_its_notice_are_shipped(tmp_path):
+    out, site = tmp_path / "pkg", tmp_path / "pkg" / "runtime" / "python" / "Lib" / "site-packages"
+    for relative in ("runtime/python/LICENSE.txt", "runtime/node/LICENSE"):
+        (out / relative).parent.mkdir(parents=True, exist_ok=True)
+        (out / relative).write_text("L", encoding="utf-8")
+    fake_site(site, {"requests": "2.34.2"})
+    (site / "requests-2.34.2.dist-info" / "LICENSE").write_text("Apache License 2.0", encoding="utf-8")
+    policy = {"python_packages": {"requests": {"license": "Apache-2.0"}}, "browser_assets": {"mediapipe-tasks-vision": MEDIAPIPE}}
+    copied = B.collect_licenses(out, site, RUNTIMES, policy)
+    assert copied["mediapipe-tasks-vision"] == ["licenses/mediapipe-tasks-vision/LICENSE",
+                                                "licenses/mediapipe-tasks-vision/NOTICE.txt"]
+    assert (out / "licenses/mediapipe-tasks-vision/LICENSE").read_text(encoding="utf-8") == "Apache License 2.0"
+    notice = (out / "licenses/mediapipe-tasks-vision/NOTICE.txt").read_text(encoding="utf-8")
+    for _served, relative, pin in B.browser_asset_files(MEDIAPIPE):
+        assert f"{relative}  sha256 {pin['sha256']}" in notice
+    for source in MEDIAPIPE["sources"].values():
+        assert source["url"] in notice and source["sha256"] in notice
+    for expected in ("licence Apache-2.0", "The MediaPipe Authors", "unmodified", "no LICENSE and no NOTICE",
+                     "reproduced from the requests wheel", "AGPL-3.0-or-later", "not part of JARVIS", "D5"):
+        assert expected in notice, expected
+    policy["python_packages"]["requests"]["license"] = "MIT"
+    with pytest.raises(B.BuildError, match="même licence"):
+        B.collect_licenses(tmp_path / "pkg", site, RUNTIMES, policy)
+    policy["browser_assets"]["mediapipe-tasks-vision"] = {key: value for key, value in MEDIAPIPE.items()
+                                                          if key != "license_text_from"}
+    with pytest.raises(B.BuildError, match="aucun texte de licence déclaré"):
+        B.collect_licenses(tmp_path / "pkg", site, RUNTIMES, policy)
+
+
+def plant_assets(out: Path) -> Path:
+    packaged = PR.PackageLayout(out).barehands_assets_dir
+    for served, (relative, _type) in BAREHANDS.ASSETS.items():
+        (packaged / relative).parent.mkdir(parents=True, exist_ok=True)
+        (packaged / relative).write_bytes(f"asset:{served}".encode())
+    return packaged
+
+
+@pytest.mark.parametrize("channel", ["production", "internal"])
+def test_the_package_manifest_tracks_the_bare_hands_assets_and_verify_guards_them(tmp_path, capsys, monkeypatch, channel):
+    monkeypatch.setattr(B, "node_npm_version", lambda node_dir: "10.0.0")
+    out = fake_built_package(tmp_path / "pkg")
+    packaged = plant_assets(out)
+    manifest = B.runtime_manifest(out, RUNTIMES, "r" * 40, B.channel_policy(POLICY, channel))
+    assert manifest["assets"] == {"root": "assets", "tree_sha256": PR.tree_sha256(out / "assets")[0],
+                                  "files": len(BAREHANDS.ASSETS), "barehands": "assets/barehands"}
+    code, output = verify(out, capsys)  # manifeste qui ne déclare pas l'arbre : dossier en trop
+    assert code == 1 and "assets: fichier ou dossier inattendu" in output
+    refresh_manifest(out, channel=channel)
+    code, output = verify(out, capsys)  # déclaré : accepté, la production comprise (ce n'est pas un composant interne)
+    assert code == 0 and f"canal {channel}" in output, output
+    (packaged / "models" / "hand_landmarker.task").write_bytes(b"other")
+    code, output = verify(out, capsys)
+    assert code == 1 and "assets: arbre modifié" in output
+
+
+def test_the_probe_requires_the_installed_product_to_read_every_asset_from_its_package():
+    assert B.barehands_probe_problems({"root_in_package": True, "missing": []}) == []
+    assert len(B.barehands_probe_problems(None)) == 2  # une sonde qui n'a rien dit n'est pas une sonde qui a vu
+    assert "barehands.vendor_root(CODE_ROOT)" in B.PROBE_SCRIPT and "barehands.ASSETS" in B.PROBE_SCRIPT
+    assert BAREHANDS.VENDOR_ENV not in B.PROBE_ENV_KEYS  # la surcharge ne peut pas masquer un paquet sans assets

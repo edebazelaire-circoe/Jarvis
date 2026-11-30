@@ -19,6 +19,10 @@ Quatre commandes, aucune ne touche au JARVIS vivant ni à `%LOCALAPPDATA%\\CIRCO
         `internal` sur demande explicite, qui ajoute l'extra `wakeword` (verrou `requirements-internal.lock`) et les
         trois modèles du catalogue épinglés SHA-256 sous `models/wake-word`, avec leurs avis de licence. Le canal
         est écrit dans `runtime-manifest.json` (`product.channel`) et `third-party-manifest.json`.
+        Les deux canaux livrent les assets MediaPipe du Bare Hands natif (décision D5) sous `assets/barehands` :
+        exactement la liste blanche `jarvis/runtime/barehands_test_mode.py::ASSETS`, tirée de ses sources épinglées
+        (`browser_assets` de la politique, SHA-256 de chaque archive et de chaque fichier), avec le texte Apache-2.0
+        et un NOTICE ; l'instantané amont Barehands (AGPL) reste exclu.
         Termine par une sonde du paquet lancé avec un PATH réduit à Windows. Exige un dépôt git (pas une archive des
         sources) et refuse un arbre de travail qui diffère de `--rev` sur `jarvis/`, `packaging/windows/`, `pyproject.toml`.
 
@@ -61,6 +65,7 @@ if str(REPO) not in sys.path:
 
 from jarvis import private_runtime as PR  # noqa: E402 - après le chemin du dépôt
 from jarvis.adapters import wakeword_model_catalog as WAKE_MODELS  # noqa: E402 - modèles épinglés du build interne
+from jarvis.runtime import barehands_test_mode as BAREHANDS  # noqa: E402 - liste blanche des assets MediaPipe (D5)
 from jarvis.installation import PRODUCT_MARKER, marker_payload  # noqa: E402
 
 RUNTIMES_FILE = HERE / "runtimes.json"
@@ -86,6 +91,28 @@ WARNING: non-commercial internal use only. These models must be replaced by anot
 before any production release of JARVIS (release blocker, docs/release.md).
 Avertissement : usage interne non commercial ; à remplacer avant production.
 """
+
+
+def browser_assets_notice(name: str, entry: dict) -> str:
+    """Avis livré avec des assets web (Apache-2.0 § 4 : copie de la licence, fichiers non modifiés, attribution) ;
+    rédigé depuis l'entrée `browser_assets` de la politique, donc toujours d'accord avec les épingles."""
+
+    lines = [f"{entry['title']} - bundled with JARVIS. Decision: {entry.get('decision') or 'third_party_policy.json'}", "",
+             f"Component: {name} {entry['version']}, licence {entry['license']}.",
+             f"Attribution: {entry['attribution']}",
+             f"Files ({entry['destination']}/), shipped unmodified, SHA-256 pinned by packaging/windows/third_party_policy.json:"]
+    for served, relative, pin in browser_asset_files(entry):
+        lines.append(f"  {relative}  sha256 {pin['sha256']}  ({pin['size']} bytes, from source '{pin['source']}')")
+    lines.append("Sources:")
+    for key, source in sorted(entry["sources"].items()):
+        lines.append(f"  {key}: {source['url']}  sha256 {source['sha256']}")
+    lines += ["", f"License: {entry['license']}, full text in the LICENSE file next to this notice.",
+              entry["licence_note"],
+              "Only the files listed above are shipped: the closed allowlist of jarvis/runtime/barehands_test_mode.py::ASSETS.",
+              "The upstream Barehands project (AGPL-3.0-or-later) is not part of JARVIS: none of its code is shipped.", ""]
+    return "\n".join(lines)
+
+
 POLICY_FILE = HERE / "third_party_policy.json"
 THIRD_PARTY_MANIFEST = "third-party-manifest.json"
 LICENSES_DIR = "licenses"
@@ -226,6 +253,8 @@ def channel_policy(policy: dict, channel: str) -> dict:
     return {**policy, "channel": channel,
             "python_packages": {name: entry for name, entry in policy["python_packages"].items() if in_channel(entry, channel)},
             "models": {name: entry for name, entry in (policy.get("models") or {}).items() if in_channel(entry, channel)},
+            "browser_assets": {name: entry for name, entry in (policy.get("browser_assets") or {}).items()
+                               if in_channel(entry, channel)},
             "excluded": [entry for entry in policy["excluded"] if in_channel(entry, channel)]}
 
 
@@ -389,6 +418,64 @@ def build_wake_models(out: Path, cache: Path) -> Path:
     return target
 
 
+def browser_asset_files(entry: dict) -> list[tuple[str, str, dict]]:
+    """(nom servi, chemin relatif sous `destination`, épingle) de chaque fichier d'une entrée `browser_assets`.
+
+    Refuse une liste qui n'est pas EXACTEMENT la liste blanche du produit (`BAREHANDS.ASSETS`) : un fichier de plus
+    serait livré sans jamais être servi, un de moins ferait un Bare Hands installé en `assets_missing`."""
+
+    files = entry.get("files") or {}
+    if set(files) != set(BAREHANDS.ASSETS):
+        extra, missing = sorted(set(files) - set(BAREHANDS.ASSETS)), sorted(set(BAREHANDS.ASSETS) - set(files))
+        raise BuildError(f"browser_assets : la liste des fichiers n'est pas la liste blanche du produit "
+                         f"(en trop {extra}, manquants {missing})")
+    return [(served, BAREHANDS.ASSETS[served][0], files[served]) for served in sorted(files)]
+
+
+def read_browser_asset(source: Path, pin: dict, label: str) -> bytes:
+    """Le contenu d'un fichier épinglé : le membre `member` d'une archive npm (`.tgz`), sinon le fichier téléchargé lui-même."""
+
+    member = pin.get("member")
+    if not member:
+        return source.read_bytes()
+    with tarfile.open(source, "r:gz") as bundle:
+        try:
+            info = bundle.getmember(member)
+        except KeyError as exc:
+            raise BuildError(f"{label} : {member} absent de {source.name}") from exc
+        if not info.isfile():
+            raise BuildError(f"{label} : {member} n'est pas un fichier ordinaire dans {source.name}")
+        return bundle.extractfile(info).read()
+
+
+def build_browser_assets(out: Path, cache: Path, policy: dict) -> Path | None:
+    """Les deux canaux (D5) : chaque fichier de chaque entrée `browser_assets`, tiré de sa source épinglée (archive
+    re-vérifiée par SHA-256 dans le cache, puis le fichier lui-même par SHA-256 et taille) et écrit là où le produit
+    installé le lit (`PackageLayout.barehands_assets_dir`). Rien n'est téléchargé au premier lancement."""
+
+    entries = policy.get("browser_assets") or {}
+    if not entries:
+        return None
+    for name, entry in sorted(entries.items()):
+        target = safe_destination(out, entry["destination"], label=f"{name}.destination")
+        if target is None or not target.is_relative_to(out / PR.ASSETS_DIR):
+            raise BuildError(f"{name} : destination {entry['destination']!r} hors de {PR.ASSETS_DIR}/")
+        sources = {key: fetch_verified(source, cache / "browser-assets") for key, source in sorted(entry["sources"].items())}
+        for served, relative, pin in browser_asset_files(entry):
+            label = f"{name}/{served}"
+            if pin["source"] not in sources:
+                raise BuildError(f"{label} : source {pin['source']!r} non déclarée")
+            data = read_browser_asset(sources[pin["source"]], pin, label)
+            actual = hashlib.sha256(data).hexdigest()
+            if actual != pin["sha256"] or len(data) != pin["size"]:
+                raise BuildError(f"{label} : SHA-256 {actual} ({len(data)} octets) ≠ épingle {pin['sha256']} ({pin['size']})")
+            destination = safe_destination(target, relative, label=label)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(data)
+        log(f"{name} : {len(entry['files'])} fichiers sous {entry['destination']}")
+    return out / PR.ASSETS_DIR
+
+
 def build_node(out: Path, runtimes: dict, cache: Path) -> Path:
     entry = runtimes["runtimes"]["node"]
     archive = fetch_verified(entry, cache / "runtimes")
@@ -531,24 +618,40 @@ def collect_licenses(out: Path, site: Path, runtimes: dict, policy: dict | None 
         if extra:
             copy(f"python-packages/{normalize(name)}", extra, site)
     packages = (policy or {}).get("python_packages") or {}
-    for name, entry in sorted(packages.items()):
-        # Roue sans texte de licence (flatbuffers) : le même texte (même SPDX) repris d'une autre roue livrée, et dit.
+
+    def borrow_licence_text(name: str, entry: dict, component: str) -> None:
+        """Composant sans texte de licence : le même texte (même SPDX) repris d'une roue livrée (`license_text_from`)."""
+
         source = entry.get("license_text_from")
-        if not source:
-            continue
         if (packages.get(source) or {}).get("license") != entry.get("license"):
             raise BuildError(f"{name}: license_text_from {source!r} n'a pas la même licence ({entry.get('license')})")
         texts = [out / relative for relative in copied.get(f"python-packages/{normalize(source)}", [])
                  if Path(relative).name.upper().startswith("LICEN")]
         if not texts:
             raise BuildError(f"{name}: aucun texte de licence chez {source}")
-        component = f"python-packages/{normalize(name)}"
         copy(component, texts, texts[0].parent)
+
+    for name, entry in sorted(packages.items()):
+        # Roue sans texte de licence (flatbuffers) : le même texte (même SPDX) repris d'une autre roue livrée, et dit.
+        source = entry.get("license_text_from")
+        if not source:
+            continue
+        component = f"python-packages/{normalize(name)}"
+        borrow_licence_text(name, entry, component)
         notice = licenses / component / "NOTICE.txt"
         notice.write_text(f"{name}: the wheel ships no licence file. Its metadata declares {entry['license']}; the "
                           f"licence text above is reproduced from the {source} wheel (same licence).\n",
                           encoding="utf-8", newline="\n")
         copied[component].append(notice.relative_to(out).as_posix())
+    for name, entry in sorted(((policy or {}).get("browser_assets") or {}).items()):
+        # L'archive npm de MediaPipe ne porte ni LICENSE ni NOTICE (`package.json` : « Apache-2.0 ») : texte emprunté
+        # à une roue de même licence, et un NOTICE qui le dit et nomme chaque fichier livré (D5).
+        if not entry.get("license_text_from"):
+            raise BuildError(f"{name}: aucun texte de licence déclaré (license_text_from)")
+        borrow_licence_text(name, entry, name)
+        notice = licenses / name / "NOTICE.txt"
+        notice.write_text(browser_assets_notice(name, entry), encoding="utf-8", newline="\n")
+        copied[name].append(notice.relative_to(out).as_posix())
     for name in sorted(((policy or {}).get("models") or {})):
         notice = licenses / name / "NOTICE.txt"
         notice.parent.mkdir(parents=True, exist_ok=True)
@@ -557,10 +660,37 @@ def collect_licenses(out: Path, site: Path, runtimes: dict, policy: dict | None 
     return copied
 
 
+def browser_asset_problems(policy: dict, assets_dir: Path | None, licenses: dict[str, list[str]]) -> list[str]:
+    """Les assets web livrés = ceux que la politique du canal déclare, fichier pour fichier (empreinte comprise), et
+    rien d'autre sous `assets/` ; chaque entrée a son texte de licence."""
+
+    entries = policy.get("browser_assets") or {}
+    present = assets_dir is not None and assets_dir.is_dir()
+    if not entries:
+        return ["assets web livrés alors que la politique du canal n'en déclare aucun"] if present else []
+    if not present:
+        return ["assets web déclarés par la politique du canal mais non livrés"]
+    problems, expected = [], set()
+    for name, entry in sorted(entries.items()):
+        if not licenses.get(name):
+            problems.append(f"{name}: aucun texte de licence livré")
+        for served, relative, pin in browser_asset_files(entry):
+            path = assets_dir.parent / entry["destination"] / relative
+            expected.add(path.relative_to(assets_dir).as_posix())
+            if not path.is_file():
+                problems.append(f"{name}/{served}: absent du paquet")
+            elif PR.file_sha256(path) != pin["sha256"]:
+                problems.append(f"{name}/{served}: SHA-256 différent de l'épingle")
+    problems += [f"{PR.ASSETS_DIR}/{relative}: fichier hors de la liste blanche"
+                 for relative, _path in PR.iter_tree(assets_dir) if relative not in expected]
+    return problems
+
+
 def third_party_manifest(site: Path, lock_rows: list[dict], policy: dict, runtimes: dict,
-                         licenses: dict[str, list[str]], models_dir: Path | None = None) -> dict:
-    """Une ligne par composant livré (runtime, roue, modèle), plus les exclus et les dépendances externes ; refuse un
-    trou.
+                         licenses: dict[str, list[str]], models_dir: Path | None = None,
+                         assets_dir: Path | None = None) -> dict:
+    """Une ligne par composant livré (runtime, roue, modèle, asset web), plus les exclus et les dépendances externes ;
+    refuse un trou.
 
     `policy` est celle du canal construit (`channel_policy`) : une roue réservée à un autre canal n'y a pas d'entrée,
     donc est refusée. Un composant réservé à certains canaux porte `channels`, que `verify` relit."""
@@ -587,6 +717,7 @@ def third_party_manifest(site: Path, lock_rows: list[dict], policy: dict, runtim
         problems.append("modèles déclarés par la politique du canal mais non livrés")
     if not models and models_dir is not None and models_dir.exists():
         problems.append("modèles livrés alors que la politique du canal n'en déclare aucun")
+    problems += browser_asset_problems(policy, assets_dir, licenses)
     if problems:
         raise BuildError("manifeste tiers incomplet:\n  " + "\n  ".join(problems))
     components = []
@@ -608,6 +739,14 @@ def third_party_manifest(site: Path, lock_rows: list[dict], policy: dict, runtim
                                "license": entry["license"], "status": "bundled", "source": spec.url, "sha256": spec.sha256,
                                "size": spec.size, "channels": entry["channels"], "warning": entry.get("warning", ""),
                                "notes": entry.get("notes", ""), "license_files": licenses.get(name, [])})
+    for name, entry in sorted((policy.get("browser_assets") or {}).items()):
+        for served, relative, pin in browser_asset_files(entry):
+            components.append({"id": f"{name}/{served}", "kind": "browser-asset", "version": entry["version"],
+                               "file": f"{entry['destination']}/{relative}", "license": entry["license"],
+                               "status": "bundled", "source": entry["sources"][pin["source"]]["url"],
+                               "sha256": pin["sha256"], "size": pin["size"], "notes": entry.get("notes", ""),
+                               "license_files": licenses.get(name, []),
+                               **({"channels": entry["channels"]} if "channels" in entry else {})})
     channel = policy.get("channel", DEFAULT_CHANNEL)
     payload = {"schema": "jarvis.third-party-manifest", "schema_version": 1, "edition": EDITION, "channel": channel,
                "components": components, "excluded": policy["excluded"], "external": policy["external"],
@@ -647,6 +786,10 @@ def runtime_manifest(out: Path, runtimes: dict, revision: str, policy: dict) -> 
         models_tree, models_files = PR.tree_sha256(out / PR.MODELS_DIR)
         extra["models"] = {"root": PR.MODELS_DIR, "tree_sha256": models_tree, "files": models_files,
                            "wake_word": f"{PR.MODELS_DIR}/{PR.WAKE_MODELS_SUBDIR}"}
+    if (out / PR.ASSETS_DIR).is_dir():
+        assets_tree, assets_files = PR.tree_sha256(out / PR.ASSETS_DIR)
+        extra["assets"] = {"root": PR.ASSETS_DIR, "tree_sha256": assets_tree, "files": assets_files,
+                           "barehands": f"{PR.ASSETS_DIR}/{PR.BAREHANDS_ASSETS_SUBDIR}"}
     return {"schema": PR.RUNTIME_MANIFEST_SCHEMA, "schema_version": PR.RUNTIME_MANIFEST_VERSION,
             "product": product, **extra,
             "app": {"root": PR.APP_DIR, "tree_sha256": app_tree, "files": app_files},
@@ -683,6 +826,9 @@ PROBE_EXCLUDED_MODULES = {
 #: Réveil vocal (les deux canaux) : défaut d'un profil vierge (`wake_word_settings.load({})`) ; build interne : le
 #: détecteur openWakeWord est construit depuis les modèles du paquet et nourri de silence (trames de zéros), sans
 #: jamais ouvrir de périphérique audio.
+#: Bare Hands (les deux canaux, D5) : le dossier que le Control Center du produit lirait (`vendor_root(CODE_ROOT)`, sans
+#: `JARVIS_BAREHANDS_VENDOR_DIR` : l'environnement de la sonde n'a que des variables Windows) est celui du paquet, et
+#: chaque nom de la liste blanche y résout un fichier.
 PROBE_SCRIPT = r"""
 import json, shutil, subprocess, sys
 import aiohttp, httpx, numpy, sounddevice, mcp, googleapiclient, google_auth_oauthlib, livekit.rtc, pynput, tzdata
@@ -690,6 +836,8 @@ import jarvis, jarvis.app
 from jarvis import private_runtime as pr
 from jarvis.installation import detect_installation
 from jarvis.runtime import wake_word_settings
+from jarvis.runtime import barehands_test_mode as barehands
+from jarvis.installation import CODE_ROOT
 channel = sys.argv[1]
 layout = pr.package_layout()
 node = pr.which("node")
@@ -711,11 +859,15 @@ if channel == "internal":
     wake |= {"model_dir_in_package": str(model_dir).lower().startswith(str(layout.wake_models_dir).lower()),
              "models_verified": sorted(catalog.verified_paths()), "detector": type(engine).__name__,
              "silence_detections": silence}
+hands_root = barehands.vendor_root(CODE_ROOT)
+hands = {"root_in_package": str(hands_root).lower().startswith(str(layout.barehands_assets_dir).lower()),
+         "missing": sorted(name for name in barehands.ASSETS if barehands.asset_path(hands_root, name) is None)}
 print(json.dumps({"python": sys.version.split()[0], "executable_in_package": sys.executable.lower().startswith(str(layout.install_root).lower()),
                   "installed": detect_installation().installed, "node": version, "node_private": node.lower().startswith(str(layout.node_dir).lower()),
                   "ffmpeg": pr.which("ffmpeg"), "no_site": sys.flags.no_site == 1, "sys_path_outside_package": outside,
                   "excluded_importable": excluded, "py_launcher_on_path": shutil.which("py"),
-                  "path_tools": missing, "diagnostics": pr.diagnostics(), "channel": channel, "wake": wake}))
+                  "path_tools": missing, "diagnostics": pr.diagnostics(), "channel": channel, "wake": wake,
+                  "barehands": hands}))
 """
 
 
@@ -755,6 +907,17 @@ def wake_probe_problems(wake: dict | None, channel: str) -> list[str]:
     return problems
 
 
+def barehands_probe_problems(hands: dict | None) -> list[str]:
+    """Bare Hands du produit installé (D5) : assets lus dans le paquet, aucun nom de la liste blanche manquant."""
+
+    hands = hands or {}
+    problems = [] if hands.get("root_in_package") else ["Bare Hands : assets MediaPipe lus hors du paquet"]
+    missing = hands.get("missing")
+    if missing is None or missing:
+        problems.append(f"Bare Hands : assets MediaPipe absents du paquet ({missing!r})")
+    return problems
+
+
 def probe_problems(report: dict, channel: str = DEFAULT_CHANNEL) -> list[str]:
     """Écarts du rapport de sonde au contrat du paquet du canal ; vide = paquet conforme."""
 
@@ -766,6 +929,7 @@ def probe_problems(report: dict, channel: str = DEFAULT_CHANNEL) -> list[str]:
     if importable:
         problems.append(f"composants exclus importables : {importable}")
     problems += wake_probe_problems(report.get("wake"), channel)
+    problems += barehands_probe_problems(report.get("barehands"))
     if report.get("ffmpeg") is not None:
         problems.append("ffmpeg résolu alors que l'édition ne le livre pas")
     on_path = sorted(name for name, found in (report.get("path_tools") or {}).items() if found)
@@ -801,11 +965,13 @@ def command_build(args: argparse.Namespace) -> int:
     site = install_wheels(out, runtimes, cache, locks)
     build_node(out, runtimes, cache)
     models_dir = build_wake_models(out, cache) if policy["models"] else None
+    assets_dir = build_browser_assets(out, cache, policy)
     app = build_app(out, revision)
     precompile(out, runtimes["runtimes"]["python"]["version"], [app, site])
     licenses = collect_licenses(out, site, runtimes, policy)
     write_json(out / THIRD_PARTY_MANIFEST, third_party_manifest(site, lock_rows, policy, runtimes, licenses,
-                                                                models_dir or out / PR.MODELS_DIR))
+                                                                models_dir or out / PR.MODELS_DIR,
+                                                                assets_dir or out / PR.ASSETS_DIR))
     manifest = runtime_manifest(out, runtimes, revision, policy)
     manifest["package_sha256"] = package_digest(manifest)
     write_json(out / PR.RUNTIME_MANIFEST, manifest)
@@ -813,7 +979,8 @@ def command_build(args: argparse.Namespace) -> int:
     if problems:
         raise BuildError("canal du paquet non respecté:\n  " + "\n  ".join(problems))
     report = probe(out, channel)
-    log(f"sonde OK : Python {report['python']}, Node {report['node']}, aucun outil du PATH, réveil {report['wake']}")
+    log(f"sonde OK : Python {report['python']}, Node {report['node']}, aucun outil du PATH, réveil {report['wake']}, "
+        f"Bare Hands {report['barehands']}")
     log(f"package_sha256 {manifest['package_sha256']}")
     print(json.dumps({"out": str(out), "package_sha256": manifest["package_sha256"], "probe": report}, ensure_ascii=False))
     return 0
