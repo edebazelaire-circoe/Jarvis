@@ -520,9 +520,16 @@ def _brain_backend_from_env():
         from jarvis.adapters.symphonia_brain import SymphoniaPersonalAssistantBrainBackend
         from jarvis.data_root import resolve_runtime_root
 
+        from jarvis.adapters.barehands_capability import ControlCenterBarehands
+        from jarvis.runtime import barehands_test_mode
+
         # Boîte de dépôt du lien (`<racine runtime>/symphonia-login-link`) : même racine que `V2Settings.load()`.
-        return SymphoniaPersonalAssistantBrainBackend(config=mode, runtime_root=resolve_runtime_root(),
-                                                      environ=os.environ, timeout_s=float(timeout))
+        # La capacité locale `barehands` (contrat C3, § 10) : Core → Control Center de cet ordinateur en boucle locale ;
+        # annoncée seulement quand les modèles MediaPipe sont installés (même dossier que le Control Center).
+        return SymphoniaPersonalAssistantBrainBackend(
+            config=mode, runtime_root=resolve_runtime_root(), environ=os.environ, timeout_s=float(timeout),
+            barehands=ControlCenterBarehands(base_url=_control_center_url(),
+                                             vendor_root=barehands_test_mode.vendor_root(ROOT)))
     from jarvis.adapters.control_center_brain import ControlCenterBrainBackend
 
     return ControlCenterBrainBackend(base_url=_control_center_url(), timeout_s=float(timeout))

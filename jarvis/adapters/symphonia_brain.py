@@ -49,7 +49,7 @@ import aiohttp
 
 import jarvis
 from jarvis.adapters.control_center_brain import public_answer_kind
-from jarvis.adapters.symphonia_capabilities import CoreTools, LocalCapabilityExecutor
+from jarvis.adapters.symphonia_capabilities import BarehandsControl, CoreTools, LocalCapabilityExecutor
 from jarvis.domain.symphonia_assistant import (
     CLIENT_NAME,
     CREDENTIAL_CHECK_S,
@@ -281,9 +281,12 @@ class SymphoniaConnection:
 
     def __init__(self, config: AssistantModeConfig, *, runtime_root: Path, environ: Mapping[str, str] | None = None,
                  timings: SymphoniaTimings | None = None, clock: Callable[[], datetime] | None = None,
-                 jitter: Callable[[], float] | None = None, action_handler: ActionHandler | None = None) -> None:
+                 jitter: Callable[[], float] | None = None, action_handler: ActionHandler | None = None,
+                 barehands: BarehandsControl | None = None) -> None:
         if not config.is_symphonia:
             raise ValueError("SymphoniaConnection needs the Symphonia assistant mode")
+        #: Le pilote de la capacité `barehands` (contrat C3, `barehands_capability.py`) ; absent : pas annoncée.
+        self._barehands = barehands
         self.config = config
         env = os.environ if environ is None else environ
         # Sources du lien (§ 2) : la variable n'est lue qu'au démarrage ; le fichier et la boîte à chaque besoin.
@@ -341,7 +344,10 @@ class SymphoniaConnection:
     def attach_core_tools(self, tools: CoreTools) -> None:
         """Brancher le routeur d'outils de Core (`CoreToolRouter`) : le manifeste et son exécuteur (§ 10)."""
 
-        executor = LocalCapabilityExecutor(tools, emit=self._emit)
+        attach = getattr(self._barehands, "attach_emit", None)
+        if callable(attach):
+            attach(self._emit)
+        executor = LocalCapabilityExecutor(tools, emit=self._emit, barehands=self._barehands)
         self.set_capabilities(executor.manifest(), executor.execute)
 
     def set_capabilities(self, manifest: tuple[CapabilityDescriptor, ...], handler: ActionHandler) -> None:
@@ -934,12 +940,13 @@ class SymphoniaPersonalAssistantBrainBackend:
 
     def __init__(self, *, config: AssistantModeConfig, runtime_root: Path, environ: Mapping[str, str] | None = None,
                  timeout_s: float = DEFAULT_TIMEOUT_S, timings: SymphoniaTimings | None = None,
-                 clock: Callable[[], datetime] | None = None, jitter: Callable[[], float] | None = None) -> None:
+                 clock: Callable[[], datetime] | None = None, jitter: Callable[[], float] | None = None,
+                 barehands: BarehandsControl | None = None) -> None:
         self.base_url = str(config.symphonia_origin)
         self.timeout_s = float(timeout_s)
         self._timings = timings or SymphoniaTimings()
         self.connection = SymphoniaConnection(config, runtime_root=runtime_root, environ=environ,
-                                              timings=self._timings, clock=clock, jitter=jitter)
+                                              timings=self._timings, clock=clock, jitter=jitter, barehands=barehands)
         self._diagnostics: Any = _NullSink()
         #: Demandes d'arrêt lancées par une annulation, attendues (bornées) à la fermeture.
         self._stoppers: set[asyncio.Task[None]] = set()

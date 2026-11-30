@@ -35,6 +35,7 @@ l'onglet fermé, par `test_an_external_transition_repaints_the_button`.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -984,7 +985,11 @@ async def test_the_page_serves_the_pointer_before_the_hud_that_subscribes_to_it(
     # Slice 01 de l'orbital UI, avec un miroir en tête de page.
     registry = (ROOT / "docs" / "control-center-shell.md").read_text(encoding="utf-8")
     assert "| 32 | `#barehandsHud` | `control_center_barehands_hud.js` | `#${DOM.hostId} .bh-hud-btn` |" in registry
-    assert "@shell-layer 32: .dock, #chatTab, #barehandsHud" in raw, "le registre d'empilement le nomme"
+    # Le miroir de la page nomme le contrôle au rang 32, quelle que soit la place de ses voisins (`#chatTab`,
+    # que cette ligne citait, est devenu `#railDock` le 2026-10-29 : l'assertion littérale était périmée).
+    mirror = re.search(r"@shell-layer 32: ([^\n*]+)", raw)
+    assert mirror and "#barehandsHud" in [name.strip() for name in mirror.group(1).split(",")], \
+        "le registre d'empilement le nomme"
     # Le contrôle n'entre pas dans le dock : le dock reste six boutons de texte.
     dock = raw[raw.index('<nav class="dock"'):raw.index("</nav>")]
     assert "barehandsHud" not in dock

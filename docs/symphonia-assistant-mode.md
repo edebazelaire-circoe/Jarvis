@@ -661,7 +661,7 @@ Le PA peut demander à Jarvis d'exécuter une capacité locale (`maestro.<nom>`,
 `jarvis/adapters/symphonia_capabilities.py` (liste blanche, exécuteur) et `SymphoniaConnection`
 (`jarvis/adapters/symphonia_brain.py` : manifeste, tâches, échéances, envoi du résultat).
 
-- **Manifeste = liste blanche explicite** (`ALLOWLIST`), annoncé à l'enregistrement. V1 : **une** entrée,
+- **Manifeste = liste blanche explicite** (`ALLOWLIST`, plus `barehands` ci-dessous), annoncé à l'enregistrement. V1 : **une** entrée de lecture,
   `memory_search` (`side_effect: read`, délai 20 s) — la mémoire à long terme de Jarvis cherchée par l'outil mémoire
   DU CERVEAU (`BrainMemoryTools.search` : portées de la politique du cerveau, au plus 3 appels mémoire par tour du PA,
   un tour neuf du PA — un `turn_id` neuf — rouvre le budget). Schéma fermé (`query` 1-2 000 caractères, `limit` 1-8),
@@ -692,6 +692,35 @@ Le PA peut demander à Jarvis d'exécuter une capacité locale (`maestro.<nom>`,
   identifiants perdus, arrêt de Core, manifeste changé) : le travail local en vol est **annulé**, rien n'est soldé ni
   rejoué. **Manifeste changé** sur une session vivante : ré-enregistrement (remplacement, même `instance_id`) ; le
   serveur solde `unavailable` ce que l'ancienne session avait en attente.
+- **Exception étroite : `barehands`** (contrat C3 de maestro-hands-welcome-open-pages, décision Humain D4) —
+  **[construit]**. La seule capacité hors lecture, classe `side_effect: local_control` (réversible, sans donnée de la
+  personne, n'agit que sur cet ordinateur ; Symphonia ne l'accepte que pour sa table fermée `{"barehands"}`).
+  Descripteur = la fixture partagée `tests/fixtures/symphonia_assistant/capability_barehands.json` (`BAREHANDS` de
+  `symphonia_capabilities.py`, testé à l'octet) : `{"action": "activate" | "sleep"}`, sortie
+  `{"lifecycle", "target"}`, délai 10 s ; à n'appeler que sur demande explicite de la personne. **Annoncée seulement**
+  quand le pilote est branché (mode assistant : `jarvis/app.py` le construit) **et** que les modèles MediaPipe requis
+  sont installés (`barehands_test_mode.describe_assets` sur le dossier du Control Center). Elle ne passe pas par
+  `CoreToolRouter` : le pilote `ControlCenterBarehands` (`jarvis/adapters/barehands_capability.py`) va de Core au
+  Control Center **en boucle locale**, par les routes de la voix et du serveur MCP `jarvis-barehands` :
+  `GET /api/barehands` (modèles, interrupteur maître) ; interrupteur éteint → `POST /api/barehands {"enabled": true}` ;
+  puis `POST /api/barehands/commands {"command": "activate" | "deactivate"}` (`sleep` du PA = `deactivate` : veille,
+  caméra gardée). Une commande prise sans reçu dans les 3 s du canal (`barehands_command_expired` : la caméra démarre)
+  est redemandée **une** fois — les deux commandes sont idempotentes. Le reçu de la page dit l'état atteint et où la
+  main agit (`target` : `symphonia` quand Symphonia Desktop lit le flux de la main, sinon `control_center` ;
+  `docs/barehands-contracts.md` § 18). Issues : `ok` `{lifecycle, target}` (`target` `null` si la page ne l'a pas
+  dit) ; `unavailable` `barehands_assets_missing` (modèles absents) ; `unavailable` `barehands_no_visible_page`
+  (fenêtre de Maestro fermée ou cachée) ; `unavailable` `barehands_channel_unreachable` (le Control Center ne répond
+  pas) ; `error` avec le code de la page ou du canal, tel quel (`barehands_lifecycle_refused` + sa raison,
+  `barehands_command_expired`, `barehands_command_busy`…) ; `error` `invalid_arguments` (arguments hors schéma,
+  jamais transmis) ; `error` `local_capability_failed` (réponse illisible, défaut de Jarvis). La politique locale
+  décide ; Symphonia ne confirme rien à distance. **Jamais un clic** : le flux de la main n'a qu'un écrivain, la page
+  du Control Center (H5). Journal : `core.brain.symphonia.action.barehands` (action, commande, `switched_on`, issue,
+  cycle de vie, cible, code ; `warning` sur un refus, `error` sur un défaut) et `action.barehands_retry`.
+  Tests : `tests/unit/test_barehands_capability.py` (descripteur, annonce, issues, et de bout en bout sur le vrai
+  Control Center avec une page simulée). **[éprouvé]** 2026-11-30 sur un vrai Control Center (port 18884, mode
+  assistant) et une page headless (Chrome, fausse caméra, faux MediaPipe à main scriptée), un lecteur SSE branché :
+  `activate` → `ok {"lifecycle": "active", "target": "symphonia"}` (interrupteur allumé au passage), `sleep` →
+  `ok {"lifecycle": "sleep", "target": "symphonia"}`.
 - **[éprouvé]** 2026-11-27 contre un vrai Displayer (port 18781) et un vrai Core en mode assistant (port 18782),
   mémoire semée par l'API de Jarvis (`POST /v1/memory/candidates` puis décision `accept`) : enregistrement
   `capabilities: ["memory_search"]`, action reçue puis soldée `ok` en 5 ms, le PA (modèle scripté côté serveur,
@@ -750,7 +779,8 @@ refusés. Côté serveur, les lignes `maestro action issued` / `settled` (contra
 - **Requis** : mode explicite ; refus typés ; aucune réponse locale en mode assistant ; écho de session vérifié ;
   état publié au § 8 ; reprise automatique ; secrets hors de tout enregistrement.
 - **Défaut** : mode local ; bail 60 s, attente 25 s, sondage du tour immédiat puis toutes les 1 s, délai du tour 600 s, manifeste = la liste blanche
-  (`memory_search` quand Core a une mémoire, sinon vide), marge d'échéance d'une action 1 s.
+  (`memory_search` quand Core a une mémoire, `barehands` quand les modèles MediaPipe sont installés, sinon vide), marge
+  d'échéance d'une action 1 s.
 - **Interdit** : basculer de cerveau sur une panne ; rejouer un tour en local ; un identifiant en argument de
   commande ; suivre une redirection de rachat ; envoyer un jeton à une autre origine que celle configurée ; une jarre
   de cookies implicite ; un canal entrant sur la machine de la personne ; une capacité générique ; relayer un nom

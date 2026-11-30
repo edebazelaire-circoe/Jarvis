@@ -84,8 +84,14 @@ repère commenté dans `control_center.html`, substitué côté serveur par
 → …_BAREHANDS_CALIBRATION_JS__
 → …_BAREHANDS_RECORDER_JS__
 → …_BAREHANDS_JS__ → …_BAREHANDS_HUD_JS__
-→ …_BAREHANDS_COMMANDS_JS__ → …_SCENE_PAGE_JS__
+→ …_BAREHANDS_COMMANDS_JS__ → …_BAREHANDS_REMOTE_JS__ → …_SCENE_PAGE_JS__
 ```
+
+(`…_BAREHANDS_REMOTE_JS__` est arrivé avec la Slice 04 de
+maestro-hands-welcome-open-pages : la cible de session et le flux de la main
+vers Symphonia Desktop, § 18. Il lit `JarvisBarehands.remote` que le pointeur
+pose, donc il vient après lui ; son bloc navigateur refuse de s'installer sans
+cette surface, et cette panne n'emporte que lui.)
 
 **Huit modules de page, et une seule balise `<script>` pour tout.** La page
 servie concatène ces huit-là, les six modules de scène, la chronologie, le Test
@@ -3055,6 +3061,11 @@ n'entrera ici que quand elle aura son propre refus et son propre reçu.
 
 **Issues et codes.** Un reçu porte `outcome` (`applied` | `duplicate` |
 `refused`) et le `lifecycle` **relu après l'appel** — jamais l'état demandé.
+Les reçus de `activate` / `deactivate` portent en plus, quand la page le sait,
+`target` (`symphonia` | `control_center`) : où la main agit après la commande
+(§ 18), relu chez `JarvisBarehandsRemote.target()`. Facultatif et fermé
+(`parse_receipt` refuse un autre nom ; absent, rien n'est inventé) ; c'est ce
+que la capacité `barehands` du PA rend (`docs/symphonia-assistant-mode.md` § 10).
 Les codes de refus de la page sont une liste fermée, refusée côté serveur si
 elle s'en écarte :
 
@@ -6602,6 +6613,154 @@ Preuve : `tests/fixtures/barehands_learned_wake_proof.cjs` (la main de
 l'utilisateur reconstruite depuis une vraie main MediaPipe, rejouable contre
 n'importe quelle version des modules) et
 `tests/unit/test_barehands_learned_wake_posture.py`.
+
+## 18. La main pilote Symphonia : cible de session et flux `barehands.remote` (contrat C4)
+
+Tâche maestro-hands-welcome-open-pages, Slice 04 ; décision Humain D1 : la
+caméra reste dans la fenêtre de Maestro, **Symphonia Desktop** reçoit la
+position et les gestes de la main, dessine un curseur-main sur sa fenêtre
+principale et y rejoue clic gauche, clic droit et glisser (le lecteur et le
+rejeu sont la Slice 06, côté Symphonia `desktop/`). Fixtures partagées,
+identiques à l'octet dans les deux dépôts : `tests/fixtures/barehands_remote/*.json`.
+
+**Invariant de confiance (H5).** Le flux est la main de la personne, et rien
+d'autre. Seule la page du Control Center écrit des images ; aucune route du
+cerveau, du MCP `jarvis-barehands`, d'un agent ou du PA n'en écrit — le PA peut
+activer ou mettre en veille Bare Hands (capacité `barehands`), jamais produire
+un clic. Tenu deux fois : la route d'écriture exige ce que seul un navigateur
+sur la page envoie (une `Origin` de la page, `Sec-Fetch-Site: same-origin`, en
+plus du garde d'origine commun) — le cerveau, Core et le serveur MCP appellent
+sans `Origin` et sont refusés `barehands_remote_writer_refused` (403) ; et un
+test statique interdit à tout module Python autre que la route de nommer la
+route d'écriture (`test_barehands_remote.py`).
+
+### La cible de session
+
+`control_center` (la main pilote cette page, comme avant) ou `symphonia` (la
+main pilote la fenêtre principale de Symphonia Desktop). **Jamais un réglage
+stocké** : une mémoire de page (`control_center_barehands_remote.js`), aucun
+schéma de réglages ne bouge.
+
+| Situation | Cible | `reason` |
+|---|---|---|
+| aucun lecteur du flux (`remote_consumer: false`) | `control_center` | `no_consumer` |
+| un lecteur, pas de choix | `symphonia` | `default` |
+| un lecteur, choix de la personne | son choix | `chosen` |
+| un parcours ouvert (calibration, test : `openFlow()`) | `control_center` | `flow` |
+
+Le choix se fait dans le contrôle **« La main pilote : Symphonia / Maestro »**,
+montré seulement quand un lecteur est connecté et que Bare Hands tourne (ou
+démarre) : un groupe de deux boutons (`aria-pressed`) en haut au centre, sous
+la rangée du lanceur à 700 px et moins, rang 32 du registre des couches
+(`docs/control-center-shell.md`). Pendant un parcours, les deux boutons sont
+`aria-disabled` et une note dit pourquoi (« Pendant le test, la main pilote
+Maestro ») ; le parcours fermé, la cible revient d'elle-même. Chaque changement
+de cible se journalise avec sa raison (`barehands.remote_target`, chemin normal
+compris).
+
+**Cible `symphonia` : la couche DOM de la page est coupée.** Le contrôleur ne
+parle plus à `createInteraction` mais à l'interaction **routée**
+(`Core.createInteractionRoute`) : coupée, elle ne transmet ni survol (donc
+aucun `elementFromPoint`), ni résolution de cible, ni capture, ni clic, ni
+événement synthétique ; couper vide la couche DOM une fois (ce qui était tenu
+est annulé, jamais relâché). Le suivi, le pincement et l'intention de pointer,
+eux, tournent comme avant : ce n'est pas la main qui s'arrête, c'est la page qui
+cesse d'en être la cible. La surimpression (le jeton) et le son du pincement
+restent : ils sont le retour de la caméra, dans la fenêtre de Maestro. Surface :
+`JarvisBarehands.remote` = `route(cut)`, `frames(fn)` (le lecteur des images
+d'interaction), `status(fn)` (le lecteur du bloc `barehands` de `/api/status`).
+
+### Une image
+
+```
+{schema:"barehands.remote", schema_version:1, epoch, seq, at, lifecycle, target, hands[], events[]}
+```
+
+- `epoch` (neuve à chaque démarrage du Control Center, `bhr_` + 12 hexa),
+  `seq` (strictement croissant dans l'époque), `at` (ms Unix de publication)
+  sont posés par **le serveur**, jamais par la page.
+- `lifecycle` ∈ `off | starting | sleep | active | error` ; `target` ∈
+  `symphonia | control_center`.
+- `hands[]` (au plus 2) : `{slot, shown, x, y, pressed, secondary_pressed,
+  progress}`. `x`, `y` ∈ [0, 1] : le **point visé** (le jeton : l'index, ou
+  l'ancre reportée pendant un pincement — jamais la paume) divisé par la taille
+  de la fenêtre. Le jeton est en pixels d'une fenêtre qui *est* le cadre de
+  travail de la main (après miroir et marge, `toScreen`) : la même main donne la
+  même image quelle que soit la taille de la fenêtre de Maestro (testé à
+  640 × 360, 1280 × 720 et 1920 × 1080). Quatre décimales. `shown` = l'intention
+  de pointer (décision 46) ; `pressed` / `secondary_pressed` = contact tenu par
+  le moteur d'intention sur chaque canal ; `progress` = l'avancée du pincement
+  primaire.
+- `events[]` (au plus 16) : `{phase: down|move|up|cancel, channel:
+  primary|secondary, slot, x, y, intent: undecided|click|drag, t}` — les
+  événements du moteur de pincement (§ 5), `approach` exclu, `t` en ms Unix
+  (`performance.timeOrigin` + l'horloge du moteur). Le point d'un événement est
+  le point visé de sa main (le même que `hands[]`) : le curseur et ce qu'il
+  tient ne se décollent pas. **Règle d'appariement** : un `move`, un `up` ou un
+  `cancel` ne part que si son `down` est parti (fenêtre de taille nulle, cible
+  ou cycle de vie changés entre-temps : rien) — Desktop ne voit jamais un
+  relâchement sans appui. Un `cancel` porte le dernier point visé de sa main.
+
+### Publication (page → serveur)
+
+`POST /api/barehands/remote/frames`, corps `{"frames": [...]}` (1 à 60 images,
+validées tout ou rien par `jarvis/domain/barehands_remote.py` : une image fausse
+refuse le lot, `barehands_remote_frame_invalid` / `…_batch_invalid` /
+`…_batch_too_large`). Réponse `{ok, accepted, epoch, seq, remote_consumer}` :
+la page apprend ainsi le lecteur sans attendre le battement.
+
+- **Au plus 60 images par seconde**, fenêtre glissante à l'envoi : au-delà, une
+  image au même état se fond dans la dernière en attente (mains remplacées,
+  événements ajoutés — jamais un appui perdu). Un lot n'emporte jamais plus que
+  la place qui reste. Une requête à la fois ; les images sans événement
+  attendent le lot (50 ms), un appui, un relâchement ou un changement d'état
+  part tout de suite.
+- Les images de la main ne partent que si un lecteur écoute. Les **images
+  d'état** (cycle de vie, cible) partent toujours, pour que la dernière image
+  du serveur dise l'état courant — sauf d'une page où Bare Hands n'a jamais
+  tourné : deux pages du même Control Center peuvent être ouvertes, et les
+  « off » d'un onglet oublié se mêleraient au flux de la page dont la main
+  pilote (constaté pendant l'essai réel de la Slice).
+- File bornée (60 images ; les plus anciennes sans événement partent les
+  premières) ; panne de transport : recul 250 ms → 5 s, la file est gardée ;
+  lot refusé (4xx) : jamais renvoyé, la cause du serveur journalisée en
+  `error` (donc dans Error Logs par `/api/barehands/failures`).
+
+### Lecture (Desktop → serveur)
+
+`GET /api/barehands/remote/stream`, `text/event-stream` : la dernière image à
+la connexion (l'état courant), puis chaque image neuve, une par `data:` (une
+ligne JSON compacte, ≤ 8 KiB ; au plus 477 octets mesurés sur 880 images
+réelles, une main et un événement), `: keepalive` toutes les 5 s sans image. Boucle locale sans
+`Origin`, comme `GET /api/maestro/activity` (`READ_GUARDED_ROUTES` : Host et
+Origin de boucle locale, jamais `cross-site`). Un lecteur lent ne retient
+personne : il relit un anneau de 240 images depuis son dernier `seq`, et s'il
+est tombé derrière, il saute à la plus ancienne gardée. Le nombre de lecteurs
+est publié dans `/api/status` (`barehands.remote_consumer`). L'arrêt du
+Control Center ferme chaque flux. Journal (`barehands.remote.*`) :
+`reader_connected` / `reader_disconnected` (`readers`, `sent`, `reason`,
+`duration_ms`), `first_frame` (une fois par époque), `frames_refused` (le
+premier refus puis un sur 200).
+
+Les règles de rejeu (clic gauche au point du `down`, clic droit au `up`
+secondaire, glisser, relâcher tout bouton tenu quand le flux s'arrête, que la
+cible quitte `symphonia` ou que le cycle de vie quitte `active`) appartiennent
+au lecteur : contrat C4, Slice 06.
+
+**Un démarrage en vol se partage.** `controller.enable()` rend le démarrage en
+cours à qui le demande pendant `starting` (la promesse est posée avant que le
+démarrage ne publie quoi que ce soit), et `activate()` réveille dès qu'il a
+tenu : la capacité `barehands` du PA allume l'interrupteur maître puis demande
+`activate`, et la page voit souvent les deux pendant le même démarrage.
+
+Code : `jarvis/runtime/control_center_barehands_remote.js` (cible, images,
+publication, contrôle), `Core.createInteractionRoute`
+(`control_center_barehands.js`), `jarvis/domain/barehands_remote.py`
+(vocabulaire, validation, enveloppe), `jarvis/runtime/barehands_remote.py`
+(époque, anneau, SSE, lecteurs). Tests : `tests/unit/test_barehands_remote.py`,
+`tests/unit/test_barehands_remote_js.py` (le vrai contrôleur devant une main
+synthétique : clic gauche, clic droit, glisser, page jamais touchée en cible
+`symphonia`).
 
 ## Ce qui est implémenté, et ce qui ne l'est pas
 

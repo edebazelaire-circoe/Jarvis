@@ -24,6 +24,8 @@ from __future__ import annotations
 
 import re
 
+from jarvis.domain.barehands_remote import TARGETS as REMOTE_TARGETS
+
 #: Les cinq commandes de la Slice 12, dans l'ordre du contrat.
 #:
 #: `deactivate` rend la veille (`sleep`), **pas** `off` : `off` est
@@ -268,15 +270,22 @@ def parse_request(raw: object) -> str:
 def parse_receipt(raw: object) -> dict[str, object]:
     """Le corps de `POST /api/barehands/commands/<id>` → le reçu validé.
 
-    Rend `{outcome, lifecycle, code|None, reason|None}`. Le code d'un refus est
+    Rend `{outcome, lifecycle, code|None, reason|None}`, plus `target` quand la
+    page l'a dit. Le code d'un refus est
     pris dans `PAGE_CODES` et nulle part ailleurs ; un refus sans code est
     refusé, parce qu'un refus muet remonterait au cerveau comme un échec sans
     cause et se lirait, dans la trace, comme une panne de transport.
+
+    `target` (facultatif, contrat C4 de maestro-hands-welcome-open-pages) : où
+    la main agit après la commande — `symphonia` (Symphonia Desktop lit le flux
+    de la main) ou `control_center` (la page de Maestro). C'est ce que la
+    capacité `barehands` du PA rend (`{lifecycle, target}`) ; un nom hors de
+    `TARGETS` est refusé comme le reste, absent il n'est pas inventé.
     """
 
     if not isinstance(raw, dict):
         raise BarehandsCommandError(BAD_RECEIPT, "le reçu doit être un objet JSON", 400)
-    unknown = set(raw) - {"outcome", "lifecycle", "code", "reason"}
+    unknown = set(raw) - {"outcome", "lifecycle", "code", "reason", "target"}
     if unknown:
         raise BarehandsCommandError(BAD_RECEIPT, "champ inconnu : " + ", ".join(sorted(unknown)), 400)
     outcome = raw.get("outcome")
@@ -294,12 +303,17 @@ def parse_receipt(raw: object) -> dict[str, object]:
     reason = raw.get("reason")
     if reason is not None and not isinstance(reason, str):
         raise BarehandsCommandError(BAD_RECEIPT, "reason doit être une chaîne", 400)
-    return {
+    receipt: dict[str, object] = {
         "outcome": outcome,
         "lifecycle": lifecycle,
         "code": code,
         "reason": reason[:MAX_REASON_CHARS] if isinstance(reason, str) else None,
     }
+    if "target" in raw:
+        if raw["target"] not in REMOTE_TARGETS:
+            raise BarehandsCommandError(BAD_RECEIPT, "target doit être " + ", ".join(REMOTE_TARGETS), 400)
+        receipt["target"] = raw["target"]
+    return receipt
 
 
 def short_id(command_id: str) -> str:
