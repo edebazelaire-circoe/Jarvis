@@ -1031,3 +1031,105 @@ async def test_run_core_v2_starts_the_connection_after_core_and_publishes_its_st
     assert await app._run_core_v2() == 0
     assert servers[2]["assistant_mode"].is_symphonia and servers[2]["assistant_mode"].symphonia_origin == \
         "http://127.0.0.1:8000"
+
+
+# ---------------------------------------------------------------------- accueil de lancement (§ 5.9, Slice 03 mhw)
+
+LAUNCH = "jvl_5c2e8a1f9b3d4e70"
+GREETING = "Bonsoir ! Ravi de vous retrouver. Que puis-je faire pour vous ?"
+
+
+def a_greeting(launch_id: str = LAUNCH) -> BrainTurnInput:
+    """Le tour que Core ouvre pour l'accueil (`core/assistant_welcome.py`) : `source = system`, corrélation d'accueil."""
+
+    return BrainTurnInput(conversation_id="conv-1", text="[consigne interne : jamais transmise]",
+                          correlation_id=f"greeting:{launch_id}", source=BrainTurnSource.SYSTEM)
+
+
+async def test_the_launch_greeting_is_sent_as_kind_greeting_and_its_answer_is_spoken(symphonia, tmp_path):
+    backend, journal = backend_for(symphonia, tmp_path)
+    try:
+        status = await connected(backend)
+        sink = RecordingSink()
+        result = await backend.run_turn(a_greeting(), STATE, sink)
+    finally:
+        await backend.close()
+
+    # Le corps est exactement la fixture C2 (à la session près) : message vide, jamais le texte interne de Core.
+    [sent] = dispatches(symphonia)
+    assert sent["body"] == {"kind": "greeting", "message": "", "client_request_id": f"jarvis:greeting:{LAUNCH}",
+                            "maestro_session_id": status["session_id"]}
+    assert "consigne" not in json.dumps(symphonia.requests)
+    assert symphonia.greetings[0]["client_request_id"] == f"jarvis:greeting:{LAUNCH}"
+    # La réponse du PA est une réponse ordinaire : dite (SPEECH) et retenue (COMPLETED -> bulle du Chat dans Core).
+    assert result.status is BrainRunStatus.COMPLETED and result.public_summary == GREETING
+    assert sink.kinds() == ["accepted", "completed", "speech"]
+    assert sink.events[0].public_summary == "Accueil demandé à Alfred."
+    assert sink.events[2].speech.text == GREETING and sink.events[2].speech.kind is SpeechKind.RESULT
+    assert journal.of("greeting_dispatched")[0]["launch_id"] == LAUNCH
+    assert journal.of("greeting_completed")[0]["answer_chars"] == len(GREETING)
+    assert journal.of("system_turn_dropped") == []
+
+
+async def test_a_second_greeting_on_the_same_maestro_session_is_refused_silently(symphonia, tmp_path):
+    """Une autre clé d'accueil sur une session déjà accueillie : `409 maestro_greeting_already_sent`, rien n'est dit."""
+
+    backend, journal = backend_for(symphonia, tmp_path)
+    try:
+        await connected(backend)
+        await backend.run_turn(a_greeting(), STATE, RecordingSink())
+        replay = RecordingSink()
+        replayed = await backend.run_turn(a_greeting(), STATE, replay)  # même clé : le même tour, rejoué
+        other = RecordingSink()
+        refused = await backend.run_turn(a_greeting("jvl_0000000000000001"), STATE, other)
+        state = backend.connection.state
+    finally:
+        await backend.close()
+
+    assert replayed.status is BrainRunStatus.COMPLETED and journal.of("greeting_dispatched")[1]["replayed"] is True
+    assert len(symphonia.greetings) == 1
+    assert refused.status is BrainRunStatus.FAILED and refused.error == "symphonia_turn_refused"
+    assert other.kinds() == ["accepted", "failed"] and all(event.speech is None for event in other.events)
+    assert other.events[1].public_summary == ""
+    [failed] = [row for row in journal.rows if row[0] == "core.brain.symphonia.greeting_failed"]
+    assert failed[1] == "info" and failed[3]["code"] == "maestro_greeting_already_sent"
+    assert state is ConnectionState.READY  # un refus propre au tour ne dégrade pas la connexion
+
+
+async def test_a_server_that_refuses_the_greeting_kind_costs_only_the_greeting(symphonia, tmp_path):
+    """Un Symphonia d'avant C2 refuse le champ : l'accueil n'est pas dit, la connexion reste prête, le tour suivant sert."""
+
+    backend, journal = backend_for(symphonia, tmp_path)
+    try:
+        await connected(backend)
+        symphonia.dispatch_refusals.append((400, "invalid_request"))
+        sink = RecordingSink()
+        result = await backend.run_turn(a_greeting(), STATE, sink)
+        following = await backend.run_turn(a_turn(), STATE, RecordingSink())
+    finally:
+        await backend.close()
+
+    assert result.status is BrainRunStatus.FAILED and sink.kinds() == ["accepted", "failed"]
+    [failed] = [row for row in journal.rows if row[0] == "core.brain.symphonia.greeting_failed"]
+    assert failed[1] == "warning" and failed[3]["code"] == "invalid_request"
+    assert following.status is BrainRunStatus.COMPLETED and following.public_summary == ANSWER
+
+
+async def test_a_greeting_while_symphonia_is_unreachable_says_nothing_and_sends_nothing(tmp_path):
+    config = resolve_assistant_mode(environ={ASSISTANT_MODE_ENV: "symphonia",
+                                             SYMPHONIA_URL_ENV: f"http://127.0.0.1:{free_port()}"})
+    backend = SymphoniaPersonalAssistantBrainBackend(
+        config=config, runtime_root=tmp_path, environ={LOGIN_LINK_ENV: "t" * 32}, timings=TIMINGS, jitter=lambda: 0.0)
+    journal = Journal()
+    backend.attach_diagnostics(journal)
+    try:
+        await backend.start_connection()
+        await until(lambda: backend.connection.state is ConnectionState.DEGRADED)
+        sink = RecordingSink()
+        result = await backend.run_turn(a_greeting(), STATE, sink)
+    finally:
+        await backend.close()
+
+    assert result.status is BrainRunStatus.FAILED and result.error == "symphonia_unreachable"
+    assert sink.kinds() == ["failed"] and sink.events[0].speech is None and sink.events[0].public_summary == ""
+    assert journal.of("greeting_failed")[0]["code"] == "symphonia_unreachable"

@@ -237,7 +237,25 @@ aucune jarre de cookies, pas d'`Origin`, `X-Maestro-Protocol: 1`), redirections 
    d'un travail de fond, rappel d'agenda) **n'est pas transmis** en V1 : son texte est une consigne interne de Jarvis,
    jamais une parole de la personne, et il s'écrirait comme un message de la personne dans la conversation Home du PA.
    Le tour se solde `COMPLETED` sans parole, trace `info` `core.brain.symphonia.system_turn_dropped`. Conséquence : en
-   mode assistant, ni les rappels d'agenda proactifs ni les réveils de travail de fond locaux ne parlent.
+   mode assistant, ni les rappels d'agenda proactifs ni les réveils de travail de fond locaux ne parlent. **Seule
+   exception** : l'accueil de lancement (point 9).
+9. **[construit] [éprouvé en test] Le tour d'accueil** (tâche maestro-hands-welcome-open-pages, Slice 03, contrat C2 ;
+   ouverture côté Voix et Core : § 9.5). Un tour `source = system` dont la corrélation est `greeting:<launch_id>`
+   (`greeting_launch_id`, forme exacte `jvl_` + 16 hexadécimaux) part au PA par la **même** route de tour, avec le
+   champ additif `kind: "greeting"`, un message **vide** et la clé `jarvis:greeting:<launch_id>`
+   (`TurnDispatch.for_greeting` ; fixture partagée `turn_dispatch_greeting_request.json`, aller-retour à l'octet) : le
+   texte interne du tour de Core n'est jamais transmis, c'est Symphonia qui donne au PA la consigne d'accueil. Sans
+   `kind`, un tour reste exactement celui d'avant (la fixture `turn_dispatch_request.json` ne gagne aucun champ).
+   Sondage, rejeu, ré-enregistrement, arrêt : ceux d'un tour ordinaire. `ACCEPTED` « Accueil demandé à <nom du PA>. »,
+   puis `COMPLETED` + `SPEECH` de la réponse du PA : **dite** si une séance vocale écoute, **écrite** au Chat comme
+   une bulle du PA ; jamais de bulle de la personne (un tour système n'est pas un `user.transcript.accepted`,
+   `docs/chat.md` › *Projection*). Accueil non abouti (pas prêt, refus du serveur, échec du PA) : **rien n'est dit ni
+   écrit** — personne n'a rien demandé, une phrase d'erreur à l'ouverture serait du bruit — mais un `FAILED` sans
+   texte (Core ne prononce rien sans texte rédigé) et une ligne `greeting_failed` avec le code : `warning`, ou `info`
+   pour `409 maestro_greeting_already_sent` (Symphonia a déjà accueilli cette Maestro Session : un fait). Un refus de
+   genre (`400` d'un serveur d'avant C2) ne dégrade pas la connexion. Tests :
+   `test_symphonia_assistant_contract.py` (fixture, refus `greeting_message_not_empty`, `turn_kind_unknown`),
+   `test_symphonia_brain_backend.py` (`…greeting…`), faux serveur (`greeting_script`, `greetings`, refus C2).
 
 Les marqueurs propres à l'agent du Control Center (`[pas-pour-moi]`, reformulations retirées / redites) ne
 s'appliquent pas : le PA ne les connaît pas.
@@ -590,9 +608,12 @@ Le chemin normal est journalisé en `info`. Jamais un jeton, un cookie, un lien,
 (`answer_chars`), `turn_failed_remote` (`code` du serveur et son message, borné), `turn_failed` (`error_class`,
 `code`), `turn_cancelled`, `turn_stop_requested` (`outcome`), `turn_stop_failed`, `uncertain_dropped`,
 `attachments_dropped`, `system_turn_dropped`, `status_invalid`, `pa_changed` (Slice 06 : `previous_agent_id`,
-`agent_id`). Le composition root écrit aussi `brain.backend` « Cerveau relié à l'Assistant personnel de Symphonia »
-(`url` : l'origine) ; le serveur de Core écrit `core.back_brain.assistant_mode_refused` (`warning`, code,
-`conversation_id`) quand il refuse une tâche Back Brain (§ 3).
+`agent_id`), et pour l'accueil de lancement (§ 5.9) `greeting_dispatched` (`launch_id`, `turn_id`, `replayed`),
+`greeting_completed` (`answer_chars`), `greeting_failed` (`error_class`, `code` ; `info` pour
+`maestro_greeting_already_sent`, sinon `warning`). Le composition root écrit aussi `brain.backend` « Cerveau relié à
+l'Assistant personnel de Symphonia » (`url` : l'origine) ; le serveur de Core écrit
+`core.back_brain.assistant_mode_refused` (`warning`, code, `conversation_id`) quand il refuse une tâche Back Brain
+(§ 3).
 
 **[construit, Slice 04]** Capacités locales (`core.brain.symphonia.action.*`, identifiants et codes seulement, jamais un
 argument ni un résultat) : `action.manifest` (`capabilities` : les noms annoncés), `action.capabilities_refused`

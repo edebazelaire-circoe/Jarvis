@@ -43,6 +43,7 @@ CLOSED_ROUND_TRIPS = [
     ("action_result_ok.json", sa.ActionResult),
     ("action_result_denied.json", sa.ActionResult),
     ("turn_dispatch_request.json", sa.TurnDispatch),
+    ("turn_dispatch_greeting_request.json", sa.TurnDispatch),
     ("turn_stop_request.json", sa.TurnStop),
     ("assistant_status_local.json", sa.AssistantConnectionStatus),
     ("assistant_status_ready.json", sa.AssistantConnectionStatus),
@@ -374,3 +375,64 @@ def test_client_request_id_is_namespaced_and_bounded() -> None:
         sa.client_request_id("")
     with pytest.raises(sa.WireError):
         sa.client_request_id("x" * 300)
+
+
+# ---------------------------------------------------------------------- accueil de lancement (C2, Slice 03 mhw)
+
+
+def test_the_greeting_fixture_round_trips_byte_for_byte_and_is_what_jarvis_builds() -> None:
+    """C2 : la fixture partagée avec Symphonia (écrite par S0, jamais modifiée ici) ressort à l'octet près."""
+
+    raw = (FIXTURES / "turn_dispatch_greeting_request.json").read_text(encoding="utf-8")
+    payload = json.loads(raw)
+    dispatch = sa.TurnDispatch.from_payload(payload)
+    assert json.dumps(dispatch.to_payload(), ensure_ascii=False, indent=2) + "\n" == raw
+    assert list(dispatch.to_payload()) == ["kind", "message", "client_request_id", "maestro_session_id"]
+    assert dispatch.is_greeting and dispatch.message == ""
+    built = sa.TurnDispatch.for_greeting("jvl_5c2e8a1f9b3d4e70", payload["maestro_session_id"])
+    assert built == dispatch and built.to_payload() == payload
+    # Le tour d'avant ne gagne aucun champ : la fixture sans `kind` reste à l'octet.
+    plain = (FIXTURES / "turn_dispatch_request.json").read_text(encoding="utf-8")
+    assert json.dumps(sa.TurnDispatch.from_payload(json.loads(plain)).to_payload(), ensure_ascii=False,
+                      indent=2) + "\n" == plain
+    explicit = {"kind": "message", **load("turn_dispatch_request.json")}
+    assert sa.TurnDispatch.from_payload(explicit).to_payload() == explicit
+
+
+GREETING_REFUSALS = [
+    ("greeting with words", {"message": "Bonjour"}, "greeting_message_not_empty"),
+    ("unknown kind", {"kind": "farewell"}, "turn_kind_unknown"),
+    ("greeting without the launch key", {"client_request_id": "jarvis:corr-1"}, "maestro_wire_invalid"),
+    ("greeting with a malformed launch id", {"client_request_id": "jarvis:greeting:jvl_XYZ"}, "maestro_wire_invalid"),
+    ("message kind without words", {"kind": "message", "message": " "}, "maestro_wire_invalid"),
+    ("greeting without a Maestro session", {"maestro_session_id": KeyError}, "maestro_wire_invalid"),
+]
+
+
+@pytest.mark.parametrize(("label", "changes", "code"), GREETING_REFUSALS, ids=[row[0] for row in GREETING_REFUSALS])
+def test_malformed_greetings_are_refused_with_a_code(label: str, changes: dict, code: str) -> None:
+    del label
+    payload = load("turn_dispatch_greeting_request.json")
+    for key, value in changes.items():
+        if value is KeyError:
+            del payload[key]
+        else:
+            payload[key] = value
+    with pytest.raises(sa.WireError) as refused:
+        sa.TurnDispatch.from_payload(payload)
+    assert refused.value.code == code
+
+
+def test_launch_ids_and_greeting_correlations() -> None:
+    launch_id = sa.new_launch_id()
+    assert sa.parse_launch_id(launch_id) == launch_id and launch_id.startswith("jvl_") and len(launch_id) == 20
+    assert sa.new_launch_id() != launch_id
+    correlation = sa.greeting_correlation_id(launch_id)
+    assert correlation == f"greeting:{launch_id}" and sa.greeting_launch_id(correlation) == launch_id
+    assert sa.client_request_id(correlation) == f"jarvis:greeting:{launch_id}"
+    for other in ("corr-1", "chat:3f0d", "greeting:", "greeting:jvl_5C2E8A1F9B3D4E70", f"greeting:{launch_id}x", None):
+        assert sa.greeting_launch_id(other) is None
+    for bad in ("", "jvl_123", "jvi_5c2e8a1f9b3d4e70", " jvl_5c2e8a1f9b3d4e70", 7):
+        with pytest.raises(sa.WireError) as refused:
+            sa.parse_launch_id(bad)
+        assert refused.value.code == "launch_id_invalid" and "jvl_5c2e" not in str(refused.value)
