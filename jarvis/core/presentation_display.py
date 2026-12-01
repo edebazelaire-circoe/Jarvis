@@ -174,6 +174,10 @@ ALLOWED_IMPORT_CLOSURE: frozenset[str] = frozenset(
         "jarvis.core.presentation_display",
         "jarvis.domain",
         "jarvis.domain._checks",
+        # Domaine pur (re, unicodedata) : les noms d'adresse « Jarvis » / « Maestro »,
+        # lus par `presentation_addressed_turn` et `reflex_policy` (tâche
+        # maestro-hands-welcome-open-pages, Slice 03b, décision D8).
+        "jarvis.domain.address_name",
         "jarvis.domain.back_brain",
         "jarvis.domain.brain_context",
         "jarvis.domain.chat_projection",
