@@ -9795,7 +9795,11 @@ try{
      serveur : elle ne change qu'avec le mode du processus ou l'installation des modèles, donc au chargement suivant. */
   const OFFER=Core.pageOffer((root=>root&&typeof root.getAttribute==='function'
     ?root.getAttribute('data-barehands-surface'):null)(document.documentElement));
-  console.info('[barehands] barehands.page_surface '+JSON.stringify({surface:OFFER.surface,code:OFFER.code}));
+  /* Le serveur trace déjà sa décision (`barehands.page_surface`, trace.jsonl) ; la page ne la redit que lorsqu'elle
+     change quelque chose (édition produit ou indisponible). Une page sans marquage (mode local, bancs Node dont la
+     sortie standard est le canal du résultat) reste muette, comme avant la Slice 04b. */
+  if(OFFER.surface!==Core.PAGE_SURFACE.DEVELOPER)
+    console.info('[barehands] barehands.page_surface '+JSON.stringify({surface:OFFER.surface,code:OFFER.code}));
   /* Sections du registre des Réglages (Slice 06) à la place de l'ancien injecteur d'onglet : aucun contrôle ici
      n'allume ni n'éteint Bare Hands (le cycle de vie reste dans la roue). */
   function installSettingsSections(){
