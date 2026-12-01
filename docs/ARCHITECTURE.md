@@ -1140,6 +1140,14 @@ existing `ConservativeAddressingClassifier` and the Decision 44 rule: `addressed
 brain turn + `on_addressed` (useful activity) + reflex request; `uncertain` →
 brain turn marked uncertain, `on_ambient` only (no useful activity, no reflex).
 
+**Name rule (Human decision D8, 2026-12-01).** A spoken product name addresses the
+sentence: `jarvis` or `maestro`, casefolded and accent-folded
+(`jarvis/domain/address_name.py`, the one source read by the classifier, its sleep
+commands, the echo filter, the PRESENTATION vocative, the cue follower and the reflex
+policy). Without a name and outside the engagement window a sentence stays
+`uncertain`; in assistant mode such a turn is set aside unread and shown in the Chat
+(`brain.turn.set_aside`, [symphonia-assistant-mode.md](symphonia-assistant-mode.md) § 5.6).
+
 **Useful activity.** `UsefulActivityTracker` is only reset by addressed owner
 transcripts, JARVIS's own speech and brain activity, as before. Non-owner speech
 produces no provider event, hence no reset, no acknowledgement, no reflex, no

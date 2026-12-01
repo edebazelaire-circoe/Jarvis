@@ -39,6 +39,7 @@ from jarvis.domain.v2 import (
     SpeechProvenance,
     SpeechRequest,
     TurnKind,
+    TurnSetAside,
     utc_now,
 )
 from jarvis.core.brain_context import BrainContextBuilder
@@ -99,6 +100,10 @@ BRAIN_TURN_UNPROMOTED_KIND = "core.brain.turn_unpromoted"
 # Canaux de diagnostic (Décision 27 : l'observabilité passe par un
 # `DiagnosticSink`, que le composition root branche sur `RuntimeJournal`).
 BRAIN_TURN_FAILED_KIND = "core.brain.turn_failed"
+#: Décision Humain D8 : le backend a mis un tour incertain de côté sans le lire
+#: (`TurnSetAside`). Consigné `brain.turn.set_aside` pour que le Chat montre la
+#: phrase ; jamais dit. Identifiants et code seulement, jamais les mots.
+BRAIN_TURN_SET_ASIDE_KIND = "core.brain.turn_set_aside"
 BRAIN_TURN_CANCELLED_KIND = "core.brain.turn_cancelled"
 #: L'utilisateur a repris la parole pendant que le cerveau réfléchissait, et la
 #: surface a demandé l'abandon de la réponse en vol (barge-in en réflexion).
@@ -2204,6 +2209,10 @@ class BrainOrchestrator:
                 data={"conversation_id": turn.conversation_id, "correlation_id": turn.correlation_id},
             )
             return
+        if result.set_aside is not None and self._record_set_aside(turn, result.set_aside):
+            # Personne n'a lu la phrase : rien à juger, rien à retenir, aucune
+            # parole. La remise éventuelle est rendue par le `finally` du tour.
+            return
 
         # Tour réussi : verdict sur ce qui lui a été remis (Décision 48). Rien
         # de la vérité n'est touché ici : ni outcome, ni fait, ni travail.
@@ -2228,6 +2237,38 @@ class BrainOrchestrator:
                 return
             state = self._revise(turn.conversation_id, known_public_facts=facts + (summary,))
         await self._publish(BRAIN_STATE_UPDATED, state.to_public_payload(), turn.conversation_id, turn.correlation_id)
+
+    def _record_set_aside(self, turn: BrainTurnInput, reason: TurnSetAside) -> bool:
+        """`brain.turn.set_aside` pour un tour incertain que le backend n'a pas lu (décision D8).
+
+        Le Chat montre alors la phrase entendue (contenu de son
+        `user.transcript.accepted`) avec un avis discret, au lieu de rien.
+        Seul un tour `uncertain` peut être mis de côté : sur un autre tour, la
+        demande du backend est une violation de contrat, dite en `error` et
+        ignorée (rend False : le tour se solde comme un tour ordinaire).
+        """
+
+        ids = {"conversation_id": turn.conversation_id, "correlation_id": turn.correlation_id}
+        if turn.addressing is not AddressingDecision.UNCERTAIN or turn.source is BrainTurnSource.SYSTEM:
+            self._diagnostics.emit(
+                BRAIN_BACKEND_CONTRACT_KIND,
+                "le backend a mis de côté un tour qui n'était pas d'adressage incertain",
+                level="error",
+                data={**ids, "code": "set_aside_not_uncertain", "set_aside": reason.value,
+                      "addressing": turn.addressing.value, "source": turn.source.value},
+            )
+            return False
+        event_id = self._record(ConversationEventType.BRAIN_TURN_SET_ASIDE, conversation_id=turn.conversation_id,
+                                source_ids=(turn.correlation_id,), occurred_at=utc_now(),
+                                correlation_id=turn.correlation_id, attributes={"code": reason.value},
+                                trace_ref=journal_trace(BRAIN_TURN_SET_ASIDE_KIND, "conversation_id", "correlation_id"))
+        self._diagnostics.emit(
+            BRAIN_TURN_SET_ASIDE_KIND,
+            "tour incertain mis de côté sans être lu : la phrase est montrée au Chat, jamais dite",
+            level="info",
+            data={**ids, "code": reason.value, **journal_ref(event_id)},
+        )
+        return True
 
     def _record_turn_failed(self, turn: BrainTurnInput, *, code: str, error_class: str | None, trace_kind: str) -> str | None:
         """`brain.turn.failed`: allowlisted `code`/`error_class` only, never the raw error text."""

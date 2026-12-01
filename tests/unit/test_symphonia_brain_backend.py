@@ -58,6 +58,7 @@ from jarvis.domain.v2 import (
     BrainTurnSource,
     BrainWorkingState,
     SpeechKind,
+    TurnSetAside,
 )
 from jarvis.ports.v2 import BrainBackend
 from tests.fakes.fake_symphonia import FakeSymphonia, TurnScript
@@ -591,9 +592,13 @@ async def test_uncertain_and_system_turns_are_not_forwarded_and_attachments_are_
         await backend.close()
 
     assert quiet.status is BrainRunStatus.COMPLETED and quiet.public_summary == "" and uncertain.events == []
-    assert system.status is BrainRunStatus.COMPLETED and woken.events == []
+    # Décision D8 : non transmis, mais mis de côté pour être montré (jamais dit : aucun événement, aucune parole).
+    assert quiet.set_aside is TurnSetAside.ADDRESS_UNCERTAIN
+    assert system.status is BrainRunStatus.COMPLETED and woken.events == [] and system.set_aside is None
     assert journal.of("system_turn_dropped") == [{"conversation_id": "conv-1", "correlation_id": "corr-3"}]
-    assert journal.of("uncertain_dropped") == [{"conversation_id": "conv-1", "correlation_id": "corr-1"}]
+    assert journal.of("uncertain_dropped") == [{"conversation_id": "conv-1", "correlation_id": "corr-1",
+                                                "code": "address_uncertain"}]
+    assert attached.set_aside is None
     assert attached.status is BrainRunStatus.COMPLETED
     assert [item["body"]["client_request_id"] for item in dispatches(symphonia)] == ["jarvis:corr-2"]
     assert journal.of("attachments_dropped")[0]["count"] == 1

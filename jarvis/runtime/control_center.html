@@ -567,6 +567,10 @@ html:root .panel.chat-panel{top:0;bottom:0;right:0;left:auto;width:var(--shell-c
 .chat-who{display:block;margin-bottom:3px;font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);white-space:normal}
 .chat-msg.user .chat-who{text-align:right}
 .chat-turnfail{align-self:flex-end;max-width:86%;margin-top:-4px;font-size:11.5px;line-height:1.45;color:#ff9eaa;text-align:right}
+/* Décision D8 : phrase entendue que Maestro a mise de côté sans la lire. Discrète (pointillés, texte atténué), jamais
+   coupée ; un seul avis sous la suite, à droite comme la bulle, à la place d'un échec. */
+.chat-msg.user.set-aside{background:transparent;border-style:dashed;border-color:rgba(110,231,255,.28);color:var(--muted)}
+.chat-setaside{align-self:flex-end;max-width:86%;margin-top:-4px;font-size:11.5px;line-height:1.45;color:var(--muted);text-align:right;overflow-wrap:anywhere}
 .chat-note{align-self:flex-start;display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;max-width:100%;padding:2px 2px;font-size:12px;line-height:1.45;color:var(--muted)}
 .chat-note .chat-dots{display:inline-flex;gap:3px}
 .chat-note .chat-dots i{width:5px;height:5px;border-radius:50%;background:var(--accent);opacity:.35;animation:chatDot 1.2s ease-in-out infinite}

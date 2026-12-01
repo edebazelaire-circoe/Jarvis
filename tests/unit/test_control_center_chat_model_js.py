@@ -18,7 +18,9 @@ import subprocess
 
 import pytest
 
-from jarvis.domain.chat_projection import CHAT_EVENT_TYPES, CHAT_PROJECTION, UNKNOWN_FAILURE_CODE, project_chat
+from jarvis.domain.chat_projection import (
+    CHAT_EVENT_TYPES, CHAT_PROJECTION, SET_ASIDE_STATUS, UNKNOWN_FAILURE_CODE, project_chat,
+)
 from jarvis.domain.conversation_event_query import decode_stored_event
 from jarvis.domain.conversation_events import ConversationEventType as T, encode_conversation_event
 from tests.fakes.conversation_events import make_event
@@ -94,10 +96,12 @@ def test_fixture_parity_with_python_reference(tmp_path):
 
 
 def test_constants_mirror_python(tmp_path):
-    got = run_node(tmp_path, "out({p:CM.CHAT_PROJECTION,t:CM.CHAT_EVENT_TYPES,u:CM.UNKNOWN_FAILURE_CODE,f:CM.ITEM_FIELDS});")
+    got = run_node(tmp_path, "out({p:CM.CHAT_PROJECTION,t:CM.CHAT_EVENT_TYPES,u:CM.UNKNOWN_FAILURE_CODE,f:CM.ITEM_FIELDS,"
+                             "s:CM.SET_ASIDE_STATUS});")
     assert got["p"] == CHAT_PROJECTION
     assert set(got["t"]) == {t.value for t in CHAT_EVENT_TYPES}
     assert got["u"] == UNKNOWN_FAILURE_CODE
+    assert got["s"] == SET_ASIDE_STATUS
     assert got["f"] == json.loads(FIXTURE.read_text(encoding="utf-8"))["item_fields"]
 
 
@@ -120,6 +124,20 @@ def test_uncertain_hidden_until_promoted(tmp_path):
     """, pages)
     assert got[0] == []
     assert roles(got[1]) == [["user", 1], ["brain", 3]]
+
+
+def test_set_aside_arriving_on_a_later_page_shows_the_sentence(tmp_path):
+    """Décision D8 : le `brain.turn.set_aside` arrive après que le curseur a passé la phrase ; elle apparaît alors."""
+    set_aside = make_event(T.BRAIN_TURN_SET_ASIDE, "set-aside-u", correlation_id="corr-u",
+                           attributes={"code": "address_uncertain"})
+    pages = [[row(1, user("u", "uncertain"))], [row(2, set_aside)]]
+    got = run_node(tmp_path, """
+      const m=CM.createChatModel('conv-a');const seen=[];
+      for(const page of DATA){CM.applyPage(m,{events:page});seen.push(CM.items(m))}
+      out(seen);
+    """, pages)
+    assert got[0] == []
+    assert [(i["role"], i["sequence"], i["status"], i["text"]) for i in got[1]] == [("user", 1, "set_aside", "text u")]
 
 
 def test_refused_uncertain_never_shown(tmp_path):

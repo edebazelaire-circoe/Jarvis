@@ -31,6 +31,14 @@ Symphonia ; **Jarvis** reste le nom de code du dépôt et du client (`client.nam
   qui disent de le prononcer ;
 - **hors périmètre** : le persona du cerveau local (« Tu es JARVIS… ») et les consignes que lisent ses modèles et
   sous-agents ; les versions publiées et immuables (prefabs de base `jarvis.*` v1, scénarios officiels du Test Lab).
+- **adresse** (décision Humain D8, 2026-12-01) : « Maestro » prononcé **adresse** une phrase exactement comme
+  « Jarvis », dans tous les modes — n'importe où dans la phrase (« Ouvre Work, Maestro », « hey Maestro, … »,
+  « merci Maestro ») pour le classement d'adressage de la Voix, en tête (« Maestro, … ») pour le vocatif d'une
+  séance PRESENTATION ; minuscules, majuscules et accents indifférents (« MAËSTRO »). « Maestro mute » vaut
+  « Jarvis mute ». Le mot d'éveil acoustique « Hey Jarvis » est inchangé. Une seule source :
+  `jarvis/domain/address_name.py` (`ADDRESS_NAMES`, `mentions_address_name`, `opens_with_address_name`) ; tests
+  `tests/unit/test_address_name.py`. La règle qui protège des conversations de la pièce reste : sans nom, hors de la
+  fenêtre d'engagement (30 s), une phrase est d'adressage incertain (§ 5.6).
 
 ## 1. Choisir le mode (PM-D6)
 
@@ -229,8 +237,16 @@ aucune jarre de cookies, pas d'`Origin`, `X-Maestro-Protocol: 1`), redirections 
    borné à `STOP_TIMEOUT_S` (3 s), protégé de l'annulation, puis l'annulation est relancée. Le `turn_id` garantit que
    Jarvis n'arrête jamais un tour tapé sur la page Home.
 6. Un tour `addressing = uncertain` (mode continu) **n'est pas transmis** en V1 : Symphonia n'a pas de convention
-   « pas pour moi », le PA répondrait à une phrase captée à côté. Le tour se solde `COMPLETED` sans parole et une
-   trace `info` `core.brain.symphonia.uncertain_dropped`. (Question ouverte pour une V2 : porter l'adressage.)
+   « pas pour moi », le PA répondrait à une phrase captée à côté. **[construit, décision Humain D8 du 2026-12-01]**
+   Mais il n'est plus perdu en silence : le backend le **met de côté** (`BrainTurnResult(set_aside=
+   TurnSetAside.ADDRESS_UNCERTAIN)`, `COMPLETED` sans parole ni résumé), trace `info`
+   `core.brain.symphonia.uncertain_dropped` (`code: address_uncertain`) ; Core consigne `brain.turn.set_aside`
+   (journal `core.brain.turn_set_aside`), et le Chat du Control Center **montre** la phrase entendue dans une bulle
+   discrète avec, sous la suite, un seul avis « Je n'étais pas sûr que tu me parlais — commence par « Maestro ». »
+   ([chat.md](chat.md), *Projection* et *Panel*). Jamais dit à voix haute, jamais un toast : une bulle par phrase, un
+   avis par suite. Cas d'origine (Slice 08) : « Ouvre Work, s'il te plaît. » dit plus de 30 s après la dernière parole
+   de Maestro. La personne se fait entendre en disant le nom (règle du nom, *adresse*, plus haut). Limite : le Chat
+   ne lit rien panneau fermé ; l'avis s'y trouve à l'ouverture. (Question ouverte pour une V2 : porter l'adressage.)
 7. Pièces jointes (`turn.attachments`) : non transmises en V1 ; trace `warning`
    `core.brain.symphonia.attachments_dropped`.
 8. **[construit, décision de la Slice 02 à confirmer]** Un tour que Core ouvre lui-même (`source = system` : réveil
@@ -271,7 +287,7 @@ Détails fixés par l'implémentation :
 - **Événements** : `ACCEPTED` → `COMPLETED` + `SPEECH` (genre `public_answer_kind`, celui du backend du Control
   Center : une seule phrase interrogative = `question`) ; ou `SPEECH` (`error`) → `FAILED`. Un tour refusé avant
   l'envoi (pas prêt) n'a pas d'`ACCEPTED` : rien n'a été « transmis ». Un tour `uncertain` n'émet **aucun** événement
-  et rend `COMPLETED` sans résumé.
+  et rend `COMPLETED` sans résumé, marqué `set_aside` (point 6).
 - **Refus propre au tour** : un 4xx dont le code n'est pas dans la table de `classify_refusal` (`empty_message`,
   `invalid_request`…) donne `symphonia_turn_refused` **sans** dégrader la connexion. Un refus de la table (cookie,
   accès, protocole, PA, 5xx) dégrade la connexion **et** échoue le tour avec la classe `NOT_READY_FAILURE` de sa raison.
@@ -746,7 +762,8 @@ Le chemin normal est journalisé en `info`. Jamais un jeton, un cookie, un lien,
 `session_close_failed`, `call_failed` (`operation`, `code`, `status`, `reaction`, `reason`, `attempts`,
 `exception_type`), `supervisor_failed`, `turn_dispatched` (`turn_id`, `replayed`, `session_id`), `dispatch_retry`, `turn_completed`
 (`answer_chars`), `turn_failed_remote` (`code` du serveur et son message, borné), `turn_failed` (`error_class`,
-`code`), `turn_cancelled`, `turn_stop_requested` (`outcome`), `turn_stop_failed`, `uncertain_dropped`,
+`code`), `turn_cancelled`, `turn_stop_requested` (`outcome`), `turn_stop_failed`, `uncertain_dropped` (`code` :
+`address_uncertain`),
 `attachments_dropped`, `system_turn_dropped`, `status_invalid`, `pa_changed` (Slice 06 : `previous_agent_id`,
 `agent_id`), et pour l'accueil de lancement (§ 5.9) `greeting_dispatched` (`launch_id`, `turn_id`, `replayed`),
 `greeting_completed` (`answer_chars`), `greeting_failed` (`error_class`, `code` ; `info` pour
@@ -754,6 +771,13 @@ Le chemin normal est journalisé en `info`. Jamais un jeton, un cookie, un lien,
 l'Assistant personnel de Symphonia » (`url` : l'origine) ; le serveur de Core écrit
 `core.back_brain.assistant_mode_refused` (`warning`, code, `conversation_id`) quand il refuse une tâche Back Brain
 (§ 3).
+
+**[construit, décision Humain D8] Phrase mise de côté** (§ 5.6 ; identifiants et code, jamais les mots) : backend
+`core.brain.symphonia.uncertain_dropped` (`info`, `conversation_id`, `correlation_id`, `code: address_uncertain`) ;
+Core `core.brain.turn_set_aside` (`info`, mêmes identifiants, `code`, `conversation_event_id` : joint l'événement
+`brain.turn.set_aside`), ou `core.brain.backend_contract_violation` (`error`, `code: set_aside_not_uncertain`) si un
+backend met de côté un tour qui n'était pas incertain ; page : console `[chat] chat.set_aside_shown`
+(`event_id`, `correlation_id`), une ligne par phrase montrée.
 
 **[construit, tâche maestro-hands-welcome-open-pages, Slice 03] Maestro s'ouvre actif** (§ 9.5 ; identifiants et
 codes seulement, jamais un texte) :
@@ -780,14 +804,17 @@ refusés. Côté serveur, les lignes `maestro action issued` / `settled` (contra
 ## 12. Requis, défaut, interdit
 
 - **Requis** : mode explicite ; refus typés ; aucune réponse locale en mode assistant ; écho de session vérifié ;
-  état publié au § 8 ; reprise automatique ; secrets hors de tout enregistrement.
+  état publié au § 8 ; reprise automatique ; secrets hors de tout enregistrement ; une phrase d'adressage incertain
+  non transmise est montrée au Chat, jamais perdue en silence (§ 5.6, D8) ; « Maestro » adresse comme « Jarvis »
+  (règle du nom).
 - **Défaut** : mode local ; bail 60 s, attente 25 s, sondage du tour immédiat puis toutes les 1 s, délai du tour 600 s, manifeste = la liste blanche
   (`memory_search` quand Core a une mémoire, `barehands` quand les modèles MediaPipe sont installés, sinon vide), marge
   d'échéance d'une action 1 s.
 - **Interdit** : basculer de cerveau sur une panne ; rejouer un tour en local ; un identifiant en argument de
   commande ; suivre une redirection de rachat ; envoyer un jeton à une autre origine que celle configurée ; une jarre
   de cookies implicite ; un canal entrant sur la machine de la personne ; une capacité générique ; relayer un nom
-  d'outil hors liste blanche ; accorder une confirmation locale à distance ; rejouer une action.
+  d'outil hors liste blanche ; accorder une confirmation locale à distance ; rejouer une action ; dire à voix haute
+  ou annoncer par un toast une phrase mise de côté.
 
 ## 13. Répartition
 

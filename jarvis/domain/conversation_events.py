@@ -101,6 +101,7 @@ class ConversationEventType(StrEnum):
     USER_TRANSCRIPT_ACCEPTED = "user.transcript.accepted"
     BRAIN_TURN_ACCEPTED = "brain.turn.accepted"
     BRAIN_TURN_FAILED = "brain.turn.failed"
+    BRAIN_TURN_SET_ASIDE = "brain.turn.set_aside"
     BRAIN_MESSAGE_PUBLISHED = "brain.message.published"
     BRAIN_SPEECH_REQUESTED = "brain.speech.requested"
     BRAIN_UI_INTENT_PUBLISHED = "brain.ui_intent.published"
@@ -174,6 +175,9 @@ _SPECS: dict[ConversationEventType, _Spec] = {
     # A failure's only text today is a raw error string (`core.brain.turn_failed`
     # data.error): never content, only allowlisted code/error_class attributes.
     _T.BRAIN_TURN_FAILED: _spec(_A.BRAIN, _S.INSTANT, _V.DIAGNOSTIC, ("correlation_id",), "forbidden"),
+    # Decision D8 (2026-12-01): the backend set an uncertain turn aside without reading it. The words heard are the
+    # user event's content; this one carries only the allowlisted `code` (`TurnSetAside`), never text.
+    _T.BRAIN_TURN_SET_ASIDE: _spec(_A.BRAIN, _S.INSTANT, _V.DIAGNOSTIC, ("correlation_id",), "forbidden"),
     _T.BRAIN_MESSAGE_PUBLISHED: _spec(_A.BRAIN, _S.INSTANT, _V.PUBLIC, ("correlation_id", "outcome_id"), "required"),
     _T.BRAIN_SPEECH_REQUESTED: _spec(_A.BRAIN, _S.INSTANT, _V.DIAGNOSTIC, ("correlation_id", "speech_id"), "required"),
     # Tool Brain (handoff jarvis-tool-brain-ui-orchestrator, S4): Jarvis declares a UI intent. No content, never

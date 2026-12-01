@@ -760,6 +760,10 @@
       return title?`Board · ${title}`:'Même conversation que la voix';
     }
     const FAIL_TEXT=code=>`Le Brain n’a pas pu traiter ce message (${code}).`;
+    /* Décision Humain D8 : une phrase que Maestro a mise de côté sans la lire (adressage incertain) est montrée
+       (`status` `set_aside` du modèle), jamais dite. Un seul avis sous une suite de phrases mises de côté.
+       Espaces insécables dans les guillemets : « Maestro » ne se coupe jamais en fin de ligne. */
+    const SET_ASIDE_TEXT='Je n’étais pas sûr que tu me parlais — commence par «\u00a0Maestro\u00a0».';
     const plural=(n,one,many)=>`${n} ${n>1?many:one}`;
     /* Lignes du fil, gardées par clé : un nouveau message AJOUTE un nœud, les autres
        ne bougent pas — le lecteur d'écran (`role=log`, `aria-relevant=additions`)
@@ -767,7 +771,7 @@
     const nodes=new Map();
     function bubble(item,count,names){
       const li=doc.createElement('li');
-      li.className=`chat-msg ${item.role}${item.role==='brain'&&item.status==='failed'?' failed':''}`;
+      li.className=`chat-msg ${item.role}${item.role==='brain'&&item.status==='failed'?' failed':''}${item.role==='user'&&item.status===Model.SET_ASIDE_STATUS?' set-aside':''}`;
       li.dataset.eventId=item.event_id;
       const who=doc.createElement('span');who.className='chat-who';
       /* Mode assistant Symphonia : la réponse vient du PA, nommé comme Symphonia le nomme (`JarvisAssistantStatus`,
@@ -800,15 +804,31 @@
       return box;
     }
     function line(cls,text){const li=doc.createElement('li');li.className=cls;li.textContent=text;return li}
+    /* Avis d'une suite de phrases mises de côté : gardé par la première de la suite, il descend sous la dernière
+       quand une autre arrive (le nœud est déplacé, jamais recréé : un seul avis par suite, aucun empilement). */
+    function setAsideNotice(){
+      const li=line('chat-setaside',SET_ASIDE_TEXT);li.setAttribute('role','note');
+      return li;
+    }
     function renderLog(){
       const items=Model.items(model),wanted=[];
+      let run=null;
+      const closeRun=()=>{if(run){wanted.push([run,setAsideNotice]);run=null}};
       for(const item of items){
+        const setAside=item.role==='user'&&item.status===Model.SET_ASIDE_STATUS;
+        if(!setAside)closeRun();
         const count=item.role==='user'?Model.attachmentCount(model,item.event_id):0;
         const names=count&&S.sentNames.get(item.correlation_id)||null;
-        wanted.push([`m:${item.event_id}${count?`:a${names?1:0}`:''}`,()=>bubble(item,count,names)]);
+        wanted.push([`m:${item.event_id}${count?`:a${names?1:0}`:''}${setAside?':s':''}`,()=>{
+          /* Chemin normal journalisé (une ligne par phrase montrée, identifiants seulement, jamais ses mots). */
+          if(setAside)log('set_aside_shown',{event_id:item.event_id,correlation_id:item.correlation_id});
+          return bubble(item,count,names);
+        }]);
         if(item.role==='user'&&item.failure_code)
           wanted.push([`f:${item.event_id}:${item.failure_code}`,()=>line('chat-turnfail',FAIL_TEXT(item.failure_code))]);
+        if(setAside&&!run)run=`s:${item.event_id}`;
       }
+      closeRun();
       for(const [correlation,info] of S.sent){
         const user=items.find(i=>i.role==='user'&&i.correlation_id===correlation);
         if(user&&!Model.isPending(model,correlation)){S.sent.delete(correlation);continue}
@@ -942,6 +962,10 @@
       /* Les compteurs vivent hors des zones `role=status` (aria-hidden) : le lecteur d'écran n'est pas relancé chaque seconde. */
       const feed=feedLine();el.feed.dataset.tone=feed.tone;put(el.feedText,feed.text);put(el.feedTime,feed.time||'');
       renderLog();
+      /* Fil au bas après son propre rendu : il y reste si ce qui suit (verrou vocal, pièces, état d'envoi) le rétrécit.
+         Sans cela, le verrou qui apparaît voix active cachait la dernière ligne — souvent l'avis d'une phrase mise de
+         côté (D8), qui arrive justement voix active. Défilé plus haut par la personne : rien ne bouge. */
+      const feedBox=el.log,pinned=feedBox.scrollHeight-feedBox.scrollTop-feedBox.clientHeight<2;
       const view=composerView(S);
       el.lock.hidden=!view.locked;
       if(view.locked){
@@ -974,6 +998,7 @@
           :(SEND_ERRORS[err.code]||`Message non envoyé (${err.code}).`));
         el.retry.hidden=!err.retry;
       }
+      if(pinned&&feedBox.scrollHeight-feedBox.scrollTop-feedBox.clientHeight>=2)feedBox.scrollTop=feedBox.scrollHeight;
     }
 
     /* ---------- ouverture ---------- */

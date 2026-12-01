@@ -92,8 +92,10 @@ Invariants held everywhere:
 | --- | --- | --- |
 | `user.transcript.accepted`, `attributes.addressing` absent or `addressed` | User bubble | at once |
 | `user.transcript.accepted`, `attributes.addressing = uncertain` | User bubble **only once promoted** | promoted when a `brain.message.published` with the **same `correlation_id`** exists; shown at **its own** sequence |
+| `user.transcript.accepted`, `attributes.addressing = uncertain`, set aside | User bubble with `status = set_aside` | Human decision D8 (2026-12-01): a `brain.turn.set_aside` of the **same `correlation_id`** exists (Core recorded that the Brain slot set the turn aside **unread**, today the assistant mode's V1 rule, [symphonia-assistant-mode.md](symphonia-assistant-mode.md) § 5.6) and no `brain.message.published` of it does; shown at its own sequence. A Brain message, in either order, wins: plain promoted bubble |
 | `user.transcript.accepted`, any other `addressing` value | never | excluded by prudence |
 | `brain.message.published` | Brain bubble | every `kind` (`turn_result`, `work_result`, `speech_result`) and `status` (`failed` is styled as a failure answer written by the Brain); duplicates folded |
+| `brain.turn.set_aside` | never a bubble; makes the uncertain User bubble of its correlation visible as `set_aside` (rule above). Ignored on an addressed turn | content forbidden, `attributes.code` = `address_uncertain` |
 | `brain.turn.failed` | **status** of the User bubble with the same `correlation_id` (never a bubble) | `attributes.code` rendered as a sentence; ignored when no User bubble of that correlation exists (system turn); **only while no `brain.message.published` of the correlation exists** in the conversation (any `status`, before or after the failure): a Brain message is the answer, its own words replace the status. Core's backend-failure path writes `brain.message.published` (`status = failed`) **before** `brain.turn.failed`, so that turn shows the Brain's failure answer and no status |
 | every other type (`mouth.*`, `brain.speech.requested`, `brain.work.*`, `subagent.*`, `tool.*`, `tool_brain.*`, `system.*`, `brain.ui_intent.published`, `brain.turn.accepted`) | never | — |
 
@@ -103,7 +105,10 @@ Brain took an uncertain turn" (`_derive_state` in
 utterance of its correlation appears later in the log). A turn the Brain
 declined with `[pas-pour-moi]` (`BRAIN_NOT_ADDRESSED_ANSWER`,
 `jarvis/domain/v2.py`) produces no public outcome, hence no
-`brain.message.published`: it stays invisible. `ambient` never reaches the store
+`brain.message.published`: it stays invisible — the Brain **read** it and
+judged it was not for it. A turn **set aside unread** is different (decision
+D8): no Brain judged anything, a rule dropped the sentence, and the person
+must see it rather than nothing (`brain.turn.set_aside`, *Panel* below). `ambient` never reaches the store
 (refused by `BrainTurnInput` and by direct admission), and `source=system` turns
 are never recorded as user events.
 
@@ -122,7 +127,8 @@ into it (`collapse_published_messages` in
 ### Where each rule lives
 
 1. **Stateless filter, Core side**: `jarvis/domain/chat_projection.py` exposes
-   `CHAT_PROJECTION = "chat"`, `CHAT_EVENT_TYPES` (the three types above) and
+   `CHAT_PROJECTION = "chat"`, `CHAT_EVENT_TYPES` (the four types above),
+   `SET_ASIDE_STATUS = "set_aside"` and
    `is_chat_event(event) -> bool` (a `user.transcript.accepted` with an
    `addressing` other than absent / `addressed` / `uncertain` is false).
 2. **Stateful rules, client side** (promotion, folding, failure status, keying
@@ -151,11 +157,12 @@ fields (null or empty when not applicable):
 | `role` | `user` | `brain` |
 | `event_id`, `sequence`, `correlation_id` | of its `user.transcript.accepted` | of the first publication |
 | `text` | event `content` | event `content` |
-| `kind`, `status` | null | `attributes.kind`, `attributes.status` |
+| `kind` | null | `attributes.kind` |
+| `status` | `set_aside` for an uncertain turn shown because it was set aside (no Brain message of its correlation), else null | `attributes.status` |
 | `failure_code` | `attributes.code` of the latest `brain.turn.failed` of the same correlation (`brain_turn_failed` when it has no code) when no `brain.message.published` of that correlation exists, else null | null |
 | `collapsed_event_ids` | `[]` | `event_id`s folded into this bubble, in order |
 
-Rules the fixture pins (17 cases): empty input; `addressed` and absent
+Rules the fixture pins (22 cases): empty input; `addressed` and absent
 addressing; `uncertain` promoted; `uncertain` declined (never promoted);
 identical republication folded; A/B/A kept; `brain.turn.failed` on a user turn;
 `brain.turn.failed` on a system turn ignored; `mouth.*`, `subagent.*`,
@@ -168,7 +175,11 @@ a second case where the other conversation's identical publication and
 unknown `addressing` excluded; a failure then a reply and a reply then a
 failure (no `failure_code` either way, the Brain bubble carries the answer);
 Core's backend-failure order (`brain.message.published` `status = failed`, then
-`brain.turn.failed`: one Brain failure bubble, no `failure_code`). Events in the fixture are encoded exactly as
+`brain.turn.failed`: one Brain failure bubble, no `failure_code`); decision D8:
+an uncertain turn set aside (`status = set_aside`), a run of two set-aside
+turns then an addressed turn, a set-aside then a reply (the reply wins), a
+set-aside on an addressed turn (ignored), a set-aside of another conversation
+(ignored). Events in the fixture are encoded exactly as
 `encode_stored_event` (`jarvis/domain/conversation_event_query.py`) and
 round-trip through `decode_stored_event`.
 
@@ -951,6 +962,20 @@ page (drop of a link) --JSON--> CC POST /api/boards/drop-link --> Core POST /v1/
 - A User bubble without a reply after 120 s shows « Toujours en cours, ou
   réponse non affichable ici — voir la chronologie complète » with a link to
   the timeline, never a fake message.
+- **A sentence set aside unread** (`status = set_aside`, Human decision D8,
+  2026-12-01): the words heard, in a discreet User bubble (`.chat-msg.user.set-aside`:
+  dashed border, muted text, never cut), and **one** notice under a run of
+  consecutive set-aside sentences (`.chat-setaside`, `role=note`, right-aligned
+  like `chat-turnfail`): « Je n'étais pas sûr que tu me parlais — commence par
+  « Maestro ». » (non-breaking spaces inside the guillemets). The notice node is
+  keyed by the first sentence of its run: a new set-aside sentence adds its
+  bubble and the same notice moves under it — never a second notice, never a
+  toast, never spoken. Any other item closes the run. Shown while the Voice is
+  active (the composer is locked, the history stays readable); the log stays
+  pinned to its bottom when the voice lock (or any composer line) appears after
+  the log was rendered, so the last line — usually this notice — is never left
+  under the fold. Console: `[chat] chat.set_aside_shown {event_id,
+  correlation_id}` once per sentence shown, never its words.
 - A « Voir la chronologie complète » link opens the existing timeline
   (`#openTimeline`).
 
@@ -1013,8 +1038,8 @@ Implementation (Slice 06), beyond the rules above (the bottom-right tab rules of
   rescoped, hydrated, turn_sending, turn_admitted, turn_refused,
   voice_switch_requested, voice_switched, voice_switch_failed, leading,
   fast_window, read_failed, read_restored, state_failed, state_restored,
-  suspended, resumed; attachments: see *Attachments* › *UI*), never message
-  text nor a file name.
+  suspended, resumed, set_aside_shown; attachments: see *Attachments* › *UI*),
+  never message text nor a file name.
 - Tests: `tests/unit/test_control_center_chat_ui.py` (page contract),
   `tests/unit/test_control_center_chat_browser.py` with
   `tests/unit/_chat_browser.mjs` (headless Chrome over CDP, fake Core), and
@@ -1185,8 +1210,10 @@ the real CLI behind `JARVIS_LIVE_CLAUDE=1`). Error codes: *Error codes* ›
 
 | Section | Rule | Test |
 | --- | --- | --- |
-| *Projection* | the three types only, `addressing` allow-list | `test_chat_projection.py::test_is_chat_event_allowlist_exhaustive`, `test_chat_projection.py::test_is_chat_event_addressing`, `test_control_center_chat_model_js.py::test_is_chat_event_allowlist_exhaustive` |
+| *Projection* | the four types only, `addressing` allow-list | `test_chat_projection.py::test_is_chat_event_allowlist_exhaustive`, `test_chat_projection.py::test_is_chat_event_addressing`, `test_control_center_chat_model_js.py::test_is_chat_event_allowlist_exhaustive` |
 | *Projection* | `uncertain` held until promoted, declined never shown | `test_chat_projection.py::test_uncertain_hidden_until_promoted`, `test_chat_projection.py::test_refused_uncertain_never_shown`, `test_chat_projection.py::test_cursor_split_promotion` |
+| *Projection* | `uncertain` set aside unread (`brain.turn.set_aside`, D8) shown as `set_aside`, a reply wins, never on an addressed turn or from another conversation | `test_chat_projection.py::test_set_aside_uncertain_turn_is_shown_with_its_status`, `test_chat_projection.py::test_set_aside_split_across_pages_and_reply_wins`, `test_chat_projection.py::test_set_aside_never_touches_an_addressed_turn_or_another_conversation`, `test_control_center_chat_model_js.py::test_set_aside_arriving_on_a_later_page_shows_the_sentence`, fixture cases `uncertain_set_aside_shown` … `set_aside_other_conversation_ignored`; Core side `test_conversation_event_producers.py::test_a_set_aside_uncertain_turn_is_recorded_shown_in_the_chat_and_never_said` |
+| *Panel* | a set-aside sentence: discreet bubble with its words, one notice per run, visible under the voice lock, desktop and phone width | `test_control_center_chat_browser.py::test_a_set_aside_sentence_is_shown_with_one_discreet_notice_per_run` |
 | *Projection* | `brain.turn.failed` = status of the user bubble, ignored on a system turn | `test_chat_projection.py::test_failed_status_on_user_bubble`, `test_chat_projection.py::test_failed_on_system_turn_ignored`, `test_chat_projection.py::test_failed_on_unpromoted_uncertain_ignored` |
 | *Projection* | the 17 fixture cases, Python and JS alike; `ChatItem` shape | `test_chat_projection.py::test_fixture_cases_python`, `test_chat_projection.py::test_fixture_item_shape_is_the_contract`, `test_control_center_chat_model_js.py::test_fixture_parity_with_python_reference` |
 | *Projection* | idempotent replay by `event_id`, any page order | `test_chat_projection.py::test_page_replay_idempotent`, `test_chat_projection.py::test_fixture_cases_any_page_order` |

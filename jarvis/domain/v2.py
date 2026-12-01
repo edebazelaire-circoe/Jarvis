@@ -387,6 +387,22 @@ class BrainRunStatus(StrEnum):
     CANCELLED = "cancelled"
 
 
+class TurnSetAside(StrEnum):
+    """Pourquoi un backend a mis un tour de cote sans le traiter (decision Humain D8, 2026-12-01).
+
+    Distinct de la recusation `[pas-pour-moi]` : la, le cerveau a lu la phrase et
+    juge qu'elle ne lui etait pas adressee, et rien n'est montre. Ici, une regle
+    a ecarte la phrase **sans que personne ne l'ait lue** ; la personne doit le
+    voir (`brain.turn.set_aside`, puis le Chat du Control Center). Ferme : un seul
+    motif en V1.
+
+    - `ADDRESS_UNCERTAIN` : tour d'adressage incertain que le backend ne transmet
+      pas (mode assistant Symphonia, `docs/symphonia-assistant-mode.md` § 5.6).
+    """
+
+    ADDRESS_UNCERTAIN = "address_uncertain"
+
+
 class BrainEventKind(StrEnum):
     """Evenements qu'un backend cerveau peut emettre pendant un tour.
 
@@ -978,6 +994,9 @@ class BrainTurnResult:
     public_summary: str = ""
     error: str | None = None
     completed_at: datetime = field(default_factory=utc_now)
+    #: Le backend a mis le tour de cote sans le traiter (`TurnSetAside`) : Core le consigne
+    #: (`brain.turn.set_aside`) pour que la personne voie la phrase. `None` : tour ordinaire.
+    set_aside: TurnSetAside | None = None
 
     def __post_init__(self) -> None:
         if not self.correlation_id:
@@ -987,6 +1006,12 @@ class BrainTurnResult:
             raise ValueError("failed brain turns must carry an error")
         if self.status is BrainRunStatus.COMPLETED and self.error:
             raise ValueError("completed brain turns must not carry an error")
+        if self.set_aside is not None:
+            if not isinstance(self.set_aside, TurnSetAside):
+                raise ValueError("set_aside must be a TurnSetAside")
+            # Un tour mis de cote n'a ete ni traite ni repondu : rien d'autre ne peut l'accompagner.
+            if self.status is not BrainRunStatus.COMPLETED or self.public_summary:
+                raise ValueError("a set-aside brain turn is completed without a public summary")
 
 
 def declared_wire_form(value: Any) -> dict[str, Any] | None:

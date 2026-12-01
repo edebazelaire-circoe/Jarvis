@@ -120,6 +120,7 @@ from jarvis.domain.v2 import (
     SpeechKind,
     SpeechPriority,
     SpeechRequest,
+    TurnSetAside,
 )
 from jarvis.ports.v2 import BrainEventSink
 
@@ -1011,8 +1012,13 @@ class SymphoniaPersonalAssistantBrainBackend:
             return BrainTurnResult(correlation_id=turn.correlation_id, status=BrainRunStatus.COMPLETED)
         if turn.addressing is AddressingDecision.UNCERTAIN:
             # § 5.6 : Symphonia n'a pas de convention « pas pour moi » ; le PA répondrait à une phrase captée à côté.
-            self._emit("uncertain_dropped", "tour d'adressage incertain non transmis au PA (V1)", data=ids)
-            return BrainTurnResult(correlation_id=turn.correlation_id, status=BrainRunStatus.COMPLETED)
+            # Décision D8 : la règle reste, mais la phrase n'est plus perdue en silence. `set_aside` fait consigner
+            # `brain.turn.set_aside` par Core, et le Chat la montre avec « commence par « Maestro » » ; rien n'est dit.
+            reason = TurnSetAside.ADDRESS_UNCERTAIN
+            self._emit("uncertain_dropped", "tour d'adressage incertain non transmis au PA (V1), montré au Chat",
+                       data={**ids, "code": reason.value})
+            return BrainTurnResult(correlation_id=turn.correlation_id, status=BrainRunStatus.COMPLETED,
+                                   set_aside=reason)
         self.connection.start()
         usable = await self.connection.wait_usable(self._timings.connect_grace_s)
         if isinstance(usable, DegradedReason):

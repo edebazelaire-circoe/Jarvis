@@ -546,3 +546,61 @@ def test_existing_capture_waiting_for_a_conversation_is_visible_cancellable_and_
     assert failed["x"] == "Fermer ce message"
     assert r["closed"] is None and r["items"] == 0, "rien n'a été joint"
     assert any("attach_existing_cancelled" in line for line in out["console"]), out["console"]
+
+
+# ------------------------------------------------------------------ décision D8 : la phrase mise de côté se voit
+
+#: Deux phrases que Maestro a mises de côté sans les lire (`brain.turn.set_aside`), une troisième encore en suspens
+#: (tour incertain sans issue : invisible), la Voix active (le Chat est verrouillé, son fil reste lisible).
+SET_ASIDE_SETUP = (
+    "const C=window.__chat;"
+    "C.unc=(corr,text)=>C.add('user.transcript.accepted','conv-a',corr,text,{source:'realtime',addressing:'uncertain'});"
+    "C.aside=corr=>C.add('brain.turn.set_aside','conv-a',corr,null,{code:'address_uncertain'});"
+    "C.unc('voice:u1','Ouvre Work, s’il te plaît.');C.aside('voice:u1');"
+    "C.unc('voice:u2','Bon, ouvre Work alors, et montre-moi aussi les tâches de la semaine dernière qui sont encore "
+    "ouvertes dans le projet Atlas, celles que Camille a reprises.');C.aside('voice:u2');"
+    "C.unc('voice:u3','On mange où ce midi ?');"
+    "C.lockVoice('active','voice_active')"
+)
+LOG_SHAPE = {"value": "log", "expr": "[...document.querySelectorAll('#chatLog > li')].map(li=>li.className+'|'+"
+                                     "(li.classList.contains('chat-msg')?li.childNodes[1].textContent:li.textContent))"}
+NOTICE = "Je n’étais pas sûr que tu me parlais — commence par «\u00a0Maestro\u00a0»."
+#: L'avis, dernière ligne du fil, est entièrement visible même quand le verrou vocal (Voix active) rétrécit le fil.
+NOTICE_VISIBLE = {"value": "visible", "expr": "(()=>{const n=[...document.querySelectorAll('#chatLog .chat-setaside')].pop(),"
+                                              "l=document.getElementById('chatLog').getBoundingClientRect(),r=n.getBoundingClientRect();"
+                                              "return r.top>=l.top-1&&r.bottom<=l.bottom+1})()"}
+
+
+@pytest.mark.parametrize("width,height,name", [(1440, 900, "set-aside-desktop-1440x900"), (390, 844, "set-aside-mobile-390x844")])
+def test_a_set_aside_sentence_is_shown_with_one_discreet_notice_per_run(tmp_path, width, height, name):
+    out = _drive(tmp_path, [
+        OPEN, _until(f"{BUBBLES}===6"), {"wait": 300}, READ, LOG_SHAPE, NOTICE_VISIBLE, _shot(tmp_path, name),
+        # Une troisième phrase mise de côté arrive pendant que le Chat est ouvert : la suite s'allonge, l'avis reste un.
+        {"eval": "window.__chat.unc('voice:u4','Ouvre Work.');window.__chat.aside('voice:u4');1"},
+        _until(f"{BUBBLES}===7", name="third"), {"value": "after", "expr": LOG_SHAPE["expr"]},
+        # Une demande adressée ensuite clôt la suite : la prochaine phrase mise de côté a son propre avis.
+        {"eval": "window.__chat.add('user.transcript.accepted','conv-a','voice:a1','Maestro, ouvre Work.',"
+                 "{source:'realtime',addressing:'addressed'});window.__chat.say('conv-a','voice:a1','J’ouvre Work.');"
+                 "window.__chat.unc('voice:u5','Et ferme le Chat.');window.__chat.aside('voice:u5');1"},
+        _until(f"{BUBBLES}===10", name="second run"), {"value": "runs", "expr": LOG_SHAPE["expr"]},
+    ], width=width, height=height, setup=SET_ASIDE_SETUP)
+    reads = out["reads"]
+    log = reads["log"]
+    assert log[-3:] == [
+        "chat-msg user set-aside|Ouvre Work, s’il te plaît.",
+        "chat-msg user set-aside|Bon, ouvre Work alors, et montre-moi aussi les tâches de la semaine dernière qui sont "
+        "encore ouvertes dans le projet Atlas, celles que Camille a reprises.",
+        f"chat-setaside|{NOTICE}",
+    ], log
+    assert not any("On mange où" in line for line in log), "an uncertain turn without an outcome stays invisible"
+    assert reads["visible"] is True, "the notice is not hidden under the voice lock"
+    bubbles = reads["r"]["bubbles"]
+    assert [b["who"] for b in bubbles[-2:]] == ["Vous", "Vous"]
+    assert reads["after"][-2:] == ["chat-msg user set-aside|Ouvre Work.", f"chat-setaside|{NOTICE}"]
+    assert sum(line.startswith("chat-setaside|") for line in reads["after"]) == 1, "coalesced: one notice per run"
+    assert [line.split("|")[0] for line in reads["runs"][-5:]] == [
+        "chat-setaside", "chat-msg user", "chat-msg brain", "chat-msg user set-aside", "chat-setaside"]
+    # Jamais coupé : le texte entier tient dans sa bulle, sans débordement horizontal.
+    assert reads["r"]["scrollWidth"] <= width
+    shown = [line for line in out["console"] if "chat.set_aside_shown" in line]
+    assert len(shown) == 4 and all("Ouvre" not in line for line in shown), "one line per sentence, ids only"
