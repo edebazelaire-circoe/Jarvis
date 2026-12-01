@@ -1013,7 +1013,7 @@ class SymphoniaPersonalAssistantBrainBackend:
         if turn.addressing is AddressingDecision.UNCERTAIN:
             # § 5.6 : Symphonia n'a pas de convention « pas pour moi » ; le PA répondrait à une phrase captée à côté.
             # Décision D8 : la règle reste, mais la phrase n'est plus perdue en silence. `set_aside` fait consigner
-            # `brain.turn.set_aside` par Core, et le Chat la montre avec « commence par « Maestro » » ; rien n'est dit.
+            # `brain.turn.set_aside` par Core, et le Chat la montre avec « commencez par « Maestro » » ; rien n'est dit.
             reason = TurnSetAside.ADDRESS_UNCERTAIN
             self._emit("uncertain_dropped", "tour d'adressage incertain non transmis au PA (V1), montré au Chat",
                        data={**ids, "code": reason.value})

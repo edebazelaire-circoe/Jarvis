@@ -242,7 +242,7 @@ aucune jarre de cookies, pas d'`Origin`, `X-Maestro-Protocol: 1`), redirections 
    TurnSetAside.ADDRESS_UNCERTAIN)`, `COMPLETED` sans parole ni résumé), trace `info`
    `core.brain.symphonia.uncertain_dropped` (`code: address_uncertain`) ; Core consigne `brain.turn.set_aside`
    (journal `core.brain.turn_set_aside`), et le Chat du Control Center **montre** la phrase entendue dans une bulle
-   discrète avec, sous la suite, un seul avis « Je n'étais pas sûr que tu me parlais — commence par « Maestro ». »
+   discrète avec, sous la suite, un seul avis « Je n'étais pas sûr que vous me parliez — commencez par « Maestro ». »
    ([chat.md](chat.md), *Projection* et *Panel*). Jamais dit à voix haute, jamais un toast : une bulle par phrase, un
    avis par suite. Cas d'origine (Slice 08) : « Ouvre Work, s'il te plaît. » dit plus de 30 s après la dernière parole
    de Maestro. La personne se fait entendre en disant le nom (règle du nom, *adresse*, plus haut). Limite : le Chat

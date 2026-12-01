@@ -763,7 +763,7 @@
     /* Décision Humain D8 : une phrase que Maestro a mise de côté sans la lire (adressage incertain) est montrée
        (`status` `set_aside` du modèle), jamais dite. Un seul avis sous une suite de phrases mises de côté.
        Espaces insécables dans les guillemets : « Maestro » ne se coupe jamais en fin de ligne. */
-    const SET_ASIDE_TEXT='Je n’étais pas sûr que tu me parlais — commence par «\u00a0Maestro\u00a0».';
+    const SET_ASIDE_TEXT='Je n’étais pas sûr que vous me parliez — commencez par «\u00a0Maestro\u00a0».';
     const plural=(n,one,many)=>`${n} ${n>1?many:one}`;
     /* Lignes du fil, gardées par clé : un nouveau message AJOUTE un nœud, les autres
        ne bougent pas — le lecteur d'écran (`role=log`, `aria-relevant=additions`)

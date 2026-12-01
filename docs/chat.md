@@ -966,7 +966,7 @@ page (drop of a link) --JSON--> CC POST /api/boards/drop-link --> Core POST /v1/
   2026-12-01): the words heard, in a discreet User bubble (`.chat-msg.user.set-aside`:
   dashed border, muted text, never cut), and **one** notice under a run of
   consecutive set-aside sentences (`.chat-setaside`, `role=note`, right-aligned
-  like `chat-turnfail`): « Je n'étais pas sûr que tu me parlais — commence par
+  like `chat-turnfail`): « Je n'étais pas sûr que vous me parliez — commencez par
   « Maestro ». » (non-breaking spaces inside the guillemets). The notice node is
   keyed by the first sentence of its run: a new set-aside sentence adds its
   bubble and the same notice moves under it — never a second notice, never a

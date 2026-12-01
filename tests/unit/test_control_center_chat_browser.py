@@ -564,7 +564,7 @@ SET_ASIDE_SETUP = (
 )
 LOG_SHAPE = {"value": "log", "expr": "[...document.querySelectorAll('#chatLog > li')].map(li=>li.className+'|'+"
                                      "(li.classList.contains('chat-msg')?li.childNodes[1].textContent:li.textContent))"}
-NOTICE = "Je n’étais pas sûr que tu me parlais — commence par «\u00a0Maestro\u00a0»."
+NOTICE = "Je n’étais pas sûr que vous me parliez — commencez par «\u00a0Maestro\u00a0»."
 #: L'avis, dernière ligne du fil, est entièrement visible même quand le verrou vocal (Voix active) rétrécit le fil.
 NOTICE_VISIBLE = {"value": "visible", "expr": "(()=>{const n=[...document.querySelectorAll('#chatLog .chat-setaside')].pop(),"
                                               "l=document.getElementById('chatLog').getBoundingClientRect(),r=n.getBoundingClientRect();"
