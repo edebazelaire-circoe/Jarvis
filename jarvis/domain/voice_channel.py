@@ -26,6 +26,12 @@ VOICE_CHANNEL_SCHEMA_VERSION = 1
 
 VOICE_DISABLE_FAILED = "voice_disable_failed"
 VOICE_DISABLE_EXPIRED = "voice_disable_expired"
+#: Réveil à la réouverture de Maestro (maestro-hands-welcome-open-pages, Slice 03, `docs/symphonia-assistant-mode.md`
+#: § 9.5) : une demande que Voice n'a pas suivie d'une séance ouverte (`connecting` / `active`) dans ce délai expire.
+VOICE_WAKE_TIMEOUT_S = 10.0
+VOICE_WAKE_EXPIRED = "voice_wake_expired"
+#: Réveil refusé pendant qu'une désactivation (« Passer au chat ») est en cours : une seule demande à la fois.
+VOICE_WAKE_SWITCHING = "voice_switching"
 
 _ID = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
 _CODE = re.compile(r"[a-z0-9_]{1,64}")
@@ -161,6 +167,28 @@ class DisableRequest:
         """En attente et pas encore expirée à `now`."""
 
         return self.status is DisableStatus.PENDING and now - self.requested_at < VOICE_DISABLE_TIMEOUT_S
+
+    def to_payload(self) -> dict[str, Any]:
+        return {"request_id": self.request_id, "status": self.status.value, "code": self.code}
+
+
+@dataclass(frozen=True, slots=True)
+class WakeRequest:
+    """Demande « réveiller la Voix » (réouverture de Maestro) ; `requested_at` est l'horloge monotone de Core.
+
+    Même forme que `DisableRequest` (statuts `DisableStatus`) ; conclue par l'état rapporté, sans acquittement :
+    `connecting` ou `active` = acceptée, sinon elle expire (`VOICE_WAKE_EXPIRED`).
+    """
+
+    request_id: str
+    client_request_id: str
+    requested_at: float
+    requested_at_iso: str
+    status: DisableStatus = DisableStatus.PENDING
+    code: str | None = None
+
+    def live(self, now: float) -> bool:
+        return self.status is DisableStatus.PENDING and now - self.requested_at < VOICE_WAKE_TIMEOUT_S
 
     def to_payload(self) -> dict[str, Any]:
         return {"request_id": self.request_id, "status": self.status.value, "code": self.code}

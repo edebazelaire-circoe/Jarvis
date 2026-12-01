@@ -269,6 +269,10 @@ def _diagnostic_lines(entry: TranscriptEntry, *, shift: timedelta) -> list[str]:
     elif kind is T.BRAIN_TURN_FAILED:
         codes = _codes(attributes)
         line = "Brain : tour en échec" + (f" ({codes})" if codes else "")
+    elif kind is T.BRAIN_TURN_SET_ASIDE:
+        # Décision D8 : la phrase (ligne Utilisateur) n'a pas été lue ; montrée au Chat, jamais dite.
+        codes = _codes(attributes)
+        line = "Brain : phrase mise de côté sans être lue" + (f" ({codes})" if codes else "")
     elif kind is T.SYSTEM_FAILURE:
         where = "voix" if entry.producer.startswith("voice.") else "Core"
         codes = _codes(attributes)

@@ -14,6 +14,7 @@ paquet pose à côté du code :
         runtime-manifest.json   manifeste machine (versions, empreintes, composants exclus, canal)
         licenses/, third-party-manifest.json
         models/wake-word/       build INTERNE seulement (HD-V12-01) : modèles openWakeWord épinglés
+        assets/barehands/       les deux canaux (D5) : assets MediaPipe de la liste blanche du Bare Hands natif
 
 - **Développement** (pas de marqueur) : `which` = `shutil.which`, rien ne change
   (`setup.ps1`, `.venv`, PATH du développeur).
@@ -59,6 +60,10 @@ FFMPEG_DIR = "ffmpeg"
 #: Arbre des modèles livrés (build interne seulement) et son sous-dossier du mot de réveil.
 MODELS_DIR = "models"
 WAKE_MODELS_SUBDIR = "wake-word"
+#: Arbre des assets web livrés (les deux canaux) et son sous-dossier Bare Hands : la liste blanche MediaPipe de
+#: `jarvis/runtime/barehands_test_mode.py::ASSETS`, rangée comme le dossier vendor d'un checkout (décision D5).
+ASSETS_DIR = "assets"
+BAREHANDS_ASSETS_SUBDIR = "barehands"
 #: Canaux de build (HD-V12-01). Un manifeste sans `product.channel` est de production.
 CHANNEL_PRODUCTION = "production"
 CHANNEL_INTERNAL = "internal"
@@ -160,6 +165,12 @@ class PackageLayout:
         """`models/wake-word` : modèles openWakeWord livrés par un build interne (absent en production)."""
 
         return self.install_root / MODELS_DIR / WAKE_MODELS_SUBDIR
+
+    @property
+    def barehands_assets_dir(self) -> Path:
+        """`assets/barehands` : assets MediaPipe du Bare Hands natif, lus par `barehands_test_mode.vendor_root`."""
+
+        return self.install_root / ASSETS_DIR / BAREHANDS_ASSETS_SUBDIR
 
     @property
     def manifest_path(self) -> Path:
@@ -421,6 +432,8 @@ def unexpected_entries(install_root: Path, manifest: Mapping) -> list[str]:
     top = {APP_DIR, RUNTIME_DIR, LICENSES_DIR, RUNTIME_MANIFEST, THIRD_PARTY_MANIFEST}
     if isinstance(manifest.get("models"), dict):  # arbre suivi seulement si le manifeste le déclare (build interne)
         top.add(MODELS_DIR)
+    if isinstance(manifest.get("assets"), dict):  # idem : un paquet d'avant D5 n'en a pas
+        top.add(ASSETS_DIR)
     found = [entry.name for entry in root.iterdir() if entry.name not in top]
     roots = {str(entry.get("root", "")).replace("\\", "/").rstrip("/").split("/")[-1]
              for entry in (manifest.get("runtimes") or {}).values() if isinstance(entry, dict)}
@@ -471,7 +484,7 @@ def verify_package(layout: PackageLayout) -> tuple[dict | None, list[str]]:
     """Vérification complète d'un paquet (build `verify`, installeur, réparation de la Slice 07).
 
     Rend `(manifeste, problèmes)` ; aucun problème = paquet intact. Recalcule chaque arbre suivi (`app`, `licenses`,
-    `models` s'il est déclaré, chaque runtime), l'empreinte du manifeste tiers et `package_sha256`, nomme tout fichier
+    `models` et `assets` s'ils sont déclarés, chaque runtime), l'empreinte du manifeste tiers et `package_sha256`, nomme tout fichier
     ou dossier en trop et tout écart au canal du paquet (`channel_problems`).
     Lecture seule ; un manifeste illisible est un problème, jamais une exception.
     """
@@ -487,6 +500,8 @@ def verify_package(layout: PackageLayout) -> tuple[dict | None, list[str]]:
     tracked = [("app", APP_DIR), ("licenses", LICENSES_DIR)]
     if "models" in manifest:
         tracked.append(("models", MODELS_DIR))
+    if "assets" in manifest:
+        tracked.append(("assets", ASSETS_DIR))
     for key, sub in tracked:
         block = manifest.get(key)
         actual = tree_sha256(root / sub)[0] if (root / sub).is_dir() else ""

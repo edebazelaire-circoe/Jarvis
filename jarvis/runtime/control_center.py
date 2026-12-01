@@ -189,6 +189,9 @@ from jarvis.runtime.barehands_calibration import (
     render_calibration_event,
 )
 from jarvis.runtime.barehands_commands import BarehandsCommandBroker
+# Flux de la main vers Symphonia Desktop (contrat C4, maestro-hands-welcome-open-pages Slice 04).
+from jarvis.domain import barehands_remote as remote_vocab
+from jarvis.runtime.barehands_remote import BarehandsRemote
 from jarvis.domain import surface_fullscreen as fullscreen_vocab
 from jarvis.domain.surface_fullscreen import SurfaceFullscreenError
 from jarvis.runtime.fullscreen_commands import FullscreenCommandBroker
@@ -337,7 +340,11 @@ SUPPORT_ROUTE_PREFIX = "/api/support"
 #: comme l'historique des missions dont les candidats sont tirés.
 WORK_METHODS_ROUTE = "/api/work-methods"
 READ_GUARDED_ROUTES = (CONVERSATIONS_ROUTE, TESTLAB_ROUTE, BAREHANDS_COMMANDS_ROUTE_PREFIX, FULLSCREEN_ROUTE_PREFIX,
-                       BAREHANDS_CALIBRATION_SESSION_ROUTE, BAREHANDS_BENCHMARKS_ROUTE, AGENT_BINDINGS_ROUTE,
+                       BAREHANDS_CALIBRATION_SESSION_ROUTE, BAREHANDS_BENCHMARKS_ROUTE,
+                       # Flux de la main (`barehands_remote.py`, contrat C4) : lecture de Desktop sans Origin comme
+                       # `/api/maestro/activity` ; l'écriture exige EN PLUS la page elle-même (`barehands_remote_frames`).
+                       remote_vocab.ROUTE_PREFIX,
+                       AGENT_BINDINGS_ROUTE,
                        MCP_PLUGINS_ROUTE, *CAPTURE_GUARDED_PREFIXES, *WORKSPACE_GUARDED_PREFIXES, *MEMORY_BRAIN_GUARDED_PREFIXES,
                        *PREFAB_GUARDED_PREFIXES, *REMOTION_GUARDED_PREFIXES, *STUDIO_GUARDED_PREFIXES, *MEMORY_GUARDED_PREFIXES,
                        *REMOTION_STUDIO_GUARDED_PREFIXES, *CHAT_GUARDED_PREFIXES, *DOSSIER_GUARDED_PREFIXES,
@@ -586,6 +593,11 @@ BAREHANDS_HUD_SCRIPT_MARKER = "/*__CONTROL_CENTER_BAREHANDS_HUD_JS__*/"
 #: refuse de s'installer sans lui.
 BAREHANDS_COMMANDS_SCRIPT_FILE = "control_center_barehands_commands.js"
 BAREHANDS_COMMANDS_SCRIPT_MARKER = "/*__CONTROL_CENTER_BAREHANDS_COMMANDS_JS__*/"
+#: La main pilote Symphonia (contrat C4, maestro-hands-welcome-open-pages Slice 04) : cible de session, images de la
+#: main et leur publication (`POST /api/barehands/remote/frames`), contrôle « La main pilote ». Après le pointeur, dont
+#: il lit la surface `JarvisBarehands.remote` au chargement.
+BAREHANDS_REMOTE_SCRIPT_FILE = "control_center_barehands_remote.js"
+BAREHANDS_REMOTE_SCRIPT_MARKER = "/*__CONTROL_CENTER_BAREHANDS_REMOTE_JS__*/"
 #: Plein écran générique de surface (Slice 03 du studio de présentation) :
 #: `window.JarvisFullscreen`, canal de commandes armées et invite d'un clic.
 #: Inséré APRÈS l'hôte des prefabs et la page de scène ; il lit leurs éléments
@@ -1482,6 +1494,9 @@ class ControlCenter:
         # `jarvis-memory` (memory-intelligence-knowledge, Slice 05b) : recherche, lecture et proposition de mémoire.
         self.memory_mcp = memory_mcp
         self._barehands_unconfigured_reported = False
+        # Dernière place de Bare Hands posée sur la page servie (Slice 04b, `_barehands_page_surface`) : journalisée
+        # quand elle change (premier service compris), jamais à chaque chargement.
+        self._barehands_surface_served: tuple[str, tuple[str, ...]] | None = None
         # Une ligne « catalogue MCP construit » par processus (Slice 06).
         self._mcp_catalog_reported = False
         # Partie « plugins » de `/api/mcp/tools` (plugins MCP, Slice 04) : dernière
@@ -1507,6 +1522,9 @@ class ControlCenter:
             gate=lambda: bool(barehands.load(self._settings())["enabled"]),
             calibration_holder=self.barehands_calibration.holder,
         )
+        # --- Flux de la main vers Symphonia Desktop (contrat C4, Slice 04 de maestro-hands-welcome-open-pages) ---
+        # Une époque par instance ; la page écrit, Desktop lit (`barehands_remote.py`).
+        self.barehands_remote = BarehandsRemote(emit=self.journal.emit)
 
         settings = self._settings()
         self._agent_id = effective_agent_cli(settings.get("agent_cli"))
@@ -1720,6 +1738,9 @@ class ControlCenter:
             web.post(BAREHANDS_CALIBRATION_SESSION_ROUTE, self.barehands_calibration_session_report),
             web.post(BAREHANDS_CALIBRATION_EVENT_ROUTE, self.barehands_calibration_event),
             web.get(barehands.ASSET_ROUTE_PREFIX + "{asset:.+}", self.barehands_asset),
+            # Flux de la main (contrat C4) : la page publie, Symphonia Desktop lit en SSE.
+            web.post(remote_vocab.FRAMES_ROUTE, self.barehands_remote_frames),
+            web.get(remote_vocab.STREAM_ROUTE, self.barehands_remote_stream),
             web.get("/api/audio/devices", self.audio_devices),
             web.post("/api/audio/test", self.audio_test),
             web.get("/api/agent", self.agent_status),
@@ -2008,7 +2029,8 @@ class ControlCenter:
             # d'appeler settings_set(barehands.enabled, true)) : la surface est
             # donc toujours là et le refus dit quoi faire.
             agent.barehands_mcp = self.barehands_mcp
-            # Édition `presentation` : l'absence est voulue (Bare Hands exclu), pas une panne à signaler.
+            # Édition `presentation` : l'absence est voulue (`jarvis/app.py` ne déclare pas ce MCP du cerveau local ;
+            # en mode assistant le PA passe par la capacité `barehands`), pas une panne à signaler.
             if (self.barehands_mcp is None and not self._barehands_unconfigured_reported
                     and edition_capabilities().edition.value != "presentation"):
                 self._barehands_unconfigured_reported = True
@@ -2590,6 +2612,7 @@ class ControlCenter:
         # pendant que le serveur se ferme sous lui.
         await self.product_readiness.close()
         self.barehands_commands.close()
+        self.barehands_remote.close()  # les lecteurs du flux de la main sortent de leur boucle
         self.fullscreen.close()
         self.studio_explorer.close()
         self.dossier_navigation.close()
@@ -2733,6 +2756,10 @@ class ControlCenter:
             page.with_name(BAREHANDS_COMMANDS_SCRIPT_FILE).read_text(encoding="utf-8"),
         )
         html = html.replace(
+            BAREHANDS_REMOTE_SCRIPT_MARKER,
+            page.with_name(BAREHANDS_REMOTE_SCRIPT_FILE).read_text(encoding="utf-8"),
+        )
+        html = html.replace(
             FULLSCREEN_SCRIPT_MARKER,
             page.with_name(FULLSCREEN_SCRIPT_FILE).read_text(encoding="utf-8"),
         )
@@ -2828,6 +2855,7 @@ class ControlCenter:
             page.with_name(SUPPORT_REPORT_SCRIPT_FILE).read_text(encoding="utf-8"),
         )
         html = page_edition_markup(html, report=self._report_page_edition_unreadable)
+        html = barehands.page_surface_markup(html, self._barehands_page_surface())
         html = html.replace(
             BOARDS_SCRIPT_MARKER,
             page.with_name(BOARDS_SCRIPT_FILE).read_text(encoding="utf-8"),
@@ -3005,7 +3033,10 @@ class ControlCenter:
             # `scene` juste au-dessus — c'est ce qui évite une seconde boucle
             # permanente dans la page pour apprendre un booléen (constat F1 :
             # `/api/status` ne portait aucun champ Bare Hands).
-            "barehands": {"enabled": bool(barehands.load(settings)["enabled"])},
+            # `remote_consumer` (contrat C4) : un lecteur du flux de la main est connecté (Symphonia Desktop) ; la
+            # page en fait la cible par défaut de la session (`symphonia`).
+            "barehands": {"enabled": bool(barehands.load(settings)["enabled"]),
+                          "remote_consumer": self.barehands_remote.consumer},
             # Cycle de vie produit de la voix (Off / Sleep / Active, `docs/voice-lifecycle.md`) : projection des faits
             # (préférence, lanceur, battement de Voice), jamais d'état optimiste.
             "voice_lifecycle": self._voice_lifecycle_view(settings, voice_online=voice_online),
@@ -4490,6 +4521,38 @@ class ControlCenter:
         # « armé » quand il manque (`voice_lifecycle.wake_engine`).
         return web.json_response({**wake_word_settings.describe(settings), "engine": self._voice_facts_for(settings)[1]})
 
+    def _barehands_page_surface(self) -> str:
+        """La place de Bare Hands dans la page servie (`barehands.page_surface`, Slice 04b de
+        maestro-hands-welcome-open-pages) : mode de ce processus et modèles MediaPipe du même dossier que la page lira
+        (`barehands_vendor_root`). Relue à chaque service : des modèles installés entre deux chargements comptent.
+        Journalisée quand elle change, avec les fichiers manquants quand il en manque. Dossier illisible (`OSError`) :
+        `developer`, la page d'avant la Slice, et `barehands.page_surface_unreadable` en `error` (sans chemin
+        d'utilisateur, comme `feedback_dir_label`)."""
+
+        try:
+            assets = barehands.describe_assets(self.barehands_vendor_root)
+        except OSError as exc:  # captured: the page must still be served; the engine re-reads the assets at start
+            self.journal.emit("barehands.page_surface_unreadable",
+                              f"Modèles Bare Hands illisibles au service de la page : "
+                              f"{type(exc).__name__} ({exc.strerror or 'sans détail'})", level="error",
+                              data={"error_type": type(exc).__name__, "errno": exc.errno})
+            return barehands.PAGE_SURFACE_DEVELOPER
+        surface = barehands.page_surface(assistant=self.assistant.is_symphonia,
+                                         assets_installed=bool(assets["installed"]))
+        seen = (surface, tuple(assets["missing"]))
+        if seen != self._barehands_surface_served:
+            self._barehands_surface_served = seen
+            unavailable = surface == barehands.PAGE_SURFACE_UNAVAILABLE
+            self.journal.emit(
+                "barehands.page_surface",
+                "Bare Hands indisponible dans la page : modèles MediaPipe absents (mode assistant)" if unavailable
+                else f"Bare Hands dans la page : surface {surface}",
+                level="warning" if unavailable else "info",
+                data={"surface": surface, "assistant_mode": self.assistant.mode.value,
+                      "assets_installed": bool(assets["installed"]), "missing": list(assets["missing"])},
+            )
+        return surface
+
     def _report_page_edition_unreadable(self, exc: Exception) -> None:
         """L'édition produit de ce processus est illisible au service de la page (Slice 08 presentation-edition).
 
@@ -5017,6 +5080,58 @@ class ControlCenter:
             scene_wire.error_body(code, message, **extra), status=status,
             headers={SETTINGS_ERROR_CODE_HEADER: code},
         )
+
+    # ------------------------------------------------- flux de la main (contrat C4, maestro-hands-welcome-open-pages S4)
+
+    async def barehands_remote_frames(self, request: web.Request) -> web.Response:
+        """`POST /api/barehands/remote/frames` : un lot d'images de la main, écrit par la page du Control Center SEULE.
+
+        H5 (le flux est la main de la personne) : `_origin_guard` a déjà refusé un Host, une Origin ou un
+        `Sec-Fetch-Site` étrangers ; ici on exige EN PLUS ce que seul un navigateur sur la page envoie — une `Origin`
+        (le cerveau, le serveur MCP, Core et les agents appellent sans) et `Sec-Fetch-Site: same-origin`. Corps
+        `{"frames": [...]}` validé tout ou rien (`parse_batch`) ; la réponse dit si un lecteur écoute.
+        """
+
+        if request.query:
+            return self._barehands_error(400, remote_vocab.BAD_REQUEST, "unexpected query")
+        site = (request.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        if not request.headers.get("Origin") or site != "same-origin":
+            message = ("seule la page du Control Center publie les images de la main "
+                       f"(Origin {'présente' if request.headers.get('Origin') else 'absente'}, Sec-Fetch-Site {site or 'absent'})")
+            self.barehands_remote.refused(remote_vocab.WRITER_REFUSED, message)
+            return self._barehands_error(403, remote_vocab.WRITER_REFUSED, message)
+        try:
+            raw = await scene_wire.read_bounded_body(request, remote_vocab.MAX_BATCH_BYTES)
+        except scene_wire.SceneBodyTooLarge:
+            message = f"le lot dépasse {remote_vocab.MAX_BATCH_BYTES} octets"
+            self.barehands_remote.refused(remote_vocab.BATCH_TOO_LARGE, message)
+            return self._barehands_error(413, remote_vocab.BATCH_TOO_LARGE, message)
+        try:
+            frames = remote_vocab.parse_batch(loads_strict_json(raw, invalid_message="le lot doit être du JSON"))
+        except remote_vocab.RemoteFrameError as exc:
+            self.barehands_remote.refused(exc.code, str(exc))
+            return self._barehands_error(exc.status, exc.code, str(exc))
+        except ValueError as exc:
+            self.barehands_remote.refused(remote_vocab.BATCH_INVALID, str(exc))
+            return self._barehands_error(400, remote_vocab.BATCH_INVALID, str(exc))
+        try:
+            published = self.barehands_remote.publish(frames)
+        except remote_vocab.RemoteFrameError as exc:  # une image encodée dépasse 8 KiB : impossible sous les bornes
+            self.barehands_remote.refused(exc.code, str(exc))
+            return self._barehands_error(exc.status, exc.code, str(exc))
+        return web.json_response({"ok": True, "accepted": len(published), "epoch": self.barehands_remote.epoch,
+                                  "seq": self.barehands_remote.seq,
+                                  "remote_consumer": self.barehands_remote.consumer})
+
+    async def barehands_remote_stream(self, request: web.Request) -> web.StreamResponse:
+        """`GET /api/barehands/remote/stream` : le flux SSE que Symphonia Desktop lit (`barehands_remote.py`).
+
+        Gardée par `_origin_guard` (`READ_GUARDED_ROUTES`) : boucle locale, sans Origin comme `/api/maestro/activity`.
+        """
+
+        if request.query:
+            return self._barehands_error(400, remote_vocab.BAD_REQUEST, "unexpected query")
+        return await self.barehands_remote.stream(request)
 
     async def barehands_commands_poll(self, request: web.Request) -> web.Response:
         """Long-poll de la page : rend la commande en attente, ou rien.

@@ -9,7 +9,14 @@ Ce qu'il fait : rachat d'un Launcher Login Link (303 + `Set-Cookie`, usage uniqu
 seul cookie, en-tête `X-Maestro-Protocol` exigé, enregistrement / remplacement / long-poll / résultat / fermeture de
 Maestro Session, envoi d'un tour idempotent par `client_request_id` avec écho, sondage, arrêt par `turn_id`. Tout est
 en mémoire. Les leviers des tests : `mint_link`, `forget_sessions` (redémarrage), `expire_user_sessions`,
-`queue_action`, `result_refusals`, `echo`, `answer`. L'enregistrement applique le plafond V1 du serveur (`read` seul).
+`queue_action`, `result_refusals`, `echo`, `answer`, `greeting_script`. L'enregistrement applique le plafond V1 du
+serveur (`read` seul).
+
+Tour d'accueil (`kind: "greeting"`, contrat C2 de la tâche maestro-hands-welcome-open-pages) : validé avant tout
+stockage comme `admit_maestro_turn` le fait côté Symphonia — `kind` inconnu `400 turn_kind_unknown`, sans Maestro
+Session `400 greeting_requires_maestro_session`, message non vide `400 greeting_message_not_empty` ; au plus UN accueil
+par Maestro Session (même `client_request_id` = rejeu du même tour, autre clé `409 maestro_greeting_already_sent`). Le
+PA répond `greeting_script` ; `greetings` note chaque accueil accepté.
 
 Il note chaque requête (`requests`) : méthode, chemin, en-têtes pertinents et corps, pour que les tests prouvent ce que
 le client envoie (et ce qu'il n'envoie pas : `Origin`, `Sec-Fetch-Site`).
@@ -28,6 +35,8 @@ from aiohttp import web
 from jarvis.domain.symphonia_assistant import (
     PROTOCOL_HEADER,
     PROTOCOL_VERSION,
+    TURN_KIND_GREETING,
+    TURN_KINDS,
     TURN_STOPPED_CODE,
     ActionRequest,
     ActionsPoll,
@@ -67,6 +76,7 @@ class _Turn:
     ready_at: float
     script: TurnScript
     stopped: bool = False
+    kind: str | None = None
 
 
 @dataclass
@@ -120,6 +130,10 @@ class FakeSymphonia:
         #: Ce que le PA fait de chaque tour (texte du tour -> script) ; défaut : `default_script`.
         self.answer: Callable[[str], TurnScript] = lambda text: self.default_script
         self.default_script = TurnScript()
+        #: Ce que le PA répond à l'accueil de lancement (`kind: "greeting"`, message vide).
+        self.greeting_script = TurnScript(answer="Bonsoir ! Ravi de vous retrouver. Que puis-je faire pour vous ?")
+        #: Accueils acceptés : `{maestro_session_id, client_request_id, turn_id}` ; un par Maestro Session.
+        self.greetings: list[dict[str, Any]] = []
         #: Refus forcé sur l'envoi d'un tour : (statut, code) pour les N prochains envois.
         self.dispatch_refusals: list[tuple[int, str]] = []
         #: Nombre d'envois dont la réponse est perdue (connexion coupée APRÈS l'enregistrement du tour).
@@ -351,6 +365,9 @@ class FakeSymphonia:
         if self.dispatch_refusals:
             status, code = self.dispatch_refusals.pop(0)
             return _refusal(status, code, f"refused: {code}")
+        refused = self._greeting_refusal(body, maestro_session_id)
+        if refused is not None:
+            return refused
         try:
             dispatch = TurnDispatch.from_payload(body)
         except WireError as exc:
@@ -360,11 +377,15 @@ class FakeSymphonia:
         if replayed:
             turn = self.turns[self.by_request[dispatch.client_request_id]]
         else:
-            script = self.answer(dispatch.message)
+            script = self.greeting_script if dispatch.is_greeting else self.answer(dispatch.message)
             turn = _Turn(secrets.token_hex(16), self.conversation_id, dispatch.client_request_id,
-                         maestro_session_id, dispatch.message, loop.time() + script.delay_s, script)
+                         maestro_session_id, dispatch.message, loop.time() + script.delay_s, script,
+                         kind=dispatch.kind)
             self.turns[turn.turn_id] = turn
             self.by_request[dispatch.client_request_id] = turn.turn_id
+            if dispatch.is_greeting:
+                self.greetings.append({"maestro_session_id": maestro_session_id,
+                                       "client_request_id": dispatch.client_request_id, "turn_id": turn.turn_id})
         payload: dict[str, Any] = {"ok": True, "pending": True, "turn_id": turn.turn_id,
                                    "session_id": turn.conversation_id, "agent_id": self.assistant.agent_id,
                                    "agent_run_id": f"assistant-{turn.turn_id}"}
@@ -378,6 +399,26 @@ class FakeSymphonia:
                 request.transport.close()
             raise ConnectionResetError("fake: connection dropped after the turn was stored")
         return web.json_response(payload)
+
+    def _greeting_refusal(self, body: Any, maestro_session_id: object) -> web.Response | None:
+        """Les refus C2 d'un tour d'accueil, avant tout stockage (`admit_maestro_turn` côté Symphonia)."""
+
+        kind = body.get("kind") if isinstance(body, dict) else None
+        if kind is None:
+            return None
+        if kind not in TURN_KINDS:
+            return _refusal(400, "turn_kind_unknown", "Ce genre de tour n'existe pas.", kind=str(kind)[:40])
+        if kind != TURN_KIND_GREETING:
+            return None
+        if maestro_session_id is None:
+            return _refusal(400, "greeting_requires_maestro_session", "Un accueil vient d'une session Maestro.")
+        if body.get("message") != "":
+            return _refusal(400, "greeting_message_not_empty", "Un accueil n'a pas de texte : le PA le rédige.")
+        key = body.get("client_request_id")
+        sent = [item for item in self.greetings if item["maestro_session_id"] == maestro_session_id]
+        if sent and sent[0]["client_request_id"] != key:
+            return _refusal(409, "maestro_greeting_already_sent", "Cette session Maestro a déjà reçu son accueil.")
+        return None
 
     async def turn(self, request: web.Request) -> web.Response:
         refused = self._authenticate(request)

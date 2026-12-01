@@ -24,9 +24,10 @@ from jarvis.domain.conversation_events import (
     to_event_time,
     trace_entry_matches,
 )
+from jarvis.domain.chat_projection import project_chat
 from jarvis.domain.v2 import (
     AddressingDecision, BrainEvent, BrainEventKind, BrainRunStatus, BrainTurnInput, BrainTurnResult, BrainTurnSource,
-    SpeechKind, SpeechRequest,
+    SpeechKind, SpeechRequest, TurnSetAside,
 )
 from jarvis.domain.voice_admission import VoiceTurnAdmissionRequest
 from jarvis.domain.voice_event_codec import encode_voice_event
@@ -323,6 +324,66 @@ async def test_turn_failure_records_codes_only(tmp_path, mode, code, error_class
         assert "PRIVATE" not in json.dumps([encode_conversation_event(e) for e in events])
         lines = [{"kind": entry["kind"], "data": entry["data"]} for entry in journal.entries]
         assert [line["kind"] for line in lines if trace_entry_matches(failed[0], line)] == [failed[0].trace_ref.journal_kind]
+    finally:
+        await core.stop()
+
+
+async def test_a_set_aside_uncertain_turn_is_recorded_shown_in_the_chat_and_never_said(tmp_path):
+    """Décision D8 : la phrase que le backend n'a pas lue est consignée (`brain.turn.set_aside`), le Chat la montre."""
+
+    async def script(turn, emit):
+        return BrainTurnResult(correlation_id=turn.correlation_id, set_aside=TurnSetAside.ADDRESS_UNCERTAIN)
+
+    journal = Journal()
+    core = await start_core(tmp_path, ScriptBackend(script), journal)
+    try:
+        conversation = await core.conversations.create()
+        await core.brain.submit(BrainTurnInput(conversation_id=conversation.id, correlation_id="corr-u",
+                                               text="Ouvre Work, s'il te plaît.", addressing=AddressingDecision.UNCERTAIN))
+        await settle(core)
+        page = await core.conversation_events.list_conversation_events(conversation.id, limit=500)
+        events = [item.event for item in page.events]
+        [set_aside] = of_type(events, T.BRAIN_TURN_SET_ASIDE)
+        assert (set_aside.producer, set_aside.correlation_id, set_aside.content) == (PRODUCER_BRAIN_SERVICE, "corr-u", None)
+        assert dict(set_aside.attributes) == {"code": "address_uncertain"}
+        assert set_aside.event_id == derive_conversation_event_id(
+            producer=PRODUCER_BRAIN_SERVICE, event_type=T.BRAIN_TURN_SET_ASIDE, conversation_id=conversation.id,
+            source_ids=("corr-u",))
+        # Jamais dit, jamais répondu, jamais en échec.
+        assert not of_type(events, T.BRAIN_SPEECH_REQUESTED) and not of_type(events, T.BRAIN_MESSAGE_PUBLISHED)
+        assert not of_type(events, T.BRAIN_TURN_FAILED)
+        lines = [{"kind": entry["kind"], "data": entry["data"]} for entry in journal.entries]
+        assert [line["kind"] for line in lines if trace_entry_matches(set_aside, line)] == ["core.brain.turn_set_aside"]
+        [line] = journal.of("core.brain.turn_set_aside")
+        assert line["level"] == "info" and line["data"]["code"] == "address_uncertain"
+        assert "Ouvre Work" not in json.dumps(journal.entries, ensure_ascii=False)
+        # Ce que lit le Chat : la phrase entendue, marquée mise de côté.
+        [item] = project_chat(page.events, conversation_id=conversation.id)
+        assert (item.role, item.text, item.status, item.correlation_id) == (
+            "user", "Ouvre Work, s'il te plaît.", "set_aside", "corr-u")
+    finally:
+        await core.stop()
+
+
+@pytest.mark.parametrize("addressing", [AddressingDecision.ADDRESSED, None])
+async def test_a_backend_cannot_set_aside_a_turn_that_was_not_uncertain(tmp_path, addressing):
+    async def script(turn, emit):
+        return BrainTurnResult(correlation_id=turn.correlation_id, set_aside=TurnSetAside.ADDRESS_UNCERTAIN)
+
+    journal = Journal()
+    core = await start_core(tmp_path, ScriptBackend(script), journal)
+    try:
+        conversation = await core.conversations.create()
+        turn = (BrainTurnInput(conversation_id=conversation.id, correlation_id="corr-a", text="Ouvre Work.")
+                if addressing is not None else
+                BrainTurnInput(conversation_id=conversation.id, correlation_id="corr-a", text="Consigne interne.",
+                               source=BrainTurnSource.SYSTEM))
+        await core.brain.submit(turn)
+        await settle(core)
+        events = await stored(core, conversation.id)
+        assert of_type(events, T.BRAIN_TURN_SET_ASIDE) == []
+        [violation] = journal.of("core.brain.backend_contract_violation")
+        assert violation["level"] == "error" and violation["data"]["code"] == "set_aside_not_uncertain"
     finally:
         await core.stop()
 

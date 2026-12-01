@@ -4131,6 +4131,29 @@ const JarvisBarehandsCore=(function(){
     start_failed:{title:'Démarrage impossible',detail:'Le suivi des mains n’a pas pu démarrer.'},
   });
 
+  /* **La place de Bare Hands dans cette page** (maestro-hands-welcome-open-pages, Slice 04b ; contrat :
+     `docs/barehands-contracts.md` § 1 › Bare Hands dans l'édition produit). Le serveur la pose sur
+     `<html data-barehands-surface>` (`barehands_test_mode.page_surface`) à chaque service de la page :
+     - `product` : mode assistant, modèles installés — un geste du produit ; sa section ordinaire des Réglages est une
+       surface produit, montrée même quand l'édition cache les surfaces de développement ;
+     - `developer` : mode local — rien ne change (section ordinaire réservée au mode développeur d'une édition produit) ;
+     - `unavailable` : mode assistant sans modèles — le cycle de vie se refuse **d'avance** et dit pourquoi, au lieu
+       d'ouvrir la caméra pour échouer en `assets_missing`.
+     Toute autre valeur (page lue telle quelle, marquage non remplacé) se lit `developer` : la page d'avant.
+     `code` est celui de la capacité `barehands` du PA pour le même fait (contrat C3), `note` tient sur une ligne de
+     la roue, `reason` est la phrase entière (nom accessible, infobulle, refus du contrôle du haut). */
+  const PAGE_SURFACE=Object.freeze({PRODUCT:'product',DEVELOPER:'developer',UNAVAILABLE:'unavailable'});
+  const PAGE_SURFACES=Object.freeze(Object.values(PAGE_SURFACE));
+  const PAGE_OFFERS=Object.freeze({
+    product:Object.freeze({surface:PAGE_SURFACE.PRODUCT,code:null,note:'',reason:''}),
+    developer:Object.freeze({surface:PAGE_SURFACE.DEVELOPER,code:null,note:'',reason:''}),
+    unavailable:Object.freeze({surface:PAGE_SURFACE.UNAVAILABLE,code:'barehands_assets_missing',note:'modèles absents',
+      reason:'Les modèles de suivi des mains ne sont pas installés avec ce Maestro.'}),
+  });
+  function pageOffer(raw){
+    return PAGE_OFFERS[PAGE_SURFACES.includes(raw)?raw:PAGE_SURFACE.DEVELOPER];
+  }
+
   function classifyError(error){
     if(error&&typeof error.code==='string'&&MESSAGES[error.code])return error.code;
     const name=String((error&&error.name)||'');
@@ -4201,6 +4224,83 @@ const JarvisBarehandsCore=(function(){
       if(usableLandmarks(landmarks)
         &&usableQuality(handQuality(landmarks,aspect,1,overrides),overrides))return landmarks;
     return null;
+  }
+
+  /* ------------------------------------------------------------------
+     **La main pilote Symphonia** (contrat C4 de maestro-hands-welcome-open-pages,
+     Slice 04 ; `docs/barehands-contracts.md` § 18).
+
+     L'interaction **routée** : ce que le contrôleur reçoit comme
+     `deps.interaction`, posé devant la couche DOM de la page (`createInteraction`).
+     Deux régimes, et un seul interrupteur, `route(cut)` :
+
+     - **non coupé** (cible `control_center`, le défaut) : tout passe à la
+       couche DOM, au mot près — c'est exactement le Bare Hands d'avant ;
+     - **coupé** (cible `symphonia`) : la couche DOM ne reçoit **rien** — ni
+       survol, donc aucun `elementFromPoint`, ni résolution de cible, ni
+       capture, ni clic, ni événement synthétique. Le suivi, le pincement et
+       l'intention de pointer, eux, tournent comme avant dans le contrôleur :
+       ce n'est pas la main qui s'arrête, c'est la page qui cesse d'en être la
+       cible. Couper vide la couche DOM une fois (`dom.clear()` : ce qui était
+       tenu est **annulé**, jamais relâché), comme une mise en veille.
+
+     Dans les deux régimes, chaque image d'interaction est remise au lecteur
+     des images (`frames(fn)`, le module `control_center_barehands_remote.js`)
+     avec ce que le moteur a décidé sur cette image : jetons (visée, intention
+     de pointer, pression), événements et contacts du pincement, taille de la
+     fenêtre. Rien n'est calculé ici pour lui : il reçoit les objets que le
+     contrôleur a déjà produits. Un lecteur qui lève est journalisé et sauté —
+     il ne doit pas arrêter le suivi (leçon des Slices 02 et 04). */
+  function createInteractionRoute(deps){
+    const d=deps||{};
+    const dom=d.dom;
+    if(!dom||typeof dom.hover!=='function'||typeof dom.clear!=='function')
+      throw Object.assign(new TypeError('createInteractionRoute : une couche DOM avec hover() et clear() est requise'),
+        {code:'barehands_route_dom_missing'});
+    let cut=false,sink=null,sinkFailures=0;
+    const call=(name,fallback,...args)=>typeof dom[name]==='function'?dom[name](...args):fallback;
+    function publish(tokens){
+      if(!sink)return;
+      try{
+        const semantics=typeof d.semantics==='function'?d.semantics():null;
+        const pinch=(semantics&&semantics.pinch)||{events:[],contacts:[]};
+        sink({now:typeof d.now==='function'?d.now():0,tokens,events:pinch.events||[],contacts:pinch.contacts||[],
+          viewport:typeof d.viewport==='function'?d.viewport():{width:0,height:0},routed:cut});
+      }catch(error){
+        sinkFailures+=1;
+        if(typeof d.log==='function'&&(sinkFailures===1||sinkFailures%600===0))
+          d.log('warn','barehands.remote_frame_sink_failed',
+            {error:String((error&&error.message)||error),failures:sinkFailures});
+      }
+    }
+    return {
+      hover(tokens){
+        if(cut){for(const token of tokens||[])token.hover=false}
+        else dom.hover(tokens);
+        publish(tokens||[]);
+      },
+      takeClicks(){return cut?[]:call('takeClicks',[])},
+      click(click){return cut?false:call('click',false,click)},
+      refusal(){return cut?'':call('refusal','')},
+      targets(){return cut?[]:call('targets',[])},
+      captures(){return cut?[]:call('captures',[])},
+      clear(){dom.clear()},
+      /* Couper (`true`) ou rendre (`false`) la couche DOM. Rend l'état. */
+      route(value){
+        const next=value===true;
+        if(next===cut)return cut;
+        if(next)dom.clear();
+        cut=next;
+        return cut;
+      },
+      routed(){return cut},
+      /* Le lecteur des images : sans argument, se relit (qui écoute ?). */
+      frames(fn){
+        if(fn===undefined)return !!sink;
+        sink=typeof fn==='function'?fn:null;sinkFailures=0;
+        return !!sink;
+      },
+    };
   }
 
   /* Cycle de vie OFF → SLEEP → ACTIVE (décisions 4, 5, 7).
@@ -4722,8 +4822,33 @@ const JarvisBarehandsCore=(function(){
       }catch(error){fail(error,(error&&MESSAGES[error.code])?error.code:'tracking_failed');return}
       if(mine===generation&&(state===STATE.SLEEP||state===STATE.ACTIVE))frame=deps.requestFrame(tick);
     }
-    async function enable(){
-      if(state===STATE.SLEEP||state===STATE.ACTIVE||state===STATE.STARTING)return state;
+    /* **Un démarrage en vol se partage** (Slice 04 de maestro-hands-welcome-open-pages).
+       `enable()` rendait `starting` tout de suite à qui l'appelait pendant un
+       démarrage, donc `activate()` — la voix, la capacité `barehands` du PA —
+       arrivé juste après l'interrupteur maître trouvait encore `starting`,
+       n'avait rien à réveiller, et le canal de commandes répondait « état off
+       au lieu de active » pour une activation qui aboutissait une seconde plus
+       tard. Le démarrage en cours est donc rendu à tous ceux qui le demandent ;
+       `activate()` réveille dès qu'il a tenu. Un démarrage annulé (extinction)
+       rend son état, et un démarrage suivant repart de zéro.
+
+       La promesse partagée est posée **avant** que `start()` ne s'exécute :
+       son début est synchrone (`STARTING`, `emit('starting')`, donc toute la
+       couture de cycle de vie), et un abonné qui rappellerait `enable()` à cet
+       instant doit recevoir ce démarrage-là, pas en lancer un second. */
+    let startup=null;
+    function enable(){
+      if(state===STATE.SLEEP||state===STATE.ACTIVE)return Promise.resolve(state);
+      if(state===STATE.STARTING)return startup||Promise.resolve(state);
+      let settle=null;
+      const running=new Promise(resolve=>{settle=resolve});
+      startup=running;
+      /* `start()` ne rejette pas (il rattrape et publie `error`) ; une levée
+         inattendue rend quand même l'état, jamais une promesse pendante. */
+      start().then(settle,()=>settle(state)).finally(()=>{if(startup===running)startup=null});
+      return running;
+    }
+    async function start(){
       const mine=++generation;
       state=STATE.STARTING;emit('starting');
       try{
@@ -5525,7 +5650,7 @@ const JarvisBarehandsCore=(function(){
 
   return {LM,STATE,STATES,LIVE_STATES,isLiveState,isEngagedState,usableLandmarks,usableQuality,
     USED_LANDMARKS,SECONDARY_LANDMARKS,POSTURE_LANDMARKS,
-    DEFAULTS,MESSAGES,pinchRatio,pinchRatioFor,worldPinchRatioFor,cPoseScore,handQuality,handPosture,handClosure,toScreen,
+    DEFAULTS,MESSAGES,PAGE_SURFACE,PAGE_SURFACES,pageOffer,pinchRatio,pinchRatioFor,worldPinchRatioFor,cPoseScore,handQuality,handPosture,handClosure,toScreen,
     GESTURE,GESTURES,GESTURE_PHASE,GESTURE_SCOPE,GESTURE_RULES,POSTURE_GESTURES,gestureScope,
     gestureRuleFor:ruleFor,
     PINCH_CHANNEL,PINCH_CHANNELS,PINCH_PHASE,PINCH_INTENT,
@@ -5536,7 +5661,7 @@ const JarvisBarehandsCore=(function(){
     TARGET_REGION,TARGET_SIDES,targetBand,regionAt,targetRegionsOf,createTargetResolver,targetIdentity,resolverHandOf,createTargetTelemetry,createSelectionObserver,
     CONTENT_MODE,CONTENT_MODES,SELECTABLE_KINDS,createInteractionEngine,
     PRACTICE_OBJECT_ID,PRACTICE_BOX,createPracticeFrame,
-    createHandTrackManager,createHandTracker,classifyError,createController,
+    createHandTrackManager,createHandTracker,classifyError,createController,createInteractionRoute,
     composeEffective,readTrialValue,createTrialManager,createEffectivePath,TRIAL_HISTORY_MAX};
 })();
 
@@ -6786,6 +6911,20 @@ try{
      l'allocateur de fentes, que la publication des contacts (Slice 04) doit
      interroger. */
   const overlayView=createOverlay(),interactionView=createInteraction();
+  /* **La main pilote Symphonia** (contrat C4, `Core.createInteractionRoute`) :
+     le contrôleur parle à cette interaction routée, jamais directement à la
+     couche DOM. Non coupée, elle lui passe tout ; coupée (cible `symphonia`,
+     décidée par `control_center_barehands_remote.js`), la page de Maestro ne
+     reçoit plus rien et chaque image part au lecteur des images. `controller`
+     n'est lu qu'à l'appel, une fois construit. */
+  const interactionRoute=Core.createInteractionRoute({dom:interactionView,
+    semantics:()=>controller.semantics(),now:()=>performance.now(),
+    viewport:()=>({width:window.innerWidth,height:window.innerHeight}),
+    log:(level,event,data)=>barehandsLog(level,event,data)});
+  /* Le lecteur du bloc `barehands` de `/api/status` pour le flux de la main
+     (`remote_consumer`) : posé par `control_center_barehands_remote.js`, appelé
+     par `gate` à chaque battement, avant toute autre décision. */
+  let remoteStatusSink=null;
 
   /* **Un seul chemin vers le moteur** (Slice 07, refondu par la Slice 04
      adaptative, décision 48) : `Core.createEffectivePath`. Réglages
@@ -6884,12 +7023,13 @@ try{
     options:{sleepTimeoutMs:BH.SLEEP_TIMEOUT_MS,wakeHoldMs:BH.WAKE_HOLD_MS,
       wakeIntervalMs:BH.WAKE_INTERVAL_MS},
     createLandmarker,attachVideo,
-    overlay:overlayView,interaction:interactionView,
+    overlay:overlayView,interaction:interactionRoute,
     /* La couture de la Slice 04, branchée par la Slice 06 : les mains qui
        tiennent une capture. Un geste global se tait pendant qu'une main
        manipule (contrat § 4, `GESTURE_RULES`), sauf la main ouverte — une
-       manipulation qu'on ne peut pas abandonner serait un piège. */
-    captures:()=>interactionView.captures(),
+       manipulation qu'on ne peut pas abandonner serait un piège. Par la route :
+       la cible `symphonia` ne tient aucune capture dans cette page. */
+    captures:()=>interactionRoute.captures(),
     /* **Les seuils par main entrent par ici** (Slice 08, décision 28), lus
        sur la composition effective (Slice 04 adaptative) : essai > profil de
        la main > défaut du moteur (`null`), par paire complète — mélanger un
@@ -7233,6 +7373,13 @@ try{
      une lecture qui réécrirait ce qu'elle vient de lire ferait une boucle
      POST/sondage dont personne ne verrait le bout. */
   function gate(barehands){
+    /* Le flux de la main lit son lecteur dans ce même battement (contrat C4) :
+       avant les retours anticipés ci-dessous, qui ne parlent que de
+       l'interrupteur. Un lecteur qui lève ne coupe pas la réconciliation. */
+    if(remoteStatusSink){
+      try{remoteStatusSink(barehands)}
+      catch(error){console.warn('[barehands] barehands.remote_status_sink_failed',error)}
+    }
     /* Un statut **sans** bloc Bare Hands — Control Center plus ancien, réponse
        tronquée — ne vaut pas « éteint ». On ne devine pas un interrupteur :
        « le serveur dit non » et « le serveur n'a rien dit » sont deux faits,
@@ -9644,14 +9791,22 @@ try{
     api(API).then(state=>{applyAssets(state);refreshPanel()})
       .catch(error=>console.warn('[barehands] assets non relus',String(error&&error.message||error)));
   }
+  /* La place de Bare Hands dans cette page (`Core.pageOffer`, Slice 04b), lue **une fois** sur le marquage du
+     serveur : elle ne change qu'avec le mode du processus ou l'installation des modèles, donc au chargement suivant. */
+  const OFFER=Core.pageOffer((root=>root&&typeof root.getAttribute==='function'
+    ?root.getAttribute('data-barehands-surface'):null)(document.documentElement));
+  console.info('[barehands] barehands.page_surface '+JSON.stringify({surface:OFFER.surface,code:OFFER.code}));
   /* Sections du registre des Réglages (Slice 06) à la place de l'ancien injecteur d'onglet : aucun contrôle ici
      n'allume ni n'éteint Bare Hands (le cycle de vie reste dans la roue). */
   function installSettingsSections(){
     if(typeof registerSettingsSection!=='function'){
       console.error('[barehands] barehands.settings_shell_missing');return}
-    /* `surface:'developer'` (Slice 08 presentation-edition) : Bare Hands est expérimental, hors de la navigation d'une
-       édition produit (inventaire : docs/control-center-shell.md › Product edition UI). */
-    registerSettingsSection({id:SETTINGS_ENTRY.ordinary,category:'interface_interactions',order:30,save:'self',surface:'developer',
+    /* La section ordinaire est une surface `developer` (Slice 08 presentation-edition : hors de la navigation d'une
+       édition produit), **sauf** quand la page fait de Bare Hands un geste du produit (`OFFER.surface` `product` :
+       mode assistant, modèles installés, Slice 04b). Les essais et le diagnostic restent dans Avancé & Diagnostics,
+       catégorie `developer` (inventaire : docs/control-center-shell.md › Product edition UI). */
+    registerSettingsSection({id:SETTINGS_ENTRY.ordinary,category:'interface_interactions',order:30,save:'self',
+      surface:OFFER.surface===Core.PAGE_SURFACE.PRODUCT?'product':'developer',
       label:'Bare Hands',description:'Aperçu de cible, assistance de visée, sensibilité, mise en veille et calibration.',
       mount(host){mountSettings(host,panelHtml(),true)},
       destroy(host){settingsHosts.delete(host)}});
@@ -9668,6 +9823,9 @@ try{
 
   window.JarvisBarehands=Object.freeze({
     version:2,core:Core,contracts:BH,
+    /* La place de Bare Hands dans cette page (`Core.pageOffer`, Slice 04b) : `{surface, code, note, reason}`. La roue
+       et le contrôle du haut la lisent pour refuser d'avance, en le disant, un cycle de vie sans modèles. */
+    offer:()=>OFFER,
     state:()=>({enabled:view.enabled,status:view.status,assets:view.assets,
       controller:controller.state(),lifecycle:lifecycle()}),
     /* **Ce que le moteur applique**, par opposition à `settings()`, qui dit ce
@@ -9897,6 +10055,21 @@ try{
        `jarvis-board-orbital-ui-workspace-rail`) s'en abstient tant qu'il
        rend un nom : ces parcours se conduisent à la souris. */
     openFlow:()=>{const open=openFlow();return open?open.name:null},
+    /* **La main pilote Symphonia** (contrat C4, Slice 04 de
+       maestro-hands-welcome-open-pages) : les trois portes que
+       `control_center_barehands_remote.js` emprunte, et rien d'autre.
+       `route(cut)` coupe (`true`) ou rend (`false`) la couche DOM de cette page ;
+       `frames(fn)` pose le lecteur des images d'interaction ; `status(fn)` celui
+       du bloc `barehands` de `/api/status`. Sans argument, chacune se relit. */
+    remote:Object.freeze({
+      route:value=>value===undefined?interactionRoute.routed():interactionRoute.route(value===true),
+      frames:fn=>interactionRoute.frames(fn),
+      status:fn=>{
+        if(fn===undefined)return !!remoteStatusSink;
+        remoteStatusSink=typeof fn==='function'?fn:null;
+        return !!remoteStatusSink;
+      },
+    }),
     calibration:()=>Object.freeze({running:!!(calibration&&calibration.isRunning()),
       step:calibration?calibration.stepId():null,
       /* Le chien de garde de l'échéance, lu **sur la minuterie elle-même**

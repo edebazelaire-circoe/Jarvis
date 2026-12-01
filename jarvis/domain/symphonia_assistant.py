@@ -29,6 +29,7 @@ import ipaddress
 import json
 from pathlib import Path
 import re
+import secrets
 from typing import Any
 from urllib.parse import parse_qs, quote, urlsplit
 
@@ -604,6 +605,10 @@ class SideEffect(StrEnum):
     READ = "read"
     WRITE = "write"
     DESTRUCTIVE = "destructive"
+    #: Contrat C3 de maestro-hands-welcome-open-pages (décision Humain D4) : réversible, sans donnée de la personne,
+    #: n'agit que sur l'ordinateur où tourne Maestro. Symphonia ne l'accepte que pour une table fermée de noms
+    #: (`barehands`) ; Jarvis ne l'annonce que pour la capacité `barehands` (`symphonia_capabilities.py`).
+    LOCAL_CONTROL = "local_control"
 
 
 @dataclass(frozen=True, slots=True)
@@ -680,7 +685,7 @@ class CapabilityDescriptor:
         try:
             side_effect = SideEffect(data["side_effect"])
         except ValueError as exc:
-            raise WireError("capability.side_effect must be read, write or destructive") from exc
+            raise WireError("capability.side_effect must be read, write, destructive or local_control") from exc
         return cls(data["name"], data["title"], data["description"], side_effect, data["input_schema"],
                    data["output_example"], data.get("timeout_seconds", DEFAULT_CAPABILITY_TIMEOUT_S))
 
@@ -991,36 +996,111 @@ def client_request_id(correlation_id: str) -> str:
     return key
 
 
+# ---------------------------------------------------------------------- accueil de lancement (C2, C6)
+# Tâche maestro-hands-welcome-open-pages, Slice 03 (`docs/symphonia-assistant-mode.md` §§ 5.9 et 9.5). Le tour
+# d'accueil est la route de tour existante avec `kind: "greeting"` (champ additif, contrat Symphonia C2) : un message
+# vide, la clé d'idempotence `jarvis:greeting:<launch_id>`. Le `launch_id` nomme UN lancement de Maestro : le lanceur le
+# tire et le passe à chaque enfant (`JARVIS_LAUNCH_ID`), Core en tire un pour son processus s'il n'en reçoit pas.
+
+#: Genre d'un tour (`kind`) : absent = `message`, le tour d'avant ; `greeting` = l'accueil de lancement.
+TURN_KIND_MESSAGE = "message"
+TURN_KIND_GREETING = "greeting"
+TURN_KINDS = frozenset({TURN_KIND_MESSAGE, TURN_KIND_GREETING})
+#: Variable posée par le lanceur dans l'environnement de chaque enfant (Core, Control Center, Voix).
+LAUNCH_ID_ENV = "JARVIS_LAUNCH_ID"
+LAUNCH_ID_PREFIX = "jvl_"
+_LAUNCH_ID = re.compile(r"jvl_[0-9a-f]{16}")
+#: Corrélation Core d'un tour d'accueil : `greeting:<launch_id>`, donc `client_request_id` = `jarvis:greeting:<launch_id>`
+#: par la règle de toujours (`client_request_id`). Un tour `source = system` portant cette corrélation est l'accueil.
+GREETING_CORRELATION_PREFIX = "greeting:"
+
+
+def new_launch_id() -> str:
+    """Un `launch_id` neuf : `jvl_` + 16 hexadécimaux (aléa du système)."""
+
+    return LAUNCH_ID_PREFIX + secrets.token_hex(8)
+
+
+def parse_launch_id(value: object) -> str:
+    """Le `launch_id` tel quel s'il a la forme `jvl_` + 16 hexadécimaux minuscules ; sinon `WireError`."""
+
+    if not isinstance(value, str) or not _LAUNCH_ID.fullmatch(value):
+        raise WireError("launch_id must be jvl_ followed by 16 lowercase hexadecimal digits", "launch_id_invalid")
+    return value
+
+
+def greeting_correlation_id(launch_id: str) -> str:
+    """La corrélation Core du tour d'accueil de ce lancement : `greeting:<launch_id>`."""
+
+    return GREETING_CORRELATION_PREFIX + parse_launch_id(launch_id)
+
+
+def greeting_launch_id(correlation_id: object) -> str | None:
+    """Le `launch_id` d'une corrélation d'accueil, ou `None` pour tout autre tour (forme exacte exigée)."""
+
+    if not isinstance(correlation_id, str) or not correlation_id.startswith(GREETING_CORRELATION_PREFIX):
+        return None
+    candidate = correlation_id[len(GREETING_CORRELATION_PREFIX):]
+    return candidate if _LAUNCH_ID.fullmatch(candidate) else None
+
+
 @dataclass(frozen=True, slots=True)
 class TurnDispatch:
-    """Corps de `POST /api/assistant/threads/main/messages` envoyé par Jarvis : jamais de `session_id`."""
+    """Corps de `POST /api/assistant/threads/main/messages` envoyé par Jarvis : jamais de `session_id`.
+
+    `kind` (C2, additif) : `None` = champ absent, le tour d'avant (`message` non vide) ; `greeting` = l'accueil de
+    lancement, `message` exactement vide et `client_request_id` = `jarvis:greeting:<launch_id>`. Un `kind: "message"`
+    explicite est accepté et rendu tel quel (aller-retour exact).
+    """
 
     message: str
     client_request_id: str
     maestro_session_id: str
+    kind: str | None = None
 
     _FIELDS = frozenset({"message", "client_request_id", "maestro_session_id"})
+    _ALLOWED = _FIELDS | {"kind"}
 
     def __post_init__(self) -> None:
-        if not isinstance(self.message, str) or not self.message.strip():
-            raise WireError("message is required")
+        if self.kind is not None and self.kind not in TURN_KINDS:
+            raise WireError("kind must be message or greeting", "turn_kind_unknown")
+        if not isinstance(self.message, str):
+            raise WireError("message must be a string")
         if (not isinstance(self.client_request_id, str) or not self.client_request_id.startswith(CLIENT_REQUEST_PREFIX)
                 or len(self.client_request_id) > MAX_CLIENT_REQUEST_ID_CHARS):
             raise WireError("client_request_id must be jarvis:<correlation_id>")
+        if self.is_greeting:
+            if self.message != "":
+                raise WireError("a greeting carries an empty message", "greeting_message_not_empty")
+            if greeting_launch_id(self.client_request_id[len(CLIENT_REQUEST_PREFIX):]) is None:
+                raise WireError("a greeting key must be jarvis:greeting:<launch_id>")
+        elif not self.message.strip():
+            raise WireError("message is required")
         _match(self.maestro_session_id, "maestro_session_id", _OPAQUE_ID)
+
+    @property
+    def is_greeting(self) -> bool:
+        return self.kind == TURN_KIND_GREETING
 
     @classmethod
     def for_turn(cls, text: str, correlation_id: str, maestro_session_id: str) -> TurnDispatch:
         return cls(text, client_request_id(correlation_id), maestro_session_id)
 
+    @classmethod
+    def for_greeting(cls, launch_id: str, maestro_session_id: str) -> TurnDispatch:
+        """Le tour d'accueil de ce lancement (C2) : `kind: "greeting"`, message vide."""
+
+        return cls("", client_request_id(greeting_correlation_id(launch_id)), maestro_session_id, TURN_KIND_GREETING)
+
     def to_payload(self) -> dict[str, Any]:
-        return {"message": self.message, "client_request_id": self.client_request_id,
+        head: dict[str, Any] = {} if self.kind is None else {"kind": self.kind}
+        return {**head, "message": self.message, "client_request_id": self.client_request_id,
                 "maestro_session_id": self.maestro_session_id}
 
     @classmethod
     def from_payload(cls, payload: object) -> TurnDispatch:
-        data = _object(payload, "turn dispatch", allowed=cls._FIELDS, required=cls._FIELDS)
-        return cls(data["message"], data["client_request_id"], data["maestro_session_id"])
+        data = _object(payload, "turn dispatch", allowed=cls._ALLOWED, required=cls._FIELDS)
+        return cls(data["message"], data["client_request_id"], data["maestro_session_id"], data.get("kind"))
 
 
 @dataclass(frozen=True, slots=True)
@@ -1261,12 +1341,15 @@ __all__ = [
     "ASSISTANT_MODE_ENV", "ActionError", "ActionRequest", "ActionResult", "ActionStatus", "ActionsPoll",
     "AssistantConnectionStatus", "AssistantIdentity", "AssistantMode", "AssistantModeConfig", "AssistantModeError",
     "BACKOFF_STEPS_S", "CLIENT_NAME", "CLI_MODE_LOCAL", "CLI_MODE_SYMPHONIA", "CapabilityDescriptor", "ClientIdentity",
-    "ConnectionState", "DEGRADED_MESSAGES", "DegradedReason", "INTERFACE", "LOGIN_LINK_ENV", "LOGIN_LINK_FILE_ENV",
+    "ConnectionState", "DEGRADED_MESSAGES", "DegradedReason", "GREETING_CORRELATION_PREFIX", "INTERFACE",
+    "LAUNCH_ID_ENV", "LAUNCH_ID_PREFIX", "LOGIN_LINK_ENV", "LOGIN_LINK_FILE_ENV",
     "LOCAL_BRAIN_REFUSED", "LOGIN_LINK_INBOX", "MaestroSession", "NOT_READY_FAILURE", "PROTOCOL_HEADER", "PROTOCOL_VERSION", "Platform",
     "RETRY_POLICY", "Refusal", "RefusalReaction", "RefusedCapability", "RegistrationResponse", "RetryPolicy",
     "SYMPHONIA_URL_ENV", "SessionCookie", "SessionRegistration", "SideEffect", "TURN_FAILURE_SPEECH",
+    "TURN_KINDS", "TURN_KIND_GREETING", "TURN_KIND_MESSAGE",
     "TurnDispatch", "TurnDispatched", "TurnFailure", "TurnOutcome", "TurnStatus", "TurnStop", "WireError",
-    "backoff_delay", "classify_refusal", "client_request_id", "failure_speech", "format_instant", "login_link_inbox",
-    "login_link_token", "normalize_symphonia_origin", "parse_instant", "parse_session_cookie", "redemption_url",
+    "backoff_delay", "classify_refusal", "client_request_id", "failure_speech", "format_instant",
+    "greeting_correlation_id", "greeting_launch_id", "login_link_inbox", "login_link_token", "new_launch_id",
+    "normalize_symphonia_origin", "parse_instant", "parse_launch_id", "parse_session_cookie", "redemption_url",
     "refusal_from_payload", "resolve_assistant_mode",
 ]

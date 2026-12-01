@@ -543,6 +543,29 @@ def test_vendor_root_defaults_to_the_bootstrap_install_and_can_be_overridden(tmp
     assert barehands.vendor_root(tmp_path, {barehands.VENDOR_ENV: str(tmp_path / "elsewhere")}) == tmp_path / "elsewhere"
 
 
+def test_the_installed_product_reads_the_assets_its_package_ships_without_any_variable(tmp_path):
+    """D5 : le paquet Windows livre la liste blanche sous `assets/barehands` ; le produit installé (marqueur dans
+    `CODE_ROOT` = `<paquet>/app`) la trouve sans `JARVIS_BAREHANDS_VENDOR_DIR`, la surcharge reste prioritaire."""
+
+    from jarvis import private_runtime as PR
+    from jarvis.domain.errors import ConfigurationError
+    from jarvis.installation import PRODUCT_MARKER, marker_payload
+
+    app = tmp_path / "Jarvis" / PR.APP_DIR
+    app.mkdir(parents=True)
+    (app / PRODUCT_MARKER).write_text(json.dumps(marker_payload()), encoding="utf-8")
+    packaged = tmp_path / "Jarvis" / "assets" / "barehands"
+    assert barehands.vendor_root(app, {}) == packaged == PR.PackageLayout(tmp_path / "Jarvis").barehands_assets_dir
+    assert barehands.describe_assets(packaged)["installed"] is False  # paquet d'avant D5 : le manque se dit
+    install_assets(packaged, names=tuple(barehands.ASSETS))
+    assert barehands.describe_assets(barehands.vendor_root(app, {}))["installed"] is True
+    assert all(barehands.asset_path(packaged, name) for name in barehands.ASSETS)
+    assert barehands.vendor_root(app, {barehands.VENDOR_ENV: str(tmp_path / "admin")}) == tmp_path / "admin"
+    (app / PRODUCT_MARKER).write_text("{", encoding="utf-8")  # marqueur illisible : refus, jamais le dossier d'un checkout
+    with pytest.raises(ConfigurationError):
+        barehands.vendor_root(app, {})
+
+
 async def test_installed_assets_are_served_with_their_type_and_nothing_else(control, vendor, tmp_path):
     install_assets(vendor)
     (tmp_path / "secret.txt").write_text("nope", encoding="utf-8")

@@ -10,10 +10,13 @@ Ce module ne tient que ce que le serveur doit décider :
 
 - les réglages persistants, éteints par défaut, rangés sous
   ``barehands_test_mode`` dans ``runtime/control-center-settings.json`` ;
-- la liste blanche des fichiers MediaPipe servis à la page. Ils ne sont pas
-  versionnés : ``scripts/bootstrap_third_party.py`` les a vendorisés sous
-  ``third_party/barehands/vendor`` (Apache-2.0). Aucun code upstream Barehands
-  (AGPL) n'est repris ici ni dans la page.
+- la liste blanche des fichiers MediaPipe servis à la page (Apache-2.0). Ils ne
+  sont pas versionnés. Dans un checkout, ``scripts/bootstrap_third_party.py``
+  les a vendorisés sous ``third_party/barehands/vendor`` ; dans le produit
+  installé, le paquet Windows livre exactement cette liste sous
+  ``assets/barehands`` (décision D5, ``docs/windows-packaging.md``), lue par
+  ``vendor_root`` sans variable d'environnement. Aucun code upstream Barehands
+  (AGPL) n'est repris ici ni dans la page. Le paquet n'en livre rien non plus.
 
 Forme du module de réglages, comme ``scene_settings`` : ``SETTING_KEY``, une
 lecture **tolérante** (``load``), une écriture **stricte** (``apply``, qui lève
@@ -30,6 +33,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 from typing import Any, Mapping
+
+from jarvis import private_runtime
 
 #: Bloc de réglages. Absent, tout est éteint.
 SETTING_KEY = "barehands_test_mode"
@@ -51,7 +56,8 @@ SCHEMA_VERSION = 2
 #: défaut. C'est la couture de migration, pas un champ à ignorer.
 MIGRATED_SCHEMA_VERSIONS = (1,)
 
-#: Surcharge du dossier des assets vendorisés (ex. un worktree sans install).
+#: Surcharge du dossier des assets vendorisés (ex. un worktree sans install). Elle prime partout, produit installé
+#: compris (surcharge explicite d'administrateur, comme ``JARVIS_FFMPEG_EXE``).
 VENDOR_ENV = "JARVIS_BAREHANDS_VENDOR_DIR"
 
 #: Préfixe HTTP des assets, relatif à la page du Control Center.
@@ -353,10 +359,24 @@ def apply(settings: dict[str, Any], payload: Any) -> dict[str, Any]:
 
 
 def vendor_root(project_root: Path, environ: Mapping[str, str] | None = None) -> Path:
+    """Le dossier qui porte les assets de ``ASSETS`` (mêmes chemins relatifs dans les trois cas).
+
+    1. ``JARVIS_BAREHANDS_VENDOR_DIR`` s'il est posé ;
+    2. produit installé (marqueur ``jarvis-product.json`` dans ``project_root``, le ``CODE_ROOT`` du paquet) :
+       ``<paquet>/assets/barehands``, que le build Windows remplit depuis ses sources épinglées (D5) ;
+    3. checkout de développement : ``third_party/barehands/vendor`` du bootstrap.
+
+    Un marqueur illisible lève ``ConfigurationError`` (``private_runtime.layout_for``) : le produit refuse alors de
+    démarrer de toute façon, jamais un repli silencieux sur le dossier d'un checkout.
+    """
+
     env = os.environ if environ is None else environ
     override = str(env.get(VENDOR_ENV, "") or "").strip()
     if override:
         return Path(override).expanduser()
+    layout = private_runtime.layout_for(Path(project_root))
+    if layout is not None:
+        return layout.barehands_assets_dir
     return Path(project_root) / "third_party" / "barehands" / "vendor"
 
 
@@ -379,6 +399,45 @@ def describe_assets(root: Path) -> dict[str, Any]:
         "base_url": ASSET_ROUTE_PREFIX.rstrip("/"),
         "install_hint": INSTALL_HINT,
     }
+
+
+#: La place de Bare Hands dans la page servie (maestro-hands-welcome-open-pages, Slice 04b ; contrat :
+#: ``docs/barehands-contracts.md`` § 1 › *Bare Hands dans l'édition produit*). Une **classe de surface**, pas une
+#: règle d'affichage : c'est la règle unique de l'édition (``developer_surfaces``) qui décide ensuite de montrer ou non
+#: une surface ``developer``. ``product`` : mode assistant et modèles installés, Bare Hands est un geste du produit (sa
+#: section ordinaire des Réglages est une surface produit) ; ``developer`` : mode local, rien ne change ;
+#: ``unavailable`` : mode assistant sans modèles, le cycle de vie se refuse d'avance et dit pourquoi.
+PAGE_SURFACE_PRODUCT = "product"
+PAGE_SURFACE_DEVELOPER = "developer"
+PAGE_SURFACE_UNAVAILABLE = "unavailable"
+PAGE_SURFACES: tuple[str, ...] = (PAGE_SURFACE_PRODUCT, PAGE_SURFACE_DEVELOPER, PAGE_SURFACE_UNAVAILABLE)
+
+#: Marquage de ``<html>`` dans ``control_center.html``, remplacé par ``ControlCenter.index`` à chaque service de la
+#: page. Non remplacé (page lue telle quelle, tests de page), la page le lit ``developer`` : comme avant la Slice 04b.
+PAGE_SURFACE_PLACEHOLDER = 'data-barehands-surface="__JARVIS_BAREHANDS_SURFACE__"'
+
+
+def page_surface(*, assistant: bool, assets_installed: bool) -> str:
+    """La classe de surface de Bare Hands pour une page servie (voir ``PAGE_SURFACES``).
+
+    Ni l'édition ni le mode développeur n'entrent ici : ils décident de montrer une surface ``developer``, une seule
+    fois, pour toutes les surfaces de la page. En mode assistant le cerveau est le PA, qui allume Bare Hands par sa
+    capacité ``barehands`` (annoncée seulement modèles installés, même dossier) : la personne doit donc pouvoir le
+    régler et le choisir elle-même, et sans modèles, savoir pourquoi elle ne le peut pas.
+    """
+
+    if not assistant:
+        return PAGE_SURFACE_DEVELOPER
+    return PAGE_SURFACE_PRODUCT if assets_installed else PAGE_SURFACE_UNAVAILABLE
+
+
+def page_surface_markup(html: str, surface: str) -> str:
+    """Pose ``surface`` sur ``<html data-barehands-surface>``. Une valeur hors ``PAGE_SURFACES`` est un défaut de
+    l'appelant (``ValueError``), jamais écrite dans la page."""
+
+    if surface not in PAGE_SURFACES:
+        raise ValueError(f"Bare Hands page surface {surface!r} not in {PAGE_SURFACES}")
+    return html.replace(PAGE_SURFACE_PLACEHOLDER, f'data-barehands-surface="{surface}"')
 
 
 def describe(settings: Mapping[str, Any], root: Path) -> dict[str, Any]:

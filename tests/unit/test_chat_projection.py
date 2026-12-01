@@ -16,7 +16,7 @@ import random
 import pytest
 
 from jarvis.domain.chat_projection import (
-    CHAT_EVENT_TYPES, UNKNOWN_FAILURE_CODE, ChatItem, is_chat_event, project_chat,
+    CHAT_EVENT_TYPES, SET_ASIDE_STATUS, UNKNOWN_FAILURE_CODE, ChatItem, is_chat_event, project_chat,
 )
 from jarvis.domain.conversation_event_query import decode_stored_event
 from jarvis.domain.conversation_event_store import StoredConversationEvent
@@ -57,6 +57,11 @@ def failed(source: str, code: str | None = "brain_backend_failed", attempt: int 
                       attributes={} if code is None else {"code": code})
 
 
+def set_aside(source: str, **fields):
+    return make_event(T.BRAIN_TURN_SET_ASIDE, f"set-aside-{source}", correlation_id=f"corr-{source}",
+                      attributes={"code": "address_uncertain"}, **fields)
+
+
 def roles(items) -> list[tuple[str, int]]:
     return [(item.role, item.sequence) for item in items]
 
@@ -89,7 +94,7 @@ def test_is_chat_event_allowlist_exhaustive():
         if is_chat_event(event):
             passing.add(event_type)
     assert passing == set(CHAT_EVENT_TYPES) == {
-        T.USER_TRANSCRIPT_ACCEPTED, T.BRAIN_MESSAGE_PUBLISHED, T.BRAIN_TURN_FAILED}
+        T.USER_TRANSCRIPT_ACCEPTED, T.BRAIN_MESSAGE_PUBLISHED, T.BRAIN_TURN_FAILED, T.BRAIN_TURN_SET_ASIDE}
 
 
 @pytest.mark.parametrize("addressing,shown", [
@@ -116,6 +121,34 @@ def test_refused_uncertain_never_shown():
     items = project_chat(events, conversation_id=CONV)
     assert roles(items) == [("user", 3), ("brain", 4), ("brain", 6)]
     assert all(item.correlation_id != "corr-u" for item in items)
+
+
+def test_set_aside_uncertain_turn_is_shown_with_its_status():
+    """Décision D8 : la phrase que Core a mise de côté sans la lire est montrée, à sa séquence, marquée `set_aside`."""
+    turn = user("u", "uncertain")
+    assert project_chat(stored(turn, make_event(T.BRAIN_TURN_ACCEPTED, "u")), conversation_id=CONV) == ()
+    items = project_chat(stored(turn, make_event(T.BRAIN_TURN_ACCEPTED, "u"), set_aside("u")), conversation_id=CONV)
+    assert roles(items) == [("user", 1)]
+    assert (items[0].event_id, items[0].text, items[0].status, items[0].failure_code) == (
+        turn.event_id, "text u", SET_ASIDE_STATUS, None)
+
+
+def test_set_aside_split_across_pages_and_reply_wins():
+    page_1 = stored(user("u", "uncertain"))
+    page_2 = [StoredConversationEvent(2, BASE, set_aside("u"))]
+    assert project_chat(page_1, conversation_id=CONV) == ()
+    assert [i.status for i in project_chat(page_2 + page_1, conversation_id=CONV)] == [SET_ASIDE_STATUS]
+    # Une réponse du Brain l'emporte, dans les deux ordres : la bulle redevient un tour promu.
+    for events in (stored(user("u", "uncertain"), set_aside("u"), reply("u")),
+                   stored(user("u", "uncertain"), reply("u"), set_aside("u"))):
+        items = project_chat(events, conversation_id=CONV)
+        assert [(i.role, i.status) for i in items] == [("user", None), ("brain", "completed")]
+
+
+def test_set_aside_never_touches_an_addressed_turn_or_another_conversation():
+    assert [i.status for i in project_chat(stored(user("a"), set_aside("a")), conversation_id=CONV)] == [None]
+    elsewhere = stored(user("u", "uncertain"), set_aside("u", conversation_id="conv-b"))
+    assert project_chat(elsewhere, conversation_id=CONV) == ()
 
 
 def test_page_replay_idempotent():

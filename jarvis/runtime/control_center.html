@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="fr" data-product-edition="__JARVIS_PRODUCT_EDITION__" data-developer-surfaces="__JARVIS_DEVELOPER_SURFACES__">
+<html lang="fr" data-product-edition="__JARVIS_PRODUCT_EDITION__" data-developer-surfaces="__JARVIS_DEVELOPER_SURFACES__" data-barehands-surface="__JARVIS_BAREHANDS_SURFACE__">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -22,7 +22,7 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:15px 
    @shell-layer 20: #sceneLayer
    @shell-layer 21: .board-drop::before
    @shell-layer 30: #toolWheel, #barehandsPalette, #presentationRail
-   @shell-layer 32: .dock, #railDock, #barehandsHud, #boardsHud
+   @shell-layer 32: .dock, #railDock, #barehandsHud, #boardsHud, #barehandsRemote
    @shell-layer 33: .panel
    @shell-layer 34: .board-drop-card, #boardDropTray, #jvStudioInspector
    @shell-layer 35: .live-banner
@@ -567,6 +567,10 @@ html:root .panel.chat-panel{top:0;bottom:0;right:0;left:auto;width:var(--shell-c
 .chat-who{display:block;margin-bottom:3px;font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);white-space:normal}
 .chat-msg.user .chat-who{text-align:right}
 .chat-turnfail{align-self:flex-end;max-width:86%;margin-top:-4px;font-size:11.5px;line-height:1.45;color:#ff9eaa;text-align:right}
+/* Décision D8 : phrase entendue que Maestro a mise de côté sans la lire. Discrète (pointillés, texte atténué), jamais
+   coupée ; un seul avis sous la suite, à droite comme la bulle, à la place d'un échec. */
+.chat-msg.user.set-aside{background:transparent;border-style:dashed;border-color:rgba(110,231,255,.28);color:var(--muted)}
+.chat-setaside{align-self:flex-end;max-width:86%;margin-top:-4px;font-size:11.5px;line-height:1.45;color:var(--muted);text-align:right;overflow-wrap:anywhere}
 .chat-note{align-self:flex-start;display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;max-width:100%;padding:2px 2px;font-size:12px;line-height:1.45;color:var(--muted)}
 .chat-note .chat-dots{display:inline-flex;gap:3px}
 .chat-note .chat-dots i{width:5px;height:5px;border-radius:50%;background:var(--accent);opacity:.35;animation:chatDot 1.2s ease-in-out infinite}
@@ -3074,6 +3078,8 @@ const ASSISTANT={block:null};
 function renderAssistant(block){
   const status=window.JarvisAssistantStatus;if(!status)return;
   status.remember(block);ASSISTANT.block=block||null;
+  /* Accueil de lancement quand la Voix ne le dira pas (Slice 03 maestro-hands-welcome-open-pages, § 9.5). */
+  if(window.JarvisAssistantWelcome)JarvisAssistantWelcome.gate(block);
   const view=status.project(block,Date.now()),banner=$('#assistantBanner');
   if(!view.visible){if(!banner.hidden){banner.hidden=true;console.info('[assistant] assistant_banner.hidden '+JSON.stringify({mode:view.mode,state:view.state||null}))}return}
   const changed=banner.hidden||banner.dataset.state!==view.state;
@@ -3645,6 +3651,9 @@ const STATUS={
 /* Canal de commandes du cerveau vers Bare Hands (Slice 12), après le pointeur
    qui pose `window.JarvisBarehands` : `control_center_barehands_commands.js`. */
 /*__CONTROL_CENTER_BAREHANDS_COMMANDS_JS__*/
+/* La main pilote Symphonia (contrat C4) : cible de session, flux de la main vers Symphonia Desktop et contrôle
+   « La main pilote », après le pointeur dont il lit `JarvisBarehands.remote` : `control_center_barehands_remote.js`. */
+/*__CONTROL_CENTER_BAREHANDS_REMOTE_JS__*/
 /* Contrôleur de capture (session-context-recording Slice 10, découpé en
    orbital-ui Slice 04) : `control_center_capture_rail.js`. Ne dessine rien : il
    sonde `/api/captures/status` lui-même et publie `JarvisCaptureRail`. */
@@ -6844,7 +6853,7 @@ function openSettingsTab(tab,options){
    au registre, aucune liste recopiée. */
 function settingsTabs(){
   const registry=window.JarvisSettingsRegistry;
-  return registry?registry.categoriesFor(settingsEditionOptions()).map(c=>({id:c.id,label:c.label,description:c.description})):[];
+  return registry?registry.categoriesFor(settingsEditionOptions(),registry.page).map(c=>({id:c.id,label:c.label,description:c.description})):[];
 }
 /* Ce que l'édition montre des Réglages (Slice 08 presentation-edition) : `JarvisProductEdition` (marquage du serveur,
    confirmé par Core). Sans module, rien n'est caché. */
@@ -6943,7 +6952,7 @@ function renderSettingsHub(){
   const R=window.JarvisSettingsRegistry;
   if(!R){console.error('settings_registry_missing');return}
   $('#settingsHubIcon').innerHTML=settingsIcon('settings');
-  $('#settingsHubGrid').innerHTML=R.categoriesFor(settingsEditionOptions()).map((c,i)=>
+  $('#settingsHubGrid').innerHTML=R.categoriesFor(settingsEditionOptions(),R.page).map((c,i)=>
     `<button type="button" class="set-hub-card" data-hub-category="${esc(c.id)}" aria-describedby="settingsHubDesc-${esc(c.id)}" style="--hue:${SETTINGS_HUE[c.id]||'var(--accent)'};--i:${i}">`
     +`<span class="set-hub-art" aria-hidden="true">${settingsIcon(c.icon||c.id)}</span><span class="set-hub-icon" aria-hidden="true">${settingsIcon(c.icon||c.id)}</span>`
     +(c.supportOnly?'<span class="set-hub-tag">Support</span>':'')

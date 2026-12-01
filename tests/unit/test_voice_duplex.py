@@ -50,7 +50,8 @@ from jarvis.runtime.realtime_audio import (
 )
 from tests.fakes.speech_context import source, context
 from jarvis.runtime.speech_scheduler import SpeechScheduler
-from jarvis.runtime.turn_filters import EchoGuard, looks_like_request, mentions_jarvis, noise_reason
+from jarvis.domain.address_name import mentions_address_name
+from jarvis.runtime.turn_filters import EchoGuard, looks_like_request, noise_reason
 
 CONVERSATION = "conv-duplex"
 RATE = 24000
@@ -1267,8 +1268,8 @@ def test_request_forms_are_recognised():
     assert looks_like_request("Regarde dans mon Drive le fichier des comptes de janvier et donne moi le total")
     assert looks_like_request("Est-ce que tu peux me préparer un résumé de tous les mails reçus hier")
     assert not looks_like_request("il faudrait vraiment que quelqu'un rappelle le client avant ce soir")
-    assert mentions_jarvis("Merci Jarvis !")
-    assert not mentions_jarvis("la jarvisation du projet")
+    assert mentions_address_name("Merci Jarvis !")
+    assert not mentions_address_name("la jarvisation du projet")
 
 
 def test_addressing_follows_the_engagement_window():

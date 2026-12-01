@@ -537,6 +537,9 @@ class SpeechScheduler:
         self._stopping = False
         self._source_generation = 0
         self._stream_connected = False
+        #: Posé à chaque abonnement réussi à `/v1/events`, retiré à la coupure : `wait_subscribed` (accueil de
+        #: lancement, Slice 03 maestro-hands-welcome-open-pages) attend dessus au lieu de sonder.
+        self._subscribed = asyncio.Event()
         self._wakeup = asyncio.Event()
         self._active: _ActiveSpeech | None = None
         # Sorties fournisseur commencées et pas encore terminées, quelle qu'en
@@ -643,6 +646,7 @@ class SpeechScheduler:
         self._stopping = True
         self._source_complete = False
         self._stream_connected = False
+        self._subscribed.clear()
         self._source_generation += 1
         # Solde des tours de présentation restés muets : la session s'arrête,
         # plus rien ne leur viendra. Sans cette ligne, le dernier tour d'une
@@ -1641,6 +1645,7 @@ class SpeechScheduler:
                     data={"conversation_id": self.conversation_id, "code": "core_event_stream_closed"},
                 )
             self._stream_connected = False
+            self._subscribed.clear()
             self._source_unknown("stream_gap")
             await self._close_stream(stream)
             # Décision 31 : pas de rejeu. Ce qui a été manqué est perdu, donc
@@ -1986,10 +1991,25 @@ class SpeechScheduler:
             analysis.update_source(source=self._current_source, source_complete=self._source_complete,
                                    invalidated_dependencies=tuple(self._invalidated_dependencies)[:256])
 
+    async def wait_subscribed(self, timeout_s: float) -> bool:
+        """Vrai dès que l'abonnement à `/v1/events` est établi, faux après `timeout_s` (ou à l'arrêt).
+
+        Core ne rejoue rien (Décision 31) : ce qu'un appelant fait publier avant l'abonnement serait perdu.
+        """
+
+        if self._stream_connected:
+            return True
+        try:
+            await asyncio.wait_for(self._subscribed.wait(), timeout_s)
+        except TimeoutError:
+            return False
+        return self._stream_connected
+
     def _subscription_ready(self) -> None:
         if self._stopping:
             return
         self._stream_connected = True
+        self._subscribed.set()
         self._resync_interaction_mode()
         self._source_unknown("subscribed")
 

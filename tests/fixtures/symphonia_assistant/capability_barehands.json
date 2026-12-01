@@ -1,0 +1,16 @@
+{
+  "name": "barehands",
+  "title": "Bare Hands, piloter à la main",
+  "description": "Active ou met en veille Bare Hands sur l'ordinateur de la personne : la caméra de Maestro suit sa main, qui pilote alors l'interface de Symphonia (pointer, clic gauche, clic droit, glisser). À n'appeler que lorsque la personne le demande (« active les mains », « mets les mains en veille »).",
+  "side_effect": "local_control",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "action": {"type": "string", "enum": ["activate", "sleep"], "description": "activate : la main pilote ; sleep : la caméra reste prête, la main ne pilote plus"}
+    },
+    "required": ["action"],
+    "additionalProperties": false
+  },
+  "output_example": {"lifecycle": "active", "target": "symphonia"},
+  "timeout_seconds": 10
+}

@@ -73,6 +73,7 @@ mécanisme), **outillage** (développement et essais seulement, hors produit).
 | Paquet Windows (roues `win_amd64`, `pywin32`) | `packaging/windows/*` | Windows par nature | macOS : `packaging/macos/*` (plan) |
 | Démarrage automatique | `scripts/windows_autostart.ps1` | Windows par nature | macOS : `LaunchAgent` à concevoir |
 | Mot de réveil (openWakeWord, onnxruntime) | `requirements-internal.*` | à adapter | roues macOS à verrouiller par architecture ; build interne seulement (HD-V12-01) |
+| Assets MediaPipe du Bare Hands natif (décision D5, 2026-11-30) | `packaging/windows/build_package.py` (`build_browser_assets`), politique `browser_assets`, `PackageLayout.barehands_assets_dir` | à adapter | voir *Assets Bare Hands* : même manque qu'avait le paquet Windows avant D5 |
 | Raccourci global F9 (`pynput`) | voix | à adapter | sur Mac, `pynput` exige Accessibilité / Surveillance de l'entrée ; dépendances `pyobjc-*` (`platform_policy.json`) |
 | Micro (`sounddevice`/PortAudio) | voix | gardé (non éprouvé) | CoreAudio par la roue ; permission micro + entitlement `audio-input` |
 | Harnais Remotion, `e2e_session_capture`, `testlab`, `worktrees.py` | `scripts/`, `jarvis/testlab/` | outillage | `taskkill`, `windll`, PowerShell : hors produit |
@@ -137,7 +138,20 @@ comme hôte canonique et distinct de `127.0.0.1`. À trancher avant tout essai p
 
 Disposition prévue : `Jarvis.app/Contents/MacOS/jarvis-launcher` lance
 `../Resources/package/runtime/python/bin/python3 -B -m jarvis launch` ; `Contents/Resources/package/` porte le même
-arbre que le paquet Windows (`app/`, `runtime/python`, `runtime/node`, `licenses/`, manifestes). L'état de
+arbre que le paquet Windows (`app/`, `runtime/python`, `runtime/node`, `assets/barehands`, `licenses/`, manifestes).
+
+### Assets Bare Hands (décision D5)
+
+**Oui, macOS a le même manque**, au 2026-11-30 : le paquet Windows livre depuis D5 les six assets MediaPipe de la
+liste blanche du Bare Hands natif sous `assets/barehands` ([windows-packaging.md](windows-packaging.md) › *Bare Hands
+assets*), mais aucun paquet macOS n'est construit (pas de commande `build`), donc rien ne les livre sur Mac ; un
+produit Mac installé dirait `assets_missing`. Ce qui est déjà portable et n'aura pas à changer : les fichiers (JS,
+WASM, modèle `.task`) ne dépendent pas de la plateforme ; le produit les lit par `PackageLayout.barehands_assets_dir`
+(même chemin relatif sur les deux plateformes) via `barehands_test_mode.vendor_root` ; `verify_package`, partagé, suit
+déjà l'arbre `assets`. **À faire** quand le `build` de `macos_package.py` existera (non implémenté ici) : appeler
+`build_browser_assets` avec l'entrée `browser_assets` de la politique (mêmes épingles, même avis de licence) et
+ajouter à la sonde du paquet Mac la vérification Bare Hands de la sonde Windows. Un checkout de développement Mac
+utilise, comme sous Windows, `scripts/bootstrap_third_party.py`. L'état de
 l'utilisateur ne vit jamais dans le bundle (signé, en lecture seule) mais dans `~/Library/Application Support`.
 Distribution : `Jarvis-<version>-macos-<arch>.dmg`.
 

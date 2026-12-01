@@ -157,7 +157,7 @@ def test_navigation_is_drawn_from_the_registry_and_cycles_categories():
     # Les onglets viennent du registre filtré par l'édition, jamais d'une liste recopiée dans la page.
     start = page.index("function settingsTabs(){")
     tabs = page[start : page.index("\n}", start)]
-    assert "registry.categoriesFor(settingsEditionOptions()).map(" in tabs
+    assert "registry.categoriesFor(settingsEditionOptions(),registry.page).map(" in tabs
     assert "CATEGORIES" not in tabs and "[{id:" not in tabs
 
 

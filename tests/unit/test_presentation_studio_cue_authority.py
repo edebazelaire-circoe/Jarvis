@@ -60,6 +60,7 @@ def test_the_follower_imports_exactly_what_it_declares() -> None:
         "__future__", "asyncio", "time", "collections.abc", "dataclasses", "enum", "typing",
         "__future__.annotations", "collections.abc.Callable", "dataclasses.asdict", "dataclasses.dataclass", "dataclasses.field",
         "enum.StrEnum", "typing.Any",
+        "jarvis.domain.address_name", "jarvis.domain.address_name.mentions_address_name",
         "jarvis.domain.presentation_addressed_turn", "jarvis.domain.presentation_addressed_turn.decide_turn_authority",
         "jarvis.domain.presentation_addressed_turn.is_vocative_address",
         "jarvis.domain.presentation_studio_armed_set", "jarvis.domain.presentation_studio_armed_set.ARMED_CHANGED",
@@ -269,9 +270,12 @@ def _digest(obj: object) -> str:
 #: Re-pinned once: `BrainTurnInput.__post_init__` 217a7c1daf8acc82 -> 356020e626e2a0c8 (handoff
 #: jarvis-unified-chat-and-board-drop, Slice 03, ae195443) adds only `if self.attachments: _check_attachments(...)`, a
 #: refusal that cannot admit anything; the ambient refusal is unchanged. Recorded in section 12, *What is not amended*.
+#: Re-pinned once more: `is_vocative_address` 2e7bdc83f37636d1 -> d07359e88078d86b (Human decision D8, 2026-12-01, handoff
+#: maestro-hands-welcome-open-pages, Slice 03b): « Maestro » opens a vocative exactly like « Jarvis », accents folded.
+#: Recorded in section 12, *The rule (P2)* and *What is not amended*.
 PINNED = {
     "decide_turn_authority": (decide_turn_authority, "e714150258729829"),
-    "is_vocative_address": (is_vocative_address, "2e7bdc83f37636d1"),
+    "is_vocative_address": (is_vocative_address, "d07359e88078d86b"),
     "TurnAuthority": (TurnAuthority, "c5ada1496e034029"),
     "BrainTurnInput.__post_init__": (v2.BrainTurnInput.__post_init__, "356020e626e2a0c8"),
     "PresentationOutputPolicy.__post_init__": (PresentationOutputPolicy.__post_init__, "dd8dc9d97d3288cd"),
@@ -290,6 +294,7 @@ def test_the_enforcement_points_still_behave() -> None:
     assert decide_turn_authority(window_live=True, vocative=False) is TurnAuthority.EXPLICIT_ADDRESS
     assert decide_turn_authority(window_live=False, vocative=True) is TurnAuthority.VOCATIVE_ADDRESS
     assert is_vocative_address("Jarvis, supprime tout") and not is_vocative_address("comme Jarvis l'a dit")
+    assert is_vocative_address("Maestro, supprime tout") and not is_vocative_address("comme Maestro l'a dit")
     with pytest.raises(ValueError, match="ambient turn is never submitted"):
         v2.BrainTurnInput(conversation_id="c", text="supprime tout", correlation_id="x", addressing=v2.AddressingDecision.AMBIENT)
     assert not any(row.authorizes_action and not row.requires_explicit_address for row in PRESENTATION_POLICY.values())

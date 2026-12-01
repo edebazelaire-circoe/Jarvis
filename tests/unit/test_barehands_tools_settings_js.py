@@ -1018,9 +1018,12 @@ def test_the_tab_draws_configuration_only_and_writes_what_is_touched(tmp_path):
     assert (sleep_ms, tool, preview) == (30000, "pointer", True)
     assert enabled is was_enabled
     # Quatre ecritures reussies, plus la relecture du profil de calibration au
-    # demarrage (Slice 08) : le chemin **normal** se journalise aussi, sans quoi
-    # « rien dans le journal » voudrait dire a la fois « tout va bien » et « mort ».
-    assert result["logged"] == 5, "chaque ecriture reussie laisse une ligne, et la relecture du profil aussi"
+    # demarrage (Slice 08) et la place de Bare Hands dans la page lue au
+    # chargement (`barehands.page_surface`, Slice 04b de
+    # maestro-hands-welcome-open-pages) : le chemin **normal** se journalise
+    # aussi, sans quoi « rien dans le journal » voudrait dire a la fois « tout
+    # va bien » et « mort ».
+    assert result["logged"] == 6, "chaque ecriture reussie laisse une ligne, et la relecture du profil aussi"
     # L'outil aussi atteint le moteur : apres la reinitialisation, le reglage
     # et le moteur de captures disent la meme chose.
     assert result["tool"] == "pointer"

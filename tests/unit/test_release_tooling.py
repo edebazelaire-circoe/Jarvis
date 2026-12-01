@@ -393,6 +393,34 @@ def test_an_internal_wheel_must_stay_reserved_to_the_internal_channel(tmp_path):
     (windows / "requirements-internal.lock").write_text(lock + "httpx==0.28.1 --hash=sha256:" + "0" * 64 + "\n", encoding="utf-8")
     assert "internal wheel httpx is also in the production lock" in V.internal_lock_findings(tmp_path)
 
+
+def test_the_package_ships_the_bare_hands_allowlist_and_never_the_agpl_snapshots(tmp_path):
+    """D5 : MediaPipe livré à tous les canaux, exactement la liste blanche ; Barehands et ai-visualizer (AGPL) exclus
+    de tous les canaux."""
+
+    windows = tmp_path / "packaging" / "windows"
+    windows.mkdir(parents=True)
+    real = json.loads((ROOT / "packaging" / "windows" / "third_party_policy.json").read_text(encoding="utf-8"))
+    assert V.browser_asset_findings(ROOT) == []
+
+    def findings(edit) -> list[str]:
+        policy = json.loads(json.dumps(real))
+        edit(policy)
+        (windows / "third_party_policy.json").write_text(json.dumps(policy), encoding="utf-8")
+        return V.browser_asset_findings(tmp_path)
+
+    assert findings(lambda policy: None) == []
+    barehands = next(item for item in real["excluded"] if item["id"] == "barehands")
+    assert findings(lambda policy: policy["excluded"].remove(barehands)) == [
+        "barehands (AGPL) is not excluded from every channel of the package"]
+    assert findings(lambda policy: next(item for item in policy["excluded"] if item["id"] == "ai-visualizer")
+                    .update(channels=["production"])) == ["ai-visualizer (AGPL) is not excluded from every channel of the package"]
+    assert "not bundled" in findings(lambda policy: policy.pop("browser_assets"))[0]
+    assert "reserved to channels ['internal']" in findings(
+        lambda policy: policy["browser_assets"]["mediapipe-tasks-vision"].update(channels=["internal"]))[0]
+    assert "not exactly the allowlist" in findings(
+        lambda policy: policy["browser_assets"]["mediapipe-tasks-vision"]["files"].pop("wasm/vision_wasm_nosimd_internal.js"))[0]
+
 def test_release_info_refuses_a_package_and_an_installer_that_do_not_belong_together(tmp_path):
     """QA S10 R2 (essai réel : une identité « verte » pour un paquet d'une autre révision, sans porte ni essai) et m7."""
 
