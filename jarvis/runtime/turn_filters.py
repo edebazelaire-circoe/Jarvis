@@ -20,6 +20,8 @@ import unicodedata
 from collections import deque
 from collections.abc import Callable
 
+from jarvis.domain.address_name import mentions_address_name
+
 # Formules que les modèles de transcription produisent sur du silence ou du
 # bruit : elles viennent des sous-titres de leur corpus d'entraînement, jamais
 # de l'utilisateur. Comparées sur la forme normalisée (minuscules, sans accents
@@ -122,7 +124,8 @@ def noise_reason(text: str, *, near_playback: bool = False) -> str | None:
     - `residual_echo` : au plus `MAX_ECHO_WORDS` mots, dont aucun de
       `SHORT_INTERRUPTION_WORDS`.
 
-    Le nom prononcé l'emporte sur les deux : « Stop Jarvis » reste un propos.
+    Le nom prononcé l'emporte sur les deux : « Stop Jarvis », « Stop Maestro »
+    restent des propos (règle du nom, `jarvis/domain/address_name.py`).
     """
 
     stripped = (text or "").strip()
@@ -138,7 +141,7 @@ def noise_reason(text: str, *, near_playback: bool = False) -> str | None:
     tokens = normalized.split()
     if all(token in FILLERS for token in tokens):
         return "filler"
-    if not near_playback or mentions_jarvis(stripped):
+    if not near_playback or mentions_address_name(stripped):
         return None
     if any(token in SHORT_INTERRUPTION_WORDS for token in tokens):
         return None
@@ -147,12 +150,6 @@ def noise_reason(text: str, *, near_playback: bool = False) -> str | None:
     if len(tokens) <= MAX_ECHO_WORDS:
         return "residual_echo"
     return None
-
-
-def mentions_jarvis(text: str) -> bool:
-    """Le nom est prononcé, où que ce soit dans la phrase (« merci Jarvis »)."""
-
-    return "jarvis" in words(text)
 
 
 # Verbes qui ouvrent une consigne à l'impératif (« Regarde dans mon Drive… »,

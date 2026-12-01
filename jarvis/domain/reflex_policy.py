@@ -6,6 +6,8 @@ from enum import StrEnum
 import re
 import unicodedata
 
+from jarvis.domain.address_name import ADDRESS_NAMES
+
 
 class ReflexAction(StrEnum):
     WAIT = "wait"
@@ -23,7 +25,8 @@ class ReflexDecision:
 
 def normalized_tokens(text: str) -> list[str]:
     """Jetons comparables d'une transcription : minuscules, sans accents, sans
-    ponctuation, et sans le mot d'éveil s'il ouvre la phrase.
+    ponctuation, et sans le nom de l'assistant s'il ouvre la phrase (« Jarvis »,
+    « Maestro » : règle du nom, `jarvis/domain/address_name.py`).
 
     Extrait de `conversational_wait_reason` **sans changement de comportement**
     pour que le classement de situation du mode présentation
@@ -34,7 +37,8 @@ def normalized_tokens(text: str) -> list[str]:
 
     normalized = "".join(char for char in unicodedata.normalize("NFKD", text.casefold()) if not unicodedata.combining(char))
     tokens = re.findall(r"[a-z0-9]+", normalized)
-    if tokens[:1] == ["jarvis"]:
+    if tokens and tokens[0] in ADDRESS_NAMES:
+        # Règle du nom (D8) : « Maestro, … » se lit comme « Jarvis, … ».
         tokens = tokens[1:]
     return tokens
 

@@ -33,6 +33,7 @@ from jarvis.domain.voice_playback import (
     VoiceDevicePlaybackStatus, VoicePlaybackManifest,
 )
 from jarvis.domain.brain_context import BrainPresentationContext
+from jarvis.domain.address_name import ADDRESS_NAMES, fold_text, mentions_address_name, opens_with_address_name
 from jarvis.domain.conversation_events import ConversationEventType
 from jarvis.domain.presentation_addressed_turn import (
     TurnAuthority,
@@ -45,7 +46,7 @@ from jarvis.protocol.client import CoreProtocolError, LocalCoreClient
 from jarvis.runtime.conversation_event_forwarder import PRODUCER_REALTIME_AUDIO, optional_id
 from jarvis.runtime.journal import RuntimeJournal
 from jarvis.runtime.output_admission import OutputAdmission, OutputAdmissionState
-from jarvis.runtime.turn_filters import EchoGuard, looks_like_request, mentions_jarvis, noise_reason, words
+from jarvis.runtime.turn_filters import EchoGuard, looks_like_request, noise_reason, words
 
 if TYPE_CHECKING:
     from jarvis.audio.duplex import CaptureProcessor
@@ -205,13 +206,17 @@ _DROPPED_TRANSCRIPT_MESSAGE = "Segment écarté : texte non journalisé"
 #: « Jarvis mute » d'abord ; « stop listening » / « arrête d'écouter » sont ses
 #: variantes, sur le même chemin (`on_mute`) - pas de détecteur ni d'état de plus.
 #: Rien de libre : « va dormir », « go to sleep », « stop » seul restent des
-#: demandes ordinaires.
-SLEEP_COMMANDS: frozenset[tuple[str, ...]] = frozenset({
-    ("jarvis", "mute"),
-    ("jarvis", "stop", "listening"),
-    ("jarvis", "arrête", "d", "écouter"),
-    ("jarvis", "arrete", "d", "ecouter"),
-})
+#: demandes ordinaires. Règle du nom (D8, `jarvis/domain/address_name.py`) :
+#: « Maestro mute » vaut « Jarvis mute », chaque nom ouvre les mêmes formules.
+SLEEP_COMMAND_TAILS: tuple[tuple[str, ...], ...] = (
+    ("mute",),
+    ("stop", "listening"),
+    ("arrête", "d", "écouter"),
+    ("arrete", "d", "ecouter"),
+)
+SLEEP_COMMANDS: frozenset[tuple[str, ...]] = frozenset(
+    (name, *tail) for name in ADDRESS_NAMES for tail in SLEEP_COMMAND_TAILS
+)
 
 
 def is_sleep_command(text: str) -> bool:
@@ -225,6 +230,10 @@ def is_sleep_command(text: str) -> bool:
         " " if unicodedata.category(char).startswith("P") else char
         for char in text.casefold()
     ).split()
+    if words:
+        # Le nom se compare sans ses accents (« Maëstro mute ») ; la suite garde
+        # ses deux graphies listées, comme avant.
+        words[0] = fold_text(words[0])
     return tuple(words) in SLEEP_COMMANDS
 
 
@@ -292,7 +301,8 @@ class ConservativeAddressingClassifier:
     le bridge en mode continu). `None` : pas de fenêtre (mode legacy, un tour
     par appui, toujours engagé).
 
-    - Nom prononcé : adressé, toujours.
+    - Nom prononcé (« Jarvis » ou « Maestro », décision D8,
+      `jarvis/domain/address_name.py`) : adressé, toujours.
     - Pas engagé : incertain. Une phrase captée à côté après des minutes de
       silence part au cerveau avec la marque du doute (Décision 44), sans
       accusé de réception de la surface.
@@ -309,7 +319,7 @@ class ConservativeAddressingClassifier:
         normalized = " ".join(text.casefold().strip().split())
         if not normalized:
             return AddressingDecision.AMBIENT
-        if normalized.startswith("jarvis") or mentions_jarvis(text):
+        if opens_with_address_name(text) or mentions_address_name(text):
             return AddressingDecision.ADDRESSED
         if not active:
             return AddressingDecision.AMBIENT
@@ -5115,7 +5125,7 @@ class RealtimeConversationBridge:
             # était peut-être pas adressée.
             #
             # « Jarvis mute » ne peut pas tomber ici : toute phrase
-            # mentionnant « jarvis » est classée ADDRESSED, donc
+            # mentionnant un nom (« jarvis », « maestro ») est classée ADDRESSED, donc
             # la commande reste traitée plus bas, avant tout envoi
             # au cerveau, exactement comme avant.
             await self._call(self.on_ambient)

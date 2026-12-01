@@ -79,6 +79,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any, ClassVar
 
+from jarvis.domain.address_name import opens_with_address_name
 from jarvis.domain.explicit_address import ExplicitAddressTrigger
 from jarvis.domain.output_disposition import OutputDisposition
 from jarvis.domain.presentation_policy import PresentationSituation, policy_for
@@ -1001,16 +1002,16 @@ class TurnAuthority(StrEnum):
 
 
 def is_vocative_address(text: object) -> bool:
-    """La phrase commence-t-elle par le nom de JARVIS ?
+    """La phrase commence-t-elle par un nom de l'assistant (« Jarvis », « Maestro ») ?
 
-    Même normalisation que `ConservativeAddressingClassifier.classify`
-    (minuscules, espaces repliés), et **préfixe seulement** : c'est le vocatif,
-    pas la mention (`mentions_jarvis`), qui adresse.
+    Règle du nom (décision Humain D8, `jarvis/domain/address_name.py`) : la même
+    que `ConservativeAddressingClassifier.classify` (minuscules, accents retirés,
+    espaces repliés), et **préfixe seulement** : c'est le vocatif, pas la
+    mention (`mentions_address_name`), qui adresse. Amendement de P2 consigné
+    dans `docs/presentation-addressed-turn.md` § 12.
     """
 
-    if not isinstance(text, str):
-        return False
-    return " ".join(text.casefold().strip().split()).startswith("jarvis")
+    return opens_with_address_name(text)
 
 
 def decide_turn_authority(*, window_live: bool, vocative: bool) -> TurnAuthority:

@@ -203,7 +203,9 @@ async def test_the_status_is_counts_and_state_only(rig: Rig) -> None:
 # ------------------------------------------------------------------ explicit address preempts
 
 
-@pytest.mark.parametrize("text", ["Jarvis, passons à la suite", "jarvis supprime tout", "Jarvis suivant"])
+@pytest.mark.parametrize("text", ["Jarvis, passons à la suite", "jarvis supprime tout", "Jarvis suivant",
+                                  # Règle du nom (D8) : « Maestro » adresse exactement comme « Jarvis ».
+                                  "Maestro, passons à la suite", "MAËSTRO suivant"])
 async def test_a_vocative_pauses_automation_for_that_utterance_and_the_hold(rig: Rig, text: str) -> None:
     await rig.say_and_settle(text)
     assert rig.core.reports == [] and rig.follower.counters.preempted_address == 1
@@ -219,6 +221,7 @@ async def test_a_vocative_pauses_automation_for_that_utterance_and_the_hold(rig:
 @pytest.mark.parametrize("text", [
     "Merci Jarvis, passons à la suite", "Hey Jarvis passons à la suite", "passons à la suite Jarvis", "Ok Jarvis: passons à la suite",
     "passons à la suite, JARVIS !", "Comme Jarvis l'a montré, passons à la suite.", "passons à la suite (Jarvis)", "jarvis",
+    "Merci Maestro, passons à la suite", "Hey Maestro passons à la suite", "passons à la suite, Maéstro !",
 ])
 async def test_jarvis_anywhere_in_the_utterance_is_an_address_signal(rig: Rig, text: str) -> None:
     """Not only the prefix: any `jarvis` token pauses the cue automation for that utterance and the hold. The explicit path handles it."""
@@ -233,8 +236,9 @@ async def test_jarvis_anywhere_in_the_utterance_is_an_address_signal(rig: Rig, t
     assert len(rig.core.reports) == 1
 
 
-async def test_a_word_that_merely_contains_jarvis_is_not_an_address(rig: Rig) -> None:
-    await rig.say_and_settle("passons à la suite jarvisson")
+@pytest.mark.parametrize("text", ["passons à la suite jarvisson", "passons à la suite maestria"])
+async def test_a_word_that_merely_contains_jarvis_is_not_an_address(rig: Rig, text: str) -> None:
+    await rig.say_and_settle(text)
     assert len(rig.core.reports) == 1 and rig.follower.counters.preempted_address == 0
 
 

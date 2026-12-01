@@ -171,6 +171,9 @@ def test_the_pure_authority_rule() -> None:
     assert is_vocative_address("  JARVIS,   montre la courbe")
     assert not is_vocative_address("comme Jarvis l'a montré hier")
     assert not is_vocative_address(None)
+    # Règle du nom (D8, 2026-12-01) : « Maestro » ouvre un vocatif exactement comme « Jarvis ».
+    assert is_vocative_address("Maestro, montre la courbe") and is_vocative_address("  MAËSTRO   montre la courbe")
+    assert not is_vocative_address("comme Maestro l'a montré hier")
     for code in WINDOW_REFUSAL_CODES:
         assert authority_after_open(code, applied=False, vocative=False) is TurnAuthority.AMBIENT
         assert authority_after_open(code, applied=False, vocative=True) is TurnAuthority.VOCATIVE_ADDRESS

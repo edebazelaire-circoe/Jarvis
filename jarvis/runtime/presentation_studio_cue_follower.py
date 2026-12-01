@@ -48,9 +48,10 @@ from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 from typing import Any
 
+from jarvis.domain.address_name import mentions_address_name
 from jarvis.domain.presentation_addressed_turn import decide_turn_authority, is_vocative_address
 from jarvis.domain.presentation_studio_armed_set import ARMED_CHANGED
-from jarvis.domain.presentation_studio_cues import ArmedCues, CueMatch, CueMatcher, Verdict, parse_armed, phrase_tokens
+from jarvis.domain.presentation_studio_cues import ArmedCues, CueMatch, CueMatcher, Verdict, parse_armed
 
 KIND = "presentation.studio"
 #: Réponses de Core après lesquelles l'ensemble tenu est périmé : on le retire et on le retire du serveur.
@@ -267,13 +268,13 @@ class PresentationStudioCueFollower:
         return True
 
     def _addressed(self, text: str, now: float) -> bool:
-        """Quelqu'un parle-t-il à JARVIS ? Fenêtre, vocatif, \"jarvis\" n'importe où, tour en cours ou à peine fini. Illisible = adressé."""
+        """Quelqu'un parle-t-il à JARVIS ? Fenêtre, vocatif, un nom (\"jarvis\", \"maestro\") n'importe où, tour en cours ou à peine fini. Illisible = adressé."""
 
         try:
             moved = self._marker_moved(now)
             authority = decide_turn_authority(window_live=bool(self._window_live()), vocative=is_vocative_address(text))
             busy = bool(self._turn_in_flight())
-            named = "jarvis" in phrase_tokens(text)
+            named = mentions_address_name(text)
         except Exception as exc:  # noqa: BLE001 - fail closed: unreadable address probes silence the automation, and say so
             self.counters.probe_errors += 1
             if not self._probe_warned:

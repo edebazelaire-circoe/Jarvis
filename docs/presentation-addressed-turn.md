@@ -501,8 +501,14 @@ admission or an `on_addressed` call **only if**:
 | Authority | Evidence | Where |
 | --- | --- | --- |
 | `explicit_address` | an armed, unexpired window (`window_live()`), served once | `PresentationAddressedTurnService.window_live` / `open` |
-| `vocative_address` | the normalized transcript **starts with** `jarvis` | `is_vocative_address` |
-| `ambient` | anything else — engaged short questions, `UNCERTAIN`, a mention mid-sentence ("comme Jarvis l'a montré hier") | — |
+| `vocative_address` | the normalized transcript (casefolded, accents folded, spaces collapsed) **starts with** a product name, `jarvis` or `maestro` | `is_vocative_address` → `opens_with_address_name` (`jarvis/domain/address_name.py`) |
+| `ambient` | anything else — engaged short questions, `UNCERTAIN`, a mention mid-sentence ("comme Jarvis l'a montré hier", "comme Maestro l'a dit") | — |
+
+**Amendment (Human decision D8, 2026-12-01, handoff maestro-hands-welcome-open-pages, Slice 03b).** « Maestro » is the
+product name and addresses exactly like « Jarvis », in every mode: « Maestro, montre la courbe » is a vocative,
+« MAËSTRO montre… » too (accents folded). Nothing else of P2 moves — still a prefix, never a mention, no greeting
+word in front (« Hey Maestro, … » is not a vocative, exactly like « Hey Jarvis, … », whose wake word is suspended
+during an ACTIVE session). `is_vocative_address` was re-pinned for it (*What is not amended* below).
 
 The predicate is pure (`decide_turn_authority`, `authority_after_open`,
 `TurnAuthority`, `WINDOW_REFUSAL_CODES` in
@@ -514,7 +520,7 @@ authorized transcript is routed as `ADDRESSED`: the shape doubt of Decision 44
 no longer applies to something explicitly addressed. There is **no implicit
 follow-up rule**: answering `CLARIFICATION_TEXT` needs a new press or a vocative.
 
-`jarvis mute` keeps working because it is a vocative; it is checked before the
+`jarvis mute` (and `maestro mute`, D8) keeps working because it is a vocative; it is checked before the
 turn is opened, so it never consumes a window. Barge-in is acoustic and never
 reaches this code.
 
@@ -601,6 +607,10 @@ never submitted) and `PresentationOutputPolicy.__post_init__` (`authorizes_actio
 One later, reviewed re-pin: handoff jarvis-unified-chat-and-board-drop (Slice 03) added to `BrainTurnInput.__post_init__`
 only a validation of written-turn attachments (`_check_attachments`: Artifact ids, distinct, bounded). It can only refuse a
 turn, the ambient refusal is unchanged, and the pin moved from `217a7c1daf8acc82` to `356020e626e2a0c8`.
+A second reviewed re-pin: Human decision D8 (2026-12-01, handoff maestro-hands-welcome-open-pages, Slice 03b) makes
+`is_vocative_address` read the shared name rule (`opens_with_address_name`: `jarvis` or `maestro`, accents folded).
+It adds one admitting name and nothing else (still a prefix, never a mention); the pin moved from `2e7bdc83f37636d1`
+to `d07359e88078d86b`. `decide_turn_authority` and `TurnAuthority` are untouched.
 `AmbientTriggerKind` stays closed (a cue match is not a trigger kind); `AmbientUtterance`, `AmbientTrigger` and
 `AmbientAnalysis` keep `authorizes_actions = False`.
 
@@ -624,8 +634,9 @@ turn, the ambient refusal is unchanged, and the pin moved from `217a7c1daf8acc82
    touched, or a phrase two armed cues share: nothing fires and the ambiguity is recorded. Once per generation, with a cooldown.
 5. **Explicit address preempts, always.** Before any matching, the follower asks the same two reads the bridge uses
    (`window_live()` and `is_vocative_address`, through `decide_turn_authority`), plus a counter of armed addresses (it closes the
-   gap of a window that opened and closed between two reads) and the token `jarvis` ANYWHERE in the utterance ("Merci Jarvis,
-   passons a la suite"; the explicit path then handles it as it always does): if the user is addressing Jarvis, cue automation
+   gap of a window that opened and closed between two reads) and a product name (`jarvis`, or `maestro` since decision D8,
+   `mentions_address_name`) ANYWHERE in the utterance ("Merci Jarvis, passons a la suite", "Merci Maestro, …"; the explicit
+   path then handles it as it always does): if the user is addressing Jarvis, cue automation
    pauses for that utterance and until the addressed turn is over (plus a short hold for the transcript lag), and a report
    that has not left yet is dropped. The follower never arms, opens or consumes a window and never changes the mode.
 6. **Privacy.** The utterance text lives only inside the synchronous consumer call. Logs and traces carry counts, a `cue_id`,
