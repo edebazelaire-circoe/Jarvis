@@ -401,6 +401,45 @@ def describe_assets(root: Path) -> dict[str, Any]:
     }
 
 
+#: La place de Bare Hands dans la page servie (maestro-hands-welcome-open-pages, Slice 04b ; contrat :
+#: ``docs/barehands-contracts.md`` § 1 › *Bare Hands dans l'édition produit*). Une **classe de surface**, pas une
+#: règle d'affichage : c'est la règle unique de l'édition (``developer_surfaces``) qui décide ensuite de montrer ou non
+#: une surface ``developer``. ``product`` : mode assistant et modèles installés, Bare Hands est un geste du produit (sa
+#: section ordinaire des Réglages est une surface produit) ; ``developer`` : mode local, rien ne change ;
+#: ``unavailable`` : mode assistant sans modèles, le cycle de vie se refuse d'avance et dit pourquoi.
+PAGE_SURFACE_PRODUCT = "product"
+PAGE_SURFACE_DEVELOPER = "developer"
+PAGE_SURFACE_UNAVAILABLE = "unavailable"
+PAGE_SURFACES: tuple[str, ...] = (PAGE_SURFACE_PRODUCT, PAGE_SURFACE_DEVELOPER, PAGE_SURFACE_UNAVAILABLE)
+
+#: Marquage de ``<html>`` dans ``control_center.html``, remplacé par ``ControlCenter.index`` à chaque service de la
+#: page. Non remplacé (page lue telle quelle, tests de page), la page le lit ``developer`` : comme avant la Slice 04b.
+PAGE_SURFACE_PLACEHOLDER = 'data-barehands-surface="__JARVIS_BAREHANDS_SURFACE__"'
+
+
+def page_surface(*, assistant: bool, assets_installed: bool) -> str:
+    """La classe de surface de Bare Hands pour une page servie (voir ``PAGE_SURFACES``).
+
+    Ni l'édition ni le mode développeur n'entrent ici : ils décident de montrer une surface ``developer``, une seule
+    fois, pour toutes les surfaces de la page. En mode assistant le cerveau est le PA, qui allume Bare Hands par sa
+    capacité ``barehands`` (annoncée seulement modèles installés, même dossier) : la personne doit donc pouvoir le
+    régler et le choisir elle-même, et sans modèles, savoir pourquoi elle ne le peut pas.
+    """
+
+    if not assistant:
+        return PAGE_SURFACE_DEVELOPER
+    return PAGE_SURFACE_PRODUCT if assets_installed else PAGE_SURFACE_UNAVAILABLE
+
+
+def page_surface_markup(html: str, surface: str) -> str:
+    """Pose ``surface`` sur ``<html data-barehands-surface>``. Une valeur hors ``PAGE_SURFACES`` est un défaut de
+    l'appelant (``ValueError``), jamais écrite dans la page."""
+
+    if surface not in PAGE_SURFACES:
+        raise ValueError(f"Bare Hands page surface {surface!r} not in {PAGE_SURFACES}")
+    return html.replace(PAGE_SURFACE_PLACEHOLDER, f'data-barehands-surface="{surface}"')
+
+
 def describe(settings: Mapping[str, Any], root: Path) -> dict[str, Any]:
     """Ce que `GET`/`POST /api/barehands` rendent : les neuf réglages à plat.
 

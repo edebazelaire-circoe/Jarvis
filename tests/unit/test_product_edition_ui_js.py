@@ -197,6 +197,31 @@ def test_settings_show_only_product_categories_and_sections_when_hidden():
     assert out["refused"] == "settings_section_invalid"
 
 
+def test_the_shortcuts_card_says_bare_hands_when_its_section_is_a_product_surface():
+    """Slice 04b de maestro-hands-welcome-open-pages : en mode assistant avec ses modèles, la section Bare Hands est
+    une surface produit, montrée dans « Raccourcis clavier » ; la carte le dit (`product.widened`). Section
+    `developer` (mode local), registre absent ou édition `full` : le libellé d'avant."""
+
+    out = node("const m=()=>{};const reg=s=>{const r=R.createRegistry();"
+               "r.register({id:'shortcuts',category:'interface_interactions',label:'Raccourcis',save:'self',mount:m});"
+               "r.register({id:'bare_hands',category:'interface_interactions',label:'Bare Hands',save:'self',surface:s,mount:m});"
+               "return r};"
+               "const hidden={developerSurfaces:'hidden'};const pick=list=>list.find(c=>c.id==='interface_interactions');"
+               "const card=(o,r)=>(c=>[c.label,c.description,c.icon||null])(pick(R.categoriesFor(o,r)));"
+               "const nav=(o,r)=>(c=>[c.label,c.items.map(i=>i.id)])(pick(R.shellNavigation(r,o).categories));"
+               "return {product:card(hidden,reg('product')),developer:card(hidden,reg('developer')),none:card(hidden),"
+               "full:card({developerSurfaces:'visible'},reg('product')),navProduct:nav(hidden,reg('product')),"
+               "navDeveloper:nav(hidden,reg('developer')),shown:R.targetShown('bare_hands',reg('product'),hidden)}")
+    assert out["product"] == ["Raccourcis et Bare Hands", "Les touches et les gestes de la main qui pilotent Maestro.",
+                              "keyboard"]
+    assert out["developer"] == out["none"] == ["Raccourcis clavier", "Les touches qui pilotent Maestro sans la souris.",
+                                               "keyboard"]
+    assert out["full"] == ["Interface & Interactions", "Interface, modes d’interaction, entrées et sorties.", None]
+    assert out["navProduct"] == ["Raccourcis et Bare Hands", ["shortcuts", "bare_hands"]]
+    assert out["navDeveloper"] == ["Raccourcis clavier", ["shortcuts"]]
+    assert out["shown"] is True
+
+
 def test_support_mode_reopens_only_the_support_categories_in_a_hiding_edition():
     """V1.2 Slice 06 : le mode support rouvre Architecture & Agents et Avancé & Diagnostics (toutes leurs sections),
     jamais une section `developer` d'une catégorie produit ; sans édition qui cache, il ne change rien."""

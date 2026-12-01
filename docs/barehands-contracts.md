@@ -302,6 +302,44 @@ d'optimisme local. Une seconde mémoire ici est la dérive que la décision 7
 interdit — un réveil en C, un retour en veille après 30 s ou une caméra refusée
 changeraient l'état sans que le bouton le sache.
 
+### Bare Hands dans l'édition produit (maestro-hands-welcome-open-pages, Slice 04b)
+
+Décision Humain D5 : la personne utilise le Maestro **installé**, donc l'édition `presentation`, où les surfaces de
+développement sont cachées (`docs/control-center-shell.md` › *Product edition UI*). Depuis que le paquet livre les
+modèles MediaPipe (D5, `vendor_root`), Bare Hands peut y tourner ; en **mode assistant** (le cerveau est le PA, qui
+l'allume par la capacité `barehands`, contrat C3) il y est un **geste du produit**.
+
+**Une classe de surface, posée par le serveur.** `ControlCenter.index` écrit sur `<html data-barehands-surface>` la
+valeur de `barehands_test_mode.page_surface(assistant=, assets_installed=)` — le mode de **ce** processus et les
+modèles requis (`REQUIRED_ASSETS`) du dossier que la page lira (`barehands_vendor_root`), relus à chaque service de
+la page et journalisés quand ils changent (`barehands.page_surface` : `info`, `warning` pour `unavailable`, avec les
+fichiers manquants ; dossier illisible : `barehands.page_surface_unreadable` en `error`, page servie en `developer`).
+La page la lit une fois (`JarvisBarehandsCore.pageOffer`, exposée par `JarvisBarehands.offer()` :
+`{surface, code, note, reason}` ; toute valeur inconnue, marquage non remplacé compris, vaut `developer`). Ni
+l'édition ni le mode développeur n'entrent dans ce calcul : la règle unique de l'édition décide ensuite, pour toutes
+les surfaces de la page, si une surface `developer` se montre.
+
+| Édition | Mode | Modèles | `data-barehands-surface` | Ce que la personne voit |
+|---|---|---|---|---|
+| `presentation` | assistant | présents | `product` | roue Sélection › Bare Hands (et son second niveau), contrôle du haut-gauche roue éteinte, « La main pilote » (§ 18) ; Réglages › **Raccourcis et Bare Hands** › Bare Hands (sensibilité, veille, calibration). Bare Hands · essais et le diagnostic Bare Hands restent dans Avancé & Diagnostics, catégorie `developer` |
+| `presentation` | assistant | absents | `unavailable` | Sélection › Bare Hands listé, `aria-disabled`, « modèles absents », la phrase entière dans son nom accessible et son infobulle, aucun second niveau ; Veille / Actif du contrôle du haut refusés **avant** toute demande de caméra (`barehands_assets_missing`, la même phrase) ; section des Réglages cachée (rien à régler) |
+| `presentation` | local | — | `developer` | inchangé : roue et contrôle comme avant, section des Réglages réservée au mode développeur, carte « Raccourcis clavier » |
+| `full` | assistant | présents / absents | `product` / `unavailable` | tout est montré (surfaces de développement visibles) ; sans modèles, la même entrée désactivée et le même refus |
+| `full` | local | — | `developer` | inchangé |
+
+`code` vaut `barehands_assets_missing`, celui de la capacité `barehands` du PA pour le même fait : la capacité n'est
+annoncée que modèles présents (`ControlCenterBarehands.available`, même `vendor_root`), donc le PA et la page disent
+la même chose. Le MCP `jarvis-barehands` du cerveau **local** n'est pas déclaré en `presentation`, mode assistant
+compris (`jarvis/app.py`) : en mode assistant aucun cerveau local ne répond.
+
+Code : `page_surface`, `page_surface_markup`, `PAGE_SURFACES` (`barehands_test_mode.py`),
+`ControlCenter._barehands_page_surface`, `PAGE_SURFACE` / `pageOffer` (`control_center_barehands.js`), la garde de
+`choose` (`control_center_barehands_hud.js`), `selectionItems(view, offer)` (`control_center_input_arbitration.js`),
+`product.widened` (`control_center_settings_registry.js`). Tests : `test_barehands_page_surface.py` (la matrice côté
+serveur, produit installé, journal), `test_barehands_product_edition_browser.py` (Chrome : `product`, `developer`,
+`unavailable` en `presentation`), `test_input_arbitration_js.py`, `test_barehands_hud_js.py`,
+`test_product_edition_ui_js.py`.
+
 ### Les actions rapides du clic droit (décisions 8 à 10, Slice 02 ; décision 65)
 
 Le **même** bouton porte, au clic droit, les destinations secondaires de
@@ -6649,7 +6687,8 @@ schéma de réglages ne bouge.
 | un parcours ouvert (calibration, test : `openFlow()`) | `control_center` | `flow` |
 
 Le choix se fait dans le contrôle **« La main pilote : Symphonia / Maestro »**,
-montré seulement quand un lecteur est connecté et que Bare Hands tourne (ou
+surface produit dans toutes les éditions (§ 1 › *Bare Hands dans l'édition
+produit*), montré seulement quand un lecteur est connecté et que Bare Hands tourne (ou
 démarre) : un groupe de deux boutons (`aria-pressed`) en haut au centre, sous
 la rangée du lanceur à 700 px et moins, rang 32 du registre des couches
 (`docs/control-center-shell.md`). Pendant un parcours, les deux boutons sont

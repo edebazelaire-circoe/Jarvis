@@ -1664,6 +1664,14 @@ body:has(#toolWheel:not([hidden])) #${DOM.paletteId}{display:none}`;
         if(!surface)
           throw Object.assign(new Error('window.JarvisBarehands absent'),
             {code:'barehands_hud_surface_missing'});
+        /* Sans modèles en mode assistant (`offer().surface` `unavailable`,
+           Slice 04b de maestro-hands-welcome-open-pages), allumer ne pourrait
+           qu'ouvrir la caméra pour échouer en `assets_missing` : refusé
+           d'avance, sous la phrase de la page et son code. Éteindre reste
+           permis — il n'y a rien à refuser à qui rend la caméra. */
+        const offer=typeof surface.offer==='function'?surface.offer():null;
+        if(mode!==BH.LIFECYCLE.OFF&&offer&&offer.surface==='unavailable')
+          throw Object.assign(new Error(offer.reason),{code:offer.code});
         if(mode===BH.LIFECYCLE.OFF){
           /* OFF est le seul mode où la posture en C ne peut rien, parce que
              c'est le seul où la caméra est **rendue** et l'interrupteur maître

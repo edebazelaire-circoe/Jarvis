@@ -4131,6 +4131,29 @@ const JarvisBarehandsCore=(function(){
     start_failed:{title:'Démarrage impossible',detail:'Le suivi des mains n’a pas pu démarrer.'},
   });
 
+  /* **La place de Bare Hands dans cette page** (maestro-hands-welcome-open-pages, Slice 04b ; contrat :
+     `docs/barehands-contracts.md` § 1 › Bare Hands dans l'édition produit). Le serveur la pose sur
+     `<html data-barehands-surface>` (`barehands_test_mode.page_surface`) à chaque service de la page :
+     - `product` : mode assistant, modèles installés — un geste du produit ; sa section ordinaire des Réglages est une
+       surface produit, montrée même quand l'édition cache les surfaces de développement ;
+     - `developer` : mode local — rien ne change (section ordinaire réservée au mode développeur d'une édition produit) ;
+     - `unavailable` : mode assistant sans modèles — le cycle de vie se refuse **d'avance** et dit pourquoi, au lieu
+       d'ouvrir la caméra pour échouer en `assets_missing`.
+     Toute autre valeur (page lue telle quelle, marquage non remplacé) se lit `developer` : la page d'avant.
+     `code` est celui de la capacité `barehands` du PA pour le même fait (contrat C3), `note` tient sur une ligne de
+     la roue, `reason` est la phrase entière (nom accessible, infobulle, refus du contrôle du haut). */
+  const PAGE_SURFACE=Object.freeze({PRODUCT:'product',DEVELOPER:'developer',UNAVAILABLE:'unavailable'});
+  const PAGE_SURFACES=Object.freeze(Object.values(PAGE_SURFACE));
+  const PAGE_OFFERS=Object.freeze({
+    product:Object.freeze({surface:PAGE_SURFACE.PRODUCT,code:null,note:'',reason:''}),
+    developer:Object.freeze({surface:PAGE_SURFACE.DEVELOPER,code:null,note:'',reason:''}),
+    unavailable:Object.freeze({surface:PAGE_SURFACE.UNAVAILABLE,code:'barehands_assets_missing',note:'modèles absents',
+      reason:'Les modèles de suivi des mains ne sont pas installés avec ce Maestro.'}),
+  });
+  function pageOffer(raw){
+    return PAGE_OFFERS[PAGE_SURFACES.includes(raw)?raw:PAGE_SURFACE.DEVELOPER];
+  }
+
   function classifyError(error){
     if(error&&typeof error.code==='string'&&MESSAGES[error.code])return error.code;
     const name=String((error&&error.name)||'');
@@ -5627,7 +5650,7 @@ const JarvisBarehandsCore=(function(){
 
   return {LM,STATE,STATES,LIVE_STATES,isLiveState,isEngagedState,usableLandmarks,usableQuality,
     USED_LANDMARKS,SECONDARY_LANDMARKS,POSTURE_LANDMARKS,
-    DEFAULTS,MESSAGES,pinchRatio,pinchRatioFor,worldPinchRatioFor,cPoseScore,handQuality,handPosture,handClosure,toScreen,
+    DEFAULTS,MESSAGES,PAGE_SURFACE,PAGE_SURFACES,pageOffer,pinchRatio,pinchRatioFor,worldPinchRatioFor,cPoseScore,handQuality,handPosture,handClosure,toScreen,
     GESTURE,GESTURES,GESTURE_PHASE,GESTURE_SCOPE,GESTURE_RULES,POSTURE_GESTURES,gestureScope,
     gestureRuleFor:ruleFor,
     PINCH_CHANNEL,PINCH_CHANNELS,PINCH_PHASE,PINCH_INTENT,
@@ -9768,14 +9791,22 @@ try{
     api(API).then(state=>{applyAssets(state);refreshPanel()})
       .catch(error=>console.warn('[barehands] assets non relus',String(error&&error.message||error)));
   }
+  /* La place de Bare Hands dans cette page (`Core.pageOffer`, Slice 04b), lue **une fois** sur le marquage du
+     serveur : elle ne change qu'avec le mode du processus ou l'installation des modèles, donc au chargement suivant. */
+  const OFFER=Core.pageOffer((root=>root&&typeof root.getAttribute==='function'
+    ?root.getAttribute('data-barehands-surface'):null)(document.documentElement));
+  console.info('[barehands] barehands.page_surface '+JSON.stringify({surface:OFFER.surface,code:OFFER.code}));
   /* Sections du registre des Réglages (Slice 06) à la place de l'ancien injecteur d'onglet : aucun contrôle ici
      n'allume ni n'éteint Bare Hands (le cycle de vie reste dans la roue). */
   function installSettingsSections(){
     if(typeof registerSettingsSection!=='function'){
       console.error('[barehands] barehands.settings_shell_missing');return}
-    /* `surface:'developer'` (Slice 08 presentation-edition) : Bare Hands est expérimental, hors de la navigation d'une
-       édition produit (inventaire : docs/control-center-shell.md › Product edition UI). */
-    registerSettingsSection({id:SETTINGS_ENTRY.ordinary,category:'interface_interactions',order:30,save:'self',surface:'developer',
+    /* La section ordinaire est une surface `developer` (Slice 08 presentation-edition : hors de la navigation d'une
+       édition produit), **sauf** quand la page fait de Bare Hands un geste du produit (`OFFER.surface` `product` :
+       mode assistant, modèles installés, Slice 04b). Les essais et le diagnostic restent dans Avancé & Diagnostics,
+       catégorie `developer` (inventaire : docs/control-center-shell.md › Product edition UI). */
+    registerSettingsSection({id:SETTINGS_ENTRY.ordinary,category:'interface_interactions',order:30,save:'self',
+      surface:OFFER.surface===Core.PAGE_SURFACE.PRODUCT?'product':'developer',
       label:'Bare Hands',description:'Aperçu de cible, assistance de visée, sensibilité, mise en veille et calibration.',
       mount(host){mountSettings(host,panelHtml(),true)},
       destroy(host){settingsHosts.delete(host)}});
@@ -9792,6 +9823,9 @@ try{
 
   window.JarvisBarehands=Object.freeze({
     version:2,core:Core,contracts:BH,
+    /* La place de Bare Hands dans cette page (`Core.pageOffer`, Slice 04b) : `{surface, code, note, reason}`. La roue
+       et le contrôle du haut la lisent pour refuser d'avance, en le disant, un cycle de vie sans modèles. */
+    offer:()=>OFFER,
     state:()=>({enabled:view.enabled,status:view.status,assets:view.assets,
       controller:controller.state(),lifecycle:lifecycle()}),
     /* **Ce que le moteur applique**, par opposition à `settings()`, qui dit ce

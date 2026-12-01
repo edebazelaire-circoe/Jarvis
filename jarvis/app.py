@@ -2109,8 +2109,14 @@ async def _run_control_center_v2() -> int:
             core_host=settings.core_host, core_port=settings.core_port,
             token_file=settings.token_file, runtime_root=runtime_root,
         ),
-        # Édition `presentation` : pas de Bare Hands (composants AGPL exclus du paquet, docs/windows-packaging.md),
-        # donc ni `barehands-mcp.json` ni serveur `jarvis-barehands` déclaré au cerveau.
+        # `jarvis-barehands` est le MCP du cerveau LOCAL (Claude du Control Center). Édition `presentation` : jamais
+        # déclaré (ni `barehands-mcp.json`), et ce n'est plus une affaire d'assets — le paquet livre MediaPipe
+        # (décision D5, docs/windows-packaging.md › Bare Hands assets), seul l'instantané amont Barehands (AGPL) reste
+        # exclu. En mode local, Bare Hands y reste une surface de développement (le cerveau confiné de l'édition ne
+        # reçoit que les serveurs déclarés ici, docs/product-capabilities.md). En mode assistant le cerveau est le PA :
+        # il allume ou endort Bare Hands par la capacité locale `barehands` (contrat C3,
+        # docs/symphonia-assistant-mode.md § 10), la personne par la roue (docs/barehands-contracts.md § 1) — ce MCP
+        # n'y aurait pas de lecteur (aucun cerveau local ne répond, § 3).
         barehands_mcp=None if _process_edition_value() == "presentation"
         else BarehandsMcpTarget("127.0.0.1", ui_port, runtime_root),
         console_mcp=ConsoleMcpTarget("127.0.0.1", ui_port, runtime_root),

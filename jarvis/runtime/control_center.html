@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="fr" data-product-edition="__JARVIS_PRODUCT_EDITION__" data-developer-surfaces="__JARVIS_DEVELOPER_SURFACES__">
+<html lang="fr" data-product-edition="__JARVIS_PRODUCT_EDITION__" data-developer-surfaces="__JARVIS_DEVELOPER_SURFACES__" data-barehands-surface="__JARVIS_BAREHANDS_SURFACE__">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -6849,7 +6849,7 @@ function openSettingsTab(tab,options){
    au registre, aucune liste recopiée. */
 function settingsTabs(){
   const registry=window.JarvisSettingsRegistry;
-  return registry?registry.categoriesFor(settingsEditionOptions()).map(c=>({id:c.id,label:c.label,description:c.description})):[];
+  return registry?registry.categoriesFor(settingsEditionOptions(),registry.page).map(c=>({id:c.id,label:c.label,description:c.description})):[];
 }
 /* Ce que l'édition montre des Réglages (Slice 08 presentation-edition) : `JarvisProductEdition` (marquage du serveur,
    confirmé par Core). Sans module, rien n'est caché. */
@@ -6948,7 +6948,7 @@ function renderSettingsHub(){
   const R=window.JarvisSettingsRegistry;
   if(!R){console.error('settings_registry_missing');return}
   $('#settingsHubIcon').innerHTML=settingsIcon('settings');
-  $('#settingsHubGrid').innerHTML=R.categoriesFor(settingsEditionOptions()).map((c,i)=>
+  $('#settingsHubGrid').innerHTML=R.categoriesFor(settingsEditionOptions(),R.page).map((c,i)=>
     `<button type="button" class="set-hub-card" data-hub-category="${esc(c.id)}" aria-describedby="settingsHubDesc-${esc(c.id)}" style="--hue:${SETTINGS_HUE[c.id]||'var(--accent)'};--i:${i}">`
     +`<span class="set-hub-art" aria-hidden="true">${settingsIcon(c.icon||c.id)}</span><span class="set-hub-icon" aria-hidden="true">${settingsIcon(c.icon||c.id)}</span>`
     +(c.supportOnly?'<span class="set-hub-tag">Support</span>':'')

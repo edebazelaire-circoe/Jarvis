@@ -1494,6 +1494,9 @@ class ControlCenter:
         # `jarvis-memory` (memory-intelligence-knowledge, Slice 05b) : recherche, lecture et proposition de mémoire.
         self.memory_mcp = memory_mcp
         self._barehands_unconfigured_reported = False
+        # Dernière place de Bare Hands posée sur la page servie (Slice 04b, `_barehands_page_surface`) : journalisée
+        # quand elle change (premier service compris), jamais à chaque chargement.
+        self._barehands_surface_served: tuple[str, tuple[str, ...]] | None = None
         # Une ligne « catalogue MCP construit » par processus (Slice 06).
         self._mcp_catalog_reported = False
         # Partie « plugins » de `/api/mcp/tools` (plugins MCP, Slice 04) : dernière
@@ -2026,7 +2029,8 @@ class ControlCenter:
             # d'appeler settings_set(barehands.enabled, true)) : la surface est
             # donc toujours là et le refus dit quoi faire.
             agent.barehands_mcp = self.barehands_mcp
-            # Édition `presentation` : l'absence est voulue (Bare Hands exclu), pas une panne à signaler.
+            # Édition `presentation` : l'absence est voulue (`jarvis/app.py` ne déclare pas ce MCP du cerveau local ;
+            # en mode assistant le PA passe par la capacité `barehands`), pas une panne à signaler.
             if (self.barehands_mcp is None and not self._barehands_unconfigured_reported
                     and edition_capabilities().edition.value != "presentation"):
                 self._barehands_unconfigured_reported = True
@@ -2851,6 +2855,7 @@ class ControlCenter:
             page.with_name(SUPPORT_REPORT_SCRIPT_FILE).read_text(encoding="utf-8"),
         )
         html = page_edition_markup(html, report=self._report_page_edition_unreadable)
+        html = barehands.page_surface_markup(html, self._barehands_page_surface())
         html = html.replace(
             BOARDS_SCRIPT_MARKER,
             page.with_name(BOARDS_SCRIPT_FILE).read_text(encoding="utf-8"),
@@ -4515,6 +4520,38 @@ class ControlCenter:
         # `engine` : ce que le moteur choisi peut faire sur ce poste (paquet, modèles, clé) ; la page ne dit jamais
         # « armé » quand il manque (`voice_lifecycle.wake_engine`).
         return web.json_response({**wake_word_settings.describe(settings), "engine": self._voice_facts_for(settings)[1]})
+
+    def _barehands_page_surface(self) -> str:
+        """La place de Bare Hands dans la page servie (`barehands.page_surface`, Slice 04b de
+        maestro-hands-welcome-open-pages) : mode de ce processus et modèles MediaPipe du même dossier que la page lira
+        (`barehands_vendor_root`). Relue à chaque service : des modèles installés entre deux chargements comptent.
+        Journalisée quand elle change, avec les fichiers manquants quand il en manque. Dossier illisible (`OSError`) :
+        `developer`, la page d'avant la Slice, et `barehands.page_surface_unreadable` en `error` (sans chemin
+        d'utilisateur, comme `feedback_dir_label`)."""
+
+        try:
+            assets = barehands.describe_assets(self.barehands_vendor_root)
+        except OSError as exc:  # captured: the page must still be served; the engine re-reads the assets at start
+            self.journal.emit("barehands.page_surface_unreadable",
+                              f"Modèles Bare Hands illisibles au service de la page : "
+                              f"{type(exc).__name__} ({exc.strerror or 'sans détail'})", level="error",
+                              data={"error_type": type(exc).__name__, "errno": exc.errno})
+            return barehands.PAGE_SURFACE_DEVELOPER
+        surface = barehands.page_surface(assistant=self.assistant.is_symphonia,
+                                         assets_installed=bool(assets["installed"]))
+        seen = (surface, tuple(assets["missing"]))
+        if seen != self._barehands_surface_served:
+            self._barehands_surface_served = seen
+            unavailable = surface == barehands.PAGE_SURFACE_UNAVAILABLE
+            self.journal.emit(
+                "barehands.page_surface",
+                "Bare Hands indisponible dans la page : modèles MediaPipe absents (mode assistant)" if unavailable
+                else f"Bare Hands dans la page : surface {surface}",
+                level="warning" if unavailable else "info",
+                data={"surface": surface, "assistant_mode": self.assistant.mode.value,
+                      "assets_installed": bool(assets["installed"]), "missing": list(assets["missing"])},
+            )
+        return surface
 
     def _report_page_edition_unreadable(self, exc: Exception) -> None:
         """L'édition produit de ce processus est illisible au service de la page (Slice 08 presentation-edition).

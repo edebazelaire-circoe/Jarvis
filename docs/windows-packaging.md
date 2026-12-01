@@ -374,11 +374,17 @@ tester's own browser. Then `python.exe -B -m jarvis core` (and
   `models\wake-word` of the package).
 - Readiness UI, repair actions and the Claude CLI sign-in: Slice 07,
   [product-install.md](product-install.md) › *Readiness*.
-- An installed `presentation` product hides Bare Hands' settings section
-  (developer surface) and does not declare the brain's `jarvis-barehands` MCP
-  server (`jarvis/app.py`): shipping the assets makes Bare Hands *able* to
-  start in the installed product; whether the `presentation` edition exposes it
-  is an edition decision, not a packaging one.
+- Shipping the assets makes Bare Hands *able* to start in the installed
+  product; whether the `presentation` edition exposes it is an edition
+  decision, not a packaging one. Decided by Slice 04b of
+  maestro-hands-welcome-open-pages: in assistant mode with the assets, Bare
+  Hands is a product gesture (lifecycle in the wheel, « La main pilote », its
+  ordinary settings section); in local mode its settings section stays a
+  developer surface; without the assets the wheel says why it cannot be chosen
+  ([barehands-contracts.md](barehands-contracts.md) § 1 › *Bare Hands dans
+  l'édition produit*). The brain's `jarvis-barehands` MCP server is never
+  declared in `presentation` (`jarvis/app.py`): in assistant mode the PA
+  drives Bare Hands through its `barehands` capability.
 - macOS (V1.2 Slice 08, not supported before HV-V12-MAC-01): the same package
   tree inside `Jarvis.app/Contents/Resources/package`, POSIX runtime layout
   (`bin/python3`, `bin/node`, `lib/python3.X/site-packages`) chosen by

@@ -40,8 +40,13 @@
     {id:'memory_knowledge',label:'Mémoire & Connaissances',description:'Mémoire, rappel et bases de connaissances.',
       product:Object.freeze({label:'Mémoire',description:'Ce que Maestro retient de vos projets et les sources qu’il consulte.',order:30}),
       page:Object.freeze({lead:'Configurez la mémoire de Maestro, les sources de connaissances et l’accès des agents à ces informations.'})},
+    /* `product.widened` (maestro-hands-welcome-open-pages, Slice 04b) : le libellé de l'édition produit quand la
+       section nommée y est montrée — Bare Hands, surface produit en mode assistant avec ses modèles
+       (`docs/barehands-contracts.md` § 1). Sans elle, la carte garde le libellé qui dit ce qu'elle contient. */
     {id:'interface_interactions',label:'Interface & Interactions',description:'Interface, modes d’interaction, entrées et sorties.',
-      product:Object.freeze({label:'Raccourcis clavier',description:'Les touches qui pilotent Maestro sans la souris.',order:40,icon:'keyboard'})},
+      product:Object.freeze({label:'Raccourcis clavier',description:'Les touches qui pilotent Maestro sans la souris.',order:40,icon:'keyboard',
+        widened:Object.freeze({section:'bare_hands',label:'Raccourcis et Bare Hands',
+          description:'Les touches et les gestes de la main qui pilotent Maestro.'})})},
     {id:'connections',label:'Plugins & MCP',description:'Extensions, outils externes et connecteurs.',
       product:Object.freeze({label:'Connexions',description:'Comptes et services que Maestro peut utiliser.',order:20})},
     {id:'advanced_diagnostics',label:'Avancé & Diagnostics',description:'Paramètres avancés, journaux et outils de diagnostic.',surface:'developer',support:true,
@@ -157,10 +162,18 @@
   }
   /* Rang d'affichage en édition produit : `product.order`, puis les catégories rouvertes par le support, à la fin. */
   const productRank=c=>c.product&&Number.isFinite(c.product.order)?c.product.order:1000+CATEGORY_IDS.indexOf(c.id);
-  function categoriesFor(options){
+  /* Le libellé produit d'une catégorie : `product.widened` quand `registry` y montre sa section, sinon `product`. */
+  function productCopy(c,options,registry){
+    const widened=c.product.widened;
+    const entry=widened&&registry&&typeof registry.section==='function'?registry.section(widened.section):null;
+    const copy=entry&&entry.category===c.id&&!sectionHidden(entry,options)?widened:c.product;
+    return {label:copy.label,description:copy.description};
+  }
+  /* `registry` (facultatif) : le registre dont les sections décident d'un libellé élargi (`product.widened`). */
+  function categoriesFor(options,registry){
     const hide=hidesDeveloper(options);
     const shown=CATEGORIES.filter(c=>!categoryHidden(c,options))
-      .map(c=>!hide?c:Object.assign({},c,c.product?{label:c.product.label,description:c.product.description}:{},
+      .map(c=>!hide?c:Object.assign({},c,c.product?productCopy(c,options,registry):{},
         c.product&&c.product.icon?{icon:c.product.icon}:{},
         c.surface==='developer'?{supportOnly:true}:{}));
     return hide?shown.sort((a,b)=>productRank(a)-productRank(b)):shown;
@@ -223,7 +236,7 @@
      Ce que le shell dessine : pour chaque catégorie, ses sections enregistrées dans l'ordre du registre
      (`registry.sections`). Depuis la Slice 09 il n'y a plus d'onglet hérité ni de lien « encore dans ». */
   function shellNavigation(registry,options){
-    const categories=categoriesFor(options).map(c=>({id:c.id,label:c.label,description:c.description,notice:c.notice||'',page:c.page||null,groups:groupsOf(c.id),
+    const categories=categoriesFor(options,registry).map(c=>({id:c.id,label:c.label,description:c.description,notice:c.notice||'',page:c.page||null,groups:groupsOf(c.id),
       supportOnly:c.supportOnly===true,icon:c.icon||null,
       items:(registry?registry.sections(c.id):[]).filter(s=>!sectionHidden(s,options))
         .map(s=>({kind:'section',id:s.id,label:s.label,save:s.save,advanced:s.advanced,group:s.group,fill:!!s.fill}))}));

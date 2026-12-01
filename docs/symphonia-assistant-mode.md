@@ -720,7 +720,10 @@ Le PA peut demander à Jarvis d'exécuter une capacité locale (`maestro.<nom>`,
   Control Center avec une page simulée). **[éprouvé]** 2026-11-30 sur un vrai Control Center (port 18884, mode
   assistant) et une page headless (Chrome, fausse caméra, faux MediaPipe à main scriptée), un lecteur SSE branché :
   `activate` → `ok {"lifecycle": "active", "target": "symphonia"}` (interrupteur allumé au passage), `sleep` →
-  `ok {"lifecycle": "sleep", "target": "symphonia"}`.
+  `ok {"lifecycle": "sleep", "target": "symphonia"}`. Côté page (Slice 04b) : la même condition (mode assistant,
+  modèles du même dossier) fait de Bare Hands un geste du produit même en édition `presentation` — cycle de vie
+  dans la roue, « La main pilote », section ordinaire des Réglages ; sans modèles, la roue dit pourquoi
+  (`docs/barehands-contracts.md` § 1 › *Bare Hands dans l'édition produit*).
 - **[éprouvé]** 2026-11-27 contre un vrai Displayer (port 18781) et un vrai Core en mode assistant (port 18782),
   mémoire semée par l'API de Jarvis (`POST /v1/memory/candidates` puis décision `accept`) : enregistrement
   `capabilities: ["memory_search"]`, action reçue puis soldée `ok` en 5 ms, le PA (modèle scripté côté serveur,

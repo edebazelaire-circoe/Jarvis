@@ -1172,6 +1172,16 @@ A refusal is shown (wheel notification with the real cause, plus Bare Hands'
 own toast) and journalled (`selection.method_refused`). Réglages and Tester
 stay reachable from the Bare Hands settings tab.
 
+**Models missing in assistant mode** (Slice 04b of
+maestro-hands-welcome-open-pages, `JarvisBarehands.offer()` `unavailable`):
+the **Bare Hands** row stays in the sub-arc, `aria-disabled`, with the note
+« modèles absents » and the sentence « Les modèles de suivi des mains ne sont
+pas installés avec ce Maestro. » in its accessible name and tooltip; it
+announces no second level (no chevron). `selectMethod('bare_hands')` through
+the API is refused by the HUD's gate before any camera request, with that
+sentence (toast « Bare Hands : pas pris »); Souris stays available. Journal:
+`selection.bare_hands_unavailable` (warn, at install).
+
 **Wheel visible = Selection owns the column.** While `#toolWheel` is not
 `hidden` (by default since Slice 04), the HUD sheet hides the top-left
 lifecycle control (`#barehandsHud`) and the tool strip (`#barehandsPalette`)
@@ -1280,7 +1290,15 @@ without developer mode and without any capability: the launcher tools, Bare Hand
 agent capability manifest is unchanged. Contract, deep link `#settings/<target>` and support procedure:
 [settings/support-mode.md](settings/support-mode.md); inventory: [settings/novice-inventory.md](settings/novice-inventory.md).
 
-**Inventory (2026-10-26).**
+**Bare Hands' place in the page (maestro-hands-welcome-open-pages, Slice 04b).** One more server fact rides on
+`<html>`: `data-barehands-surface` = `product` | `developer` | `unavailable`, written by `ControlCenter.index` from the
+process's assistant mode and the MediaPipe models of the folder the page reads (`barehands_test_mode.page_surface`,
+journal `barehands.page_surface` when it changes). It is a surface **class**, not a display rule: the edition's single
+rule above still decides whether a `developer` surface shows. Contract and matrix (edition × mode × models):
+[barehands-contracts.md](barehands-contracts.md) § 1 › *Bare Hands dans l'édition produit*. In the installed product
+(presentation edition, assistant mode, package with the D5 assets) Bare Hands is therefore a product gesture.
+
+**Inventory (2026-10-26, Bare Hands rows 2026-11-30).**
 
 | Surface | Kind | In `presentation` |
 | --- | --- | --- |
@@ -1289,7 +1307,8 @@ agent capability manifest is unchanged. Contract, deep link `#settings/<target>`
 | Réglages › Architecture & Agents (brain graph, sub-agent roles) | developer category, `support` | hidden; shown with support mode (tag « Support »; `coder` « Indisponible dans cette édition ») |
 | Réglages › Avancé & Diagnostics (architecture & compatibilité, prompts, Runtime & CLI, diagnostics, Labs & outils de test, Bare Hands · essais, Work Methods) | developer category, `support` | hidden; shown with support mode |
 | Réglages hub: product labels and order (Personnalisation, Connexions, Mémoire, Raccourcis clavier), band « Aide et assistance » (Voix, Signaler un problème once Slice 07 wires it, Mode support) | product (V1.2 Slice 06) | shown; `full` keeps six categories, old labels, no band |
-| Réglages › Interface & Interactions › Bare Hands | developer section | hidden (Raccourcis stays) |
+| Réglages › Interface & Interactions › Bare Hands | developer section, **product** in assistant mode with its models (Slice 04b) | local mode: hidden (Raccourcis stays, card « Raccourcis clavier »). Assistant mode, models installed: shown, the card reads « Raccourcis et Bare Hands »; Bare Hands · essais and the Bare Hands diagnostic stay in Avancé & Diagnostics (developer) |
+| Bare Hands lifecycle: wheel Sélection › Bare Hands (its second level: tools, Veille, Aide, Diagnostic, Calibration), the top-left control when the wheel is off, « La main pilote » (shown when Symphonia Desktop reads the hand stream and Bare Hands runs) | product | shown in every mode. Assistant mode without the MediaPipe models: Sélection › Bare Hands stays listed, `aria-disabled`, note « modèles absents », the full reason in its name and tooltip, no second level; the top-left control refuses Veille / Actif with the same sentence, before any camera request |
 | Réglages › Plugins & MCP › Plugins MCP | developer section | hidden; the category reads « Connexions » (Fournisseurs stays) |
 | Rail card menu « Remotion Studio… » and the engine name « Remotion » on cards | developer | hidden (a Slidecar presentation still says « Slidecar ») |
 | Variantes: « Remotion Studio », its state line (master line, « Cette scène seule dans Remotion Studio », publish / revert); the editor's source line (Slice 09, I-006) | developer | hidden; « Modifier » and « Exporter la vidéo » stay |

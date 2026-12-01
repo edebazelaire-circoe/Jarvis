@@ -1574,6 +1574,39 @@ def test_select_method_is_the_same_sequence_as_the_chooser(tmp_path):
     assert result["exported"] is True
 
 
+def test_an_unavailable_page_refuses_to_light_up_before_touching_the_camera(tmp_path):
+    """Slice 04b de maestro-hands-welcome-open-pages : mode assistant sans modèles (`offer().surface` `unavailable`),
+    Veille et Actif sont refusés **avant** tout appel au moteur (aucune caméra ouverte pour échouer), sous la phrase de
+    la page et son code ; Éteint reste permis. `product` : la séquence d'avant."""
+
+    result = run_node(tmp_path, browser() + """
+      const offer={surface:'unavailable',code:'barehands_assets_missing',note:'modèles absents',
+        reason:'Les modèles de suivi des mains ne sont pas installés avec ce Maestro.'};
+      const box=sandbox();box.surface.offer=()=>offer;
+      box.start({lifecycle:'off',state:'off'});
+      const picked=await box.control.selectMethod('bare_hands');await settle();
+      const active={out:picked,calls:[...box.calls],failure:box.control.failure(),open:box.control.isOpen(),
+        logs:box.logs.filter(l=>l[1]==='barehands.hud_mode_refused').map(l=>l[2].code)};
+      box.calls.length=0;box.control.close();box.control.open();
+      await modeButton(box.box,'sleep').fire('click');await settle();
+      const sleep={calls:[...box.calls],failure:box.control.failure()};
+      box.calls.length=0;
+      const off={out:await box.control.selectMethod('mouse'),calls:[...box.calls]};await settle();
+      const ok=sandbox();ok.surface.offer=()=>({surface:'product',code:null,note:'',reason:''});
+      ok.start({lifecycle:'off',state:'off'});
+      await ok.control.selectMethod('bare_hands');await settle();
+      out({active,sleep,off,product:ok.calls});
+    """, name="unavailable")
+    reason = "Les modèles de suivi des mains ne sont pas installés avec ce Maestro."
+    assert result["active"]["out"] is None and result["active"]["calls"] == []
+    assert result["active"]["failure"] == f"Le mode « Actif » n’a pas été pris : {reason}"
+    assert result["active"]["open"] is True, "the refusal reopens the chooser on its sentence"
+    assert result["active"]["logs"] == ["barehands_assets_missing"]
+    assert result["sleep"] == {"calls": [], "failure": f"Le mode « Veille » n’a pas été pris : {reason}"}
+    assert result["off"] == {"out": "off", "calls": ["disable"]}
+    assert result["product"] == ["activate", "enable"]
+
+
 def test_the_wheel_takes_the_column_only_while_it_is_on():
     """Roue allumée, le contrôle du haut-gauche et la bande d'outils quittent la
     vue par défaut (leurs fonctions sont dans Sélection) ; roue éteinte — son
