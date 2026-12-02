@@ -491,7 +491,8 @@ d'éveil), puis `voice.idle.speech` côté Voice. « Hey Jarvis » passe toujour
   `POST /api/live/stop` (`_handle_live_ui_supervision`). Phrases vocales : liste
   FERMÉE, phrase entière, ponctuation ignorée - « Jarvis mute » / « Jarvis, mute »,
   « Jarvis stop listening », « Jarvis arrête d'écouter » (`SLEEP_COMMANDS`,
-  `realtime_audio.py`). Une mention dans une demande, « stop listening » sans
+  `realtime_audio.py`). « Maestro » ouvre les mêmes formules (« Maestro mute »,
+  règle du nom D8, `ADDRESS_NAMES` de `jarvis/domain/address_name.py`). Une mention dans une demande, « stop listening » sans
   « Jarvis », « Jarvis please stop listening » ou « va dormir » / « go to sleep »
   ne coupent pas la séance.
   Limites connues de la reconnaissance (constat, non modifié) : « Jarvis, stop

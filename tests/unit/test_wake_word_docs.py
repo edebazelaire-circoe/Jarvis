@@ -29,6 +29,8 @@ TASK = ROOT / "tasks" / "jarvis-wake-word"
 SETTINGS_SOURCE = ROOT / "jarvis" / "runtime" / "wake_word_settings.py"
 SETTINGS_UI = ROOT / "jarvis" / "runtime" / "control_center_wake_word.js"
 REALTIME_AUDIO = ROOT / "jarvis" / "runtime" / "realtime_audio.py"
+ADDRESS_NAME_SOURCE = ROOT / "jarvis" / "domain" / "address_name.py"
+SLEEP_COMMANDS_RULE = "frozenset(((name, *tail) for name in ADDRESS_NAMES for tail in SLEEP_COMMAND_TAILS))"
 DETECTOR_SOURCES = (
     ROOT / "jarvis" / "adapters" / "wakeword_openwakeword.py",
     ROOT / "jarvis" / "adapters" / "wakeword_own_stream.py",
@@ -186,14 +188,23 @@ def test_the_trace_names_exist_and_are_documented_in_both_directions():
 # ---------------------------------------------------------- phrases de veille
 
 
+def _annotated_value(path: Path, name: str) -> ast.expr:
+    for node in ast.walk(ast.parse(_text(path))):
+        if isinstance(node, ast.AnnAssign) and getattr(node.target, "id", "") == name:
+            return node.value
+    raise AssertionError(f"{name} introuvable dans {path.name}")
+
+
 def _sleep_forms() -> set[tuple[str, ...]]:
-    tree = ast.parse(_text(REALTIME_AUDIO))
-    for node in ast.walk(tree):
-        if isinstance(node, ast.AnnAssign) and getattr(node.target, "id", "") == "SLEEP_COMMANDS":
-            value = node.value
-            assert isinstance(value, ast.Call), "SLEEP_COMMANDS doit rester un frozenset({...})"
-            return set(ast.literal_eval(value.args[0]))
-    raise AssertionError("SLEEP_COMMANDS introuvable dans realtime_audio.py")
+    """Les formules de veille de « Jarvis » : le nom suivi de chaque suite de `SLEEP_COMMAND_TAILS`.
+
+    Depuis la règle du nom (D8, maestro-hands-welcome-open-pages), `SLEEP_COMMANDS` croise les noms
+    d'adresse (`ADDRESS_NAMES`) avec ces suites ; la doc et les fiches citent les formules de « Jarvis ».
+    """
+
+    combined = ast.unparse(_annotated_value(REALTIME_AUDIO, "SLEEP_COMMANDS"))
+    assert combined == SLEEP_COMMANDS_RULE, f"SLEEP_COMMANDS doit croiser les noms et les suites : {combined}"
+    return {("jarvis", *tail) for tail in ast.literal_eval(_annotated_value(REALTIME_AUDIO, "SLEEP_COMMAND_TAILS"))}
 
 
 def _sleep_phrases() -> set[str]:
@@ -450,6 +461,14 @@ def _is_a_sleep_phrase(quoted: str, phrases: set[str]) -> bool:
 def test_the_code_has_four_sleep_forms_for_three_phrases():
     assert len(_sleep_forms()) == 4
     assert len(_sleep_phrases()) == 3
+
+
+def test_every_address_name_opens_the_same_sleep_phrases_and_the_doc_says_so():
+    names = ast.literal_eval(_annotated_value(ADDRESS_NAME_SOURCE, "ADDRESS_NAMES"))
+    assert names[0] == "jarvis", names
+    docs = _fold(_wake_sections())
+    for name in names[1:]:
+        assert f"{name} mute" in docs, f"la doc doit dire que « {name} » ouvre les phrases de veille"
 
 
 def test_every_sleep_phrase_the_acceptance_sheets_cite_is_a_sleep_command_and_back():
