@@ -53,7 +53,7 @@ mécanisme), **outillage** (développement et essais seulement, hors produit).
 | Plateformes Remotion | `domain/remotion_capability.py` | gardé | `darwin-x64`, `darwin-arm64` déjà admis |
 | Chrome / Edge pour Remotion | `adapters/remotion_render_runner.py` | adapté | Chrome, Edge, Chromium dans `/Applications` puis `~/Applications` |
 | Balayage des restes d'un rendu | `remotion_render_runner.sweep` | gardé | PowerShell sous Windows, `pgrep -f` ailleurs |
-| Arbre de processus borné | `adapters/process_tree.py` | gardé | Toolhelp + heure de création sous Windows ; `killpg` + `start_new_session` ailleurs ; jamais `taskkill /T` |
+| Arbre de processus borné | `adapters/process_tree.py` | gardé | Toolhelp + heure de création sous Windows ; `killpg` + `start_new_session` ailleurs, jamais sur le groupe de l'appelant (un pid de ce groupe est tué seul), un zombie compte comme parti ; jamais `taskkill /T` |
 | Confinement des enfants (Job Object) | `runtime/owned_process_tree.py` | adapté | `PosixProcessGroupAPI` : session propre + `killpg` ; plus faible qu'un Job (voir *Processus*) |
 | Enfants du lanceur, CLI Claude/Codex | `product_launcher.py`, `claude_local.py`, `codex_local.py` | adapté | CLI : `spawn_kwargs(tree)` ; lanceur : `start_new_session` seulement si l'arbre le demande (`tree.start_new_session`). `creationflags` identique sous Windows |
 | Verrou d'instance unique | `product_launcher.InstanceLock` | adapté (tests) | `msvcrt.locking` / `fcntl.flock` : la branche POSIX existait sans test ; testée en simulé, et en réel dans le job macOS |

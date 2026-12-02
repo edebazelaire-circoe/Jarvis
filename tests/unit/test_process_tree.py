@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import signal
+import subprocess
 import sys
 import textwrap
 import time
@@ -68,6 +70,37 @@ def test_malformed_refs_are_never_alive(ref):
 
 def test_kill_tree_of_a_gone_pid_is_a_success():
     assert pt.kill_tree(0) and pt.kill_tree(2_000_000_000)
+
+
+def test_kill_tree_never_follows_a_pid_whose_start_time_changed(tmp_path):
+    pid = pt.spawn_detached([sys.executable, "-c", "import time; time.sleep(60)"], cwd=tmp_path, env=pt.clean_env(), log_path=tmp_path / "w.log")
+    try:
+        assert pt.kill_tree(pid, started="1"), "another program behind our pid: our tree is gone"
+        assert pt.pid_exists(pid), "the program that reuses the pid must never be killed"
+    finally:
+        assert pt.kill_tree(pid)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
+@pytest.mark.parametrize("group", ["the caller's own", "none (a kernel thread)"])
+def test_a_pid_of_the_callers_group_or_of_no_group_is_killed_alone(group, monkeypatch):
+    """`killpg` on the caller's group (or `killpg(0)`, which means it) would kill Jarvis with its target."""
+
+    sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])  # no session of its own
+    real_killpg = os.killpg
+
+    def guarded(pgid, sig):
+        assert pgid not in (0, os.getpgrp()), "killpg on the caller's own group"
+        real_killpg(pgid, sig)
+
+    monkeypatch.setattr(os, "killpg", guarded)
+    if group.startswith("none"):
+        monkeypatch.setattr(os, "getpgid", lambda pid: 0)
+    try:
+        assert pt.kill_tree(sleeper.pid), "a killed child not yet reaped (zombie) is gone"
+        assert sleeper.wait(timeout=10) == -signal.SIGKILL
+    finally:
+        sleeper.kill()
 
 
 def test_clean_env_keeps_the_allowlist_only_and_applies_extras():

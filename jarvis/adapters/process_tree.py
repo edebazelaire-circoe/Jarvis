@@ -11,7 +11,9 @@ son parent (heure de création), et chaque processus est tué par une poignée
 ouverte après relecture de son identité. Une référence de processus est
 `pid:début` (heure de création) pour qu'un pid réutilisé par un autre
 programme ne passe jamais pour notre enfant ; `kill_tree(pid, started=…)`
-refuse de suivre un pid dont l'heure de création a changé.
+refuse de suivre un pid dont l'heure de création a changé. Ailleurs, un enfant
+naît dans sa propre session : son groupe est son arbre, tué par `killpg` ; un
+pid du groupe de l'appelant (ou d'aucun groupe) est tué seul, jamais avec lui.
 
 Aucun secret : l'environnement de l'enfant est une liste blanche (`clean_env`).
 """
@@ -165,16 +167,34 @@ def kill_tree(pid: int, started: str | None = None) -> bool:
         for member, born in tree:  # racine d'abord : elle ne relance plus d'enfant pendant qu'on tue les autres
             _windows_terminate_if(member, born)
     else:
-        try:
-            os.killpg(os.getpgid(pid), signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            pass
+        root_born = _posix_start_time(pid)
+        if root_born is None or (started is not None and root_born != started):
+            return True  # parti, ou ce pid appartient désormais à un autre programme : on ne le suit jamais
+        _posix_kill(pid)
     deadline = time.monotonic() + KILL_GRACE_S
     while time.monotonic() < deadline:
         if not pid_exists(pid):
             return True
         time.sleep(0.1)
     return not pid_exists(pid)
+
+
+def _posix_kill(pid: int) -> None:
+    """Tue le groupe de `pid`, sauf s'il est celui de l'appelant : le pid est alors tué seul.
+
+    Un enfant lancé ici a sa propre session (`start_new_session`), son groupe est son arbre. Un pid resté dans le groupe
+    de l'appelant (lancé sans session propre, ou retrouvé par `pgrep`) ou sans groupe (0 : un fil du noyau, et
+    `killpg(0)` vise le groupe de l'appelant) ne doit jamais emporter Jarvis avec lui.
+    """
+
+    try:
+        group = os.getpgid(pid)
+        if group > 0 and group != os.getpgrp():
+            os.killpg(group, signal.SIGKILL)
+        else:
+            os.kill(pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
 
 
 def run_bounded(argv: Sequence[str], *, cwd: Path, env: Mapping[str, str], timeout_s: float,
@@ -275,9 +295,10 @@ def _posix_start_time(pid: int) -> str | None:
         return None
     except PermissionError:
         pass
-    try:  # Linux : champ 22 de /proc/<pid>/stat
-        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
-        return stat.rsplit(")", 1)[1].split()[19]
+    try:  # Linux : état (champ 3) et heure de départ (champ 22) de /proc/<pid>/stat
+        fields = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()
+        # Terminé mais pas encore récupéré par son parent (zombie) : parti, comme STILL_ACTIVE sous Windows.
+        return None if fields[0] in ("Z", "X") else fields[19]
     except OSError:
         pass
     try:  # macOS / BSD : `ps -o lstart=` (heure de lancement lisible)
