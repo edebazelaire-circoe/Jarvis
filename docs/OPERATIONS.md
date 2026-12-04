@@ -491,7 +491,8 @@ d'éveil), puis `voice.idle.speech` côté Voice. « Hey Jarvis » passe toujour
   `POST /api/live/stop` (`_handle_live_ui_supervision`). Phrases vocales : liste
   FERMÉE, phrase entière, ponctuation ignorée - « Jarvis mute » / « Jarvis, mute »,
   « Jarvis stop listening », « Jarvis arrête d'écouter » (`SLEEP_COMMANDS`,
-  `realtime_audio.py`). Une mention dans une demande, « stop listening » sans
+  `realtime_audio.py`). « Maestro » ouvre les mêmes formules (« Maestro mute »,
+  règle du nom D8, `ADDRESS_NAMES` de `jarvis/domain/address_name.py`). Une mention dans une demande, « stop listening » sans
   « Jarvis », « Jarvis please stop listening » ou « va dormir » / « go to sleep »
   ne coupent pas la séance.
   Limites connues de la reconnaissance (constat, non modifié) : « Jarvis, stop
@@ -1157,8 +1158,13 @@ Assets : non versionnés, ce sont ceux que `scripts/bootstrap_third_party.py` a
 vendorisés sous `third_party/barehands/vendor` (MediaPipe Tasks Vision 0.10.14,
 Apache-2.0). Le Control Center en sert une liste blanche sous
 `/barehands/assets/…` ; `JARVIS_BAREHANDS_VENDOR_DIR` désigne un autre dossier
-(un worktree sans installation, par exemple). Absents, l'onglet liste les
-fichiers manquants et la caméra n'est jamais ouverte.
+(un worktree sans installation, par exemple). Dans le **produit installé**,
+le paquet Windows livre exactement cette liste blanche sous
+`<dossier d'installation>\assets\barehands` (les deux canaux, décision D5,
+`docs/windows-packaging.md` › *Bare Hands assets*) : aucune variable ni aucun
+bootstrap n'est nécessaire, la variable reste une surcharge prioritaire.
+Absents, l'onglet liste les fichiers manquants et la caméra n'est jamais
+ouverte.
 
 Ce qui n'a pas été repris ni touché, volontairement : le serveur Barehands
 (port 8794), `stage.html` et son moteur de gestes (code AGPL-3.0 : rien n'en est

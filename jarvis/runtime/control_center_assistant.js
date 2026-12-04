@@ -65,4 +65,79 @@
   function phrase(){const pa=current&&current.mode==='symphonia'?paName(current):null;return pa?`votre assistant ${pa}`:'votre assistant Symphonia'}
   function block(){return current}
   root.JarvisAssistantStatus=Object.freeze({project,remember,name,phrase,block,paName,span,TITLES,DEFAULT_NAME});
+
+  /* ---- Accueil de lancement demandé par la page (tâche maestro-hands-welcome-open-pages, Slice 03 ; contrat
+     docs/symphonia-assistant-mode.md § 9.5). La Voix le demande elle-même quand elle s'ouvre au lancement ; la page ne
+     le demande que si la Voix ne le dira pas : voix coupée / en panne / non lancée → tout de suite ; sinon après une
+     grâce (la Voix l'a alors déjà fait : Core répond `already_submitted`, rien de plus). Une demande par chargement de
+     la page ; la route est idempotente (un accueil par lancement, garde dans Core). Affiché au Chat, dit seulement si
+     une séance vocale écoute. Aucune action de la personne : pas de toast, une ligne console par issue. */
+  const WELCOME=Object.freeze({graceMs:45000,retryMs:10000,maxTries:3,
+    /* États de `voice_lifecycle` où aucune Voix ne demandera l'accueil (`jarvis/runtime/voice_lifecycle.py`). */
+    silent:Object.freeze(['off','stopping','degraded','not_running'])});
+  function welcomeMemo(){return {readyAt:null,phase:'idle',tries:0,nextAt:0}}
+  /* Pur : que faire maintenant ? `{do:'wait'}` | `{do:'probe'}` (lire l'état de la voix) | `{do:'request',reason}`. */
+  function welcomeStep(memo,assistant,now){
+    if(memo.phase==='done'||memo.phase==='busy')return {do:'wait'};
+    if(!isObject(assistant)||assistant.mode!=='symphonia'||assistant.connection!=='ready')return {do:'wait'};
+    if(memo.readyAt===null){memo.readyAt=now;memo.phase='probe'}
+    if(now<memo.nextAt)return {do:'wait'};
+    if(memo.phase==='probe')return {do:'probe'};
+    if(now-memo.readyAt>=WELCOME.graceMs)return {do:'request',reason:'grace_elapsed'};
+    return {do:'wait'};
+  }
+  /* Pur : l'état de la voix lu (`voice_lifecycle.state`, `null` si illisible) → demander tout de suite ou attendre. */
+  function welcomeProbed(memo,voiceState){
+    memo.phase='grace';
+    return WELCOME.silent.includes(voiceState)?{do:'request',reason:`voice_${voiceState}`}:{do:'wait'};
+  }
+  /* Pur : l'issue d'une demande (`status` HTTP, `code` du refus). Fini sur 200/202 et hors mode assistant ; sinon
+     nouvel essai borné (`assistant_welcome_not_ready`, Core injoignable). */
+  function welcomeSettled(memo,status,code,now){
+    if(status===200||status===202||code==='assistant_welcome_local_mode'){memo.phase='done';return 'done'}
+    memo.tries+=1;
+    if(memo.tries>=WELCOME.maxTries){memo.phase='done';return 'gave_up'}
+    memo.phase='grace';memo.nextAt=now+WELCOME.retryMs;memo.readyAt=Math.min(memo.readyAt,now-WELCOME.graceMs);
+    return 'retry';
+  }
+  const welcomeState=welcomeMemo();
+  async function readJson(response){try{return await response.json()}catch(_e){return null}}
+  async function requestWelcome(reason){
+    let status=0,code=null,payload=null;
+    try{
+      const response=await fetch('/api/assistant/welcome',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+      status=response.status;payload=await readJson(response);
+      code=payload&&typeof payload.code==='string'?payload.code:null;
+    }catch(error){code='network_error';console.error('[assistant] welcome_request_failed',error)}
+    const verdict=welcomeSettled(welcomeState,status,code,Date.now());
+    const facts={reason,status,code,outcome:payload&&payload.outcome||null,verdict};
+    if(verdict==='done')console.info('[assistant] welcome_requested '+JSON.stringify(facts));
+    else console.warn('[assistant] welcome_request_refused '+JSON.stringify(facts));
+  }
+  async function probeVoice(){
+    let state=null;
+    try{
+      const response=await fetch('/api/voice/lifecycle');
+      const payload=response.ok?await readJson(response):null;
+      state=payload&&typeof payload.state==='string'?payload.state:null;
+    }catch(error){console.warn('[assistant] welcome_voice_probe_failed',error)}
+    return welcomeProbed(welcomeState,state);
+  }
+  /* Appelé à chaque battement de statut avec le bloc `assistant` ; ne lève jamais, une seule opération à la fois. */
+  async function welcomeGate(assistant){
+    if(typeof fetch!=='function')return;
+    const step=welcomeStep(welcomeState,assistant,Date.now());
+    if(step.do==='wait')return;
+    welcomeState.phase='busy';/* un battement suivant n'en lance pas une seconde pendant celle-ci */
+    try{
+      const next=step.do==='probe'?await probeVoice():step;/* `probeVoice` repasse en `grace` */
+      if(next.do!=='request')return;
+      welcomeState.phase='busy';
+      await requestWelcome(next.reason);/* `welcomeSettled` décide de la suite */
+    }catch(error){
+      welcomeState.phase='grace';console.error('[assistant] welcome_gate_failed',error);
+    }
+  }
+  root.JarvisAssistantWelcome=Object.freeze({gate:welcomeGate,step:welcomeStep,probed:welcomeProbed,
+    settled:welcomeSettled,memo:welcomeMemo,WELCOME});
 })(typeof window!=='undefined'?window:globalThis);

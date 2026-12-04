@@ -16,11 +16,15 @@
    Slice 07b ajoute l'état pur des pièces jointes du composer (plus bas). */
 (function(root){
   'use strict';
-  const USER='user.transcript.accepted',PUBLISHED='brain.message.published',FAILED='brain.turn.failed';
+  const USER='user.transcript.accepted',PUBLISHED='brain.message.published',FAILED='brain.turn.failed',
+    SET_ASIDE='brain.turn.set_aside';
   const CHAT_PROJECTION='chat';
-  const CHAT_EVENT_TYPES=Object.freeze([USER,PUBLISHED,FAILED]);
+  const CHAT_EVENT_TYPES=Object.freeze([USER,PUBLISHED,FAILED,SET_ASIDE]);
   /* `failure_code` d'un `brain.turn.failed` sans `attributes.code` (même valeur que le domaine Python). */
   const UNKNOWN_FAILURE_CODE='brain_turn_failed';
+  /* `status` d'une bulle utilisateur montrée parce que Core a mis son tour incertain de côté sans le lire
+     (`brain.turn.set_aside`, décision D8) : `SET_ASIDE_STATUS` de `chat_projection.py`. */
+  const SET_ASIDE_STATUS='set_aside';
   const ITEM_FIELDS=Object.freeze(['role','event_id','sequence','correlation_id','text','kind','status','failure_code','collapsed_event_ids']);
 
   const attrs=event=>event.attributes&&typeof event.attributes==='object'?event.attributes:{};
@@ -34,7 +38,7 @@
       const addressing=attrs(event).addressing;
       return addressing===undefined||addressing===null||addressing==='addressed'||addressing==='uncertain';
     }
-    return event.event_type===PUBLISHED||event.event_type===FAILED;
+    return event.event_type===PUBLISHED||event.event_type===FAILED||event.event_type===SET_ASIDE;
   }
   function failureCode(event){
     const code=attrs(event).code;
@@ -95,9 +99,10 @@
      tenue par le fixture partagé joué par pytest et par node. */
   function project(model){
     const rows=[...model.rows.values()].sort((a,b)=>a.sequence-b.sequence||(a.event.event_id<b.event.event_id?-1:a.event.event_id>b.event.event_id?1:0));
-    const published=new Set(),failures=new Map();
+    const published=new Set(),failures=new Map(),setAside=new Set();
     for(const {event} of rows){
       if(event.event_type===PUBLISHED&&event.correlation_id!=null)published.add(event.correlation_id);
+      if(event.event_type===SET_ASIDE&&event.correlation_id!=null)setAside.add(event.correlation_id);
       /* Le dernier échec d'une corrélation est son statut. */
       if(event.event_type===FAILED)failures.set(orNull(event.correlation_id),failureCode(event));
     }
@@ -109,10 +114,15 @@
     for(const row of rows){
       const event=row.event,correlation=orNull(event.correlation_id);
       if(event.event_type===USER){
-        /* Un tour incertain n'apparaît, à sa propre séquence, qu'une fois que le Brain a répondu à sa corrélation. */
-        if(attrs(event).addressing==='uncertain'&&!published.has(correlation))continue;
+        /* Un tour incertain n'apparaît, à sa propre séquence, qu'une fois que le Brain a répondu à sa corrélation,
+           ou que Core l'a mis de côté sans le lire (statut `set_aside` ; une réponse du Brain l'emporterait). */
+        let status=null;
+        if(attrs(event).addressing==='uncertain'&&!published.has(correlation)){
+          if(!setAside.has(correlation))continue;
+          status=SET_ASIDE_STATUS;
+        }
         out.push({role:'user',event_id:event.event_id,sequence:row.sequence,correlation_id:correlation,
-          text:orNull(event.content),kind:null,status:null,failure_code:failureOf(correlation),collapsed_event_ids:[]});
+          text:orNull(event.content),kind:null,status,failure_code:failureOf(correlation),collapsed_event_ids:[]});
       }else if(event.event_type===PUBLISHED){
         const text=orNull(event.content);
         if(correlation!==null){
@@ -289,7 +299,7 @@
     return match?Number(match[1]):null;
   }
 
-  const api=Object.freeze({CHAT_PROJECTION,CHAT_EVENT_TYPES,UNKNOWN_FAILURE_CODE,ITEM_FIELDS,
+  const api=Object.freeze({CHAT_PROJECTION,CHAT_EVENT_TYPES,UNKNOWN_FAILURE_CODE,SET_ASIDE_STATUS,ITEM_FIELDS,
     isChatEvent,createChatModel,applyPage,items,markPending,isPending,reset,attachmentCount,storedRows,
     ATTACHMENT_STATES,UNKNOWN_UPLOAD_CODES,FINAL_UPLOAD_CODES,createAttachments,addAttachment,attachmentProgress,
     attachmentSent,attachmentReady,attachmentFailed,retryAttachment,rebindAttachment,addExistingAttachment,removeAttachment,attachmentView,

@@ -1,0 +1,20 @@
+[
+  {
+    "schema": "barehands.remote", "schema_version": 1, "epoch": "bhr_7f3a9c2e1b4d", "seq": 10, "at": 1764500001000,
+    "lifecycle": "active", "target": "symphonia",
+    "hands": [{"slot": 0, "shown": true, "x": 0.25, "y": 0.3, "pressed": true, "secondary_pressed": false, "progress": 1.0}],
+    "events": [{"phase": "down", "channel": "primary", "slot": 0, "x": 0.25, "y": 0.3, "intent": "undecided", "t": 1764500001000}]
+  },
+  {
+    "schema": "barehands.remote", "schema_version": 1, "epoch": "bhr_7f3a9c2e1b4d", "seq": 11, "at": 1764500001033,
+    "lifecycle": "active", "target": "symphonia",
+    "hands": [{"slot": 0, "shown": true, "x": 0.252, "y": 0.301, "pressed": true, "secondary_pressed": false, "progress": 1.0}],
+    "events": [{"phase": "move", "channel": "primary", "slot": 0, "x": 0.252, "y": 0.301, "intent": "undecided", "t": 1764500001033}]
+  },
+  {
+    "schema": "barehands.remote", "schema_version": 1, "epoch": "bhr_7f3a9c2e1b4d", "seq": 12, "at": 1764500001180,
+    "lifecycle": "active", "target": "symphonia",
+    "hands": [{"slot": 0, "shown": true, "x": 0.253, "y": 0.302, "pressed": false, "secondary_pressed": false, "progress": 0.2}],
+    "events": [{"phase": "up", "channel": "primary", "slot": 0, "x": 0.253, "y": 0.302, "intent": "click", "t": 1764500001180}]
+  }
+]

@@ -52,6 +52,7 @@ One owner per concept. Reuse it; do not build a second one.
 | Brain mode hint | `adapters/control_center_brain.py` › `_turn_context` (mode in the turn context); `runtime/control_center.py` › `BRIEF_PRESENTATION_MODE` | [interaction-mode.md](interaction-mode.md) |
 | Composition | `app.py` › `_presentation_composition`; `runtime/presentation_runtime.py` › `PresentationComposition.build`, `PresentationCoordinator` | [presentation-audio-capture.md](presentation-audio-capture.md) |
 | Explicit address | `domain/explicit_address.py`; `runtime/explicit_address_lane.py` › `ExplicitAddressLane` | [presentation-audio-capture.md](presentation-audio-capture.md) |
+| Address by name (« Jarvis », « Maestro », decision D8) | `domain/address_name.py` › `ADDRESS_NAMES`, `mentions_address_name`, `opens_with_address_name` (vocative, classifier, sleep commands, echo filter, cue follower, reflex tokens) | [presentation-addressed-turn.md](presentation-addressed-turn.md) § 12; [symphonia-assistant-mode.md](symphonia-assistant-mode.md) › *Règle du nom* |
 | Addressed window / turn | `domain/presentation_addressed_turn.py`; `core/presentation_addressed_turn.py` | [presentation-addressed-turn.md](presentation-addressed-turn.md) |
 | Ambient lane | `runtime/ambient_lane.py` › `AmbientIngestionLane`; `domain/ambient_observation.py` | [presentation-ambient-lane.md](presentation-ambient-lane.md) |
 | Working set | `domain/presentation_working_set.py`; `core/presentation_working_set.py` › `PresentationWorkingSetStore` | [presentation-working-set.md](presentation-working-set.md) |

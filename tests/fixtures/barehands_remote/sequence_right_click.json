@@ -1,0 +1,14 @@
+[
+  {
+    "schema": "barehands.remote", "schema_version": 1, "epoch": "bhr_7f3a9c2e1b4d", "seq": 20, "at": 1764500002000,
+    "lifecycle": "active", "target": "symphonia",
+    "hands": [{"slot": 0, "shown": true, "x": 0.6, "y": 0.45, "pressed": false, "secondary_pressed": true, "progress": 1.0}],
+    "events": [{"phase": "down", "channel": "secondary", "slot": 0, "x": 0.6, "y": 0.45, "intent": "undecided", "t": 1764500002000}]
+  },
+  {
+    "schema": "barehands.remote", "schema_version": 1, "epoch": "bhr_7f3a9c2e1b4d", "seq": 21, "at": 1764500002150,
+    "lifecycle": "active", "target": "symphonia",
+    "hands": [{"slot": 0, "shown": true, "x": 0.601, "y": 0.451, "pressed": false, "secondary_pressed": false, "progress": 0.1}],
+    "events": [{"phase": "up", "channel": "secondary", "slot": 0, "x": 0.601, "y": 0.451, "intent": "click", "t": 1764500002150}]
+  }
+]

@@ -185,13 +185,24 @@
   }
 
   /* Le premier niveau du sous-arc de Sélection : **exactement** Souris et
-     Bare Hands. Une panne n'est jamais cochée Souris. */
-  function selectionItems(view){
+     Bare Hands. Une panne n'est jamais cochée Souris.
+     `offer` : la place de Bare Hands dans la page (`JarvisBarehands.offer()`,
+     Slice 04b de maestro-hands-welcome-open-pages). `unavailable` (mode
+     assistant sans modèles) : l'entrée reste là, `aria-disabled`, et dit
+     pourquoi (`note` sur la ligne, `detail` dans le nom accessible et
+     l'infobulle) — jamais une entrée qui ouvrirait la caméra pour échouer, ni
+     une entrée qui disparaîtrait sans explication. */
+  function selectionItems(view,offer){
     const v=view||methodOf(null);
+    const unavailable=!!offer&&offer.surface==='unavailable';
     return Object.freeze([
       Object.freeze({id:'mouse',label:'Souris',icon:'mouse',checked:v.method==='mouse'}),
-      Object.freeze({id:'bare_hands',label:'Bare Hands',icon:'bare_hands',checked:v.method==='bare_hands',
-        note:v.method==='bare_hands'?v.note:'',tone:v.tone}),
+      Object.freeze(unavailable
+        ?{id:'bare_hands',label:'Bare Hands',icon:'bare_hands',checked:v.method==='bare_hands',disabled:true,
+          note:String(offer.note||'indisponible'),detail:String(offer.reason||offer.note||'indisponible'),
+          code:offer.code||null}
+        :{id:'bare_hands',label:'Bare Hands',icon:'bare_hands',checked:v.method==='bare_hands',
+          note:v.method==='bare_hands'?v.note:'',tone:v.tone}),
     ]);
   }
 
@@ -423,11 +434,21 @@
         return [];
       }
     }
+    /* La place de Bare Hands dans la page, relue à chaque ouverture (une
+       lecture de constante) ; illisible, la roue garde l'entrée d'avant. */
+    function pageOffer(){
+      try{return typeof surface.offer==='function'?surface.offer():null}
+      catch(error){log('error','selection.offer_unreadable',{error:errorText(error)});return null}
+    }
+    const offerAtInstall=pageOffer();
+    if(offerAtInstall&&offerAtInstall.surface==='unavailable')
+      log('warn','selection.bare_hands_unavailable',{code:offerAtInstall.code,reason:offerAtInstall.reason});
     wheel.register({id:'selection',menu:true,
       onActivate:()=>{/* `menu:true` : l'activation ouvre le sous-arc. */},
-      onSecondary:ctx=>[...selectionItems(methodOf(snapshot,startSeconds())).map(item=>({...item,
+      onSecondary:ctx=>[...selectionItems(methodOf(snapshot,startSeconds()),pageOffer()).map(item=>({...item,
         onActivate:at=>choose(item.id,{source:at.source}),
-        ...(item.id==='bare_hands'?{onSecondary:secondLevel}:{}),
+        /* Une entrée indisponible n'annonce pas de second niveau (aucun chevron) : il ne s'ouvrirait pas. */
+        ...(item.id==='bare_hands'&&!item.disabled?{onSecondary:secondLevel}:{}),
       })),...sceneRows(ctx)],
     });
 

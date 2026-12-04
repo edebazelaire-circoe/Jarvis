@@ -49,7 +49,7 @@ import aiohttp
 
 import jarvis
 from jarvis.adapters.control_center_brain import public_answer_kind
-from jarvis.adapters.symphonia_capabilities import CoreTools, LocalCapabilityExecutor
+from jarvis.adapters.symphonia_capabilities import BarehandsControl, CoreTools, LocalCapabilityExecutor
 from jarvis.domain.symphonia_assistant import (
     CLIENT_NAME,
     CREDENTIAL_CHECK_S,
@@ -101,6 +101,7 @@ from jarvis.domain.symphonia_assistant import (
     classify_refusal,
     failure_speech,
     format_instant,
+    greeting_launch_id,
     login_link_inbox,
     login_link_token,
     parse_session_cookie,
@@ -119,6 +120,7 @@ from jarvis.domain.v2 import (
     SpeechKind,
     SpeechPriority,
     SpeechRequest,
+    TurnSetAside,
 )
 from jarvis.ports.v2 import BrainEventSink
 
@@ -280,9 +282,12 @@ class SymphoniaConnection:
 
     def __init__(self, config: AssistantModeConfig, *, runtime_root: Path, environ: Mapping[str, str] | None = None,
                  timings: SymphoniaTimings | None = None, clock: Callable[[], datetime] | None = None,
-                 jitter: Callable[[], float] | None = None, action_handler: ActionHandler | None = None) -> None:
+                 jitter: Callable[[], float] | None = None, action_handler: ActionHandler | None = None,
+                 barehands: BarehandsControl | None = None) -> None:
         if not config.is_symphonia:
             raise ValueError("SymphoniaConnection needs the Symphonia assistant mode")
+        #: Le pilote de la capacité `barehands` (contrat C3, `barehands_capability.py`) ; absent : pas annoncée.
+        self._barehands = barehands
         self.config = config
         env = os.environ if environ is None else environ
         # Sources du lien (§ 2) : la variable n'est lue qu'au démarrage ; le fichier et la boîte à chaque besoin.
@@ -340,7 +345,10 @@ class SymphoniaConnection:
     def attach_core_tools(self, tools: CoreTools) -> None:
         """Brancher le routeur d'outils de Core (`CoreToolRouter`) : le manifeste et son exécuteur (§ 10)."""
 
-        executor = LocalCapabilityExecutor(tools, emit=self._emit)
+        attach = getattr(self._barehands, "attach_emit", None)
+        if callable(attach):
+            attach(self._emit)
+        executor = LocalCapabilityExecutor(tools, emit=self._emit, barehands=self._barehands)
         self.set_capabilities(executor.manifest(), executor.execute)
 
     def set_capabilities(self, manifest: tuple[CapabilityDescriptor, ...], handler: ActionHandler) -> None:
@@ -933,12 +941,13 @@ class SymphoniaPersonalAssistantBrainBackend:
 
     def __init__(self, *, config: AssistantModeConfig, runtime_root: Path, environ: Mapping[str, str] | None = None,
                  timeout_s: float = DEFAULT_TIMEOUT_S, timings: SymphoniaTimings | None = None,
-                 clock: Callable[[], datetime] | None = None, jitter: Callable[[], float] | None = None) -> None:
+                 clock: Callable[[], datetime] | None = None, jitter: Callable[[], float] | None = None,
+                 barehands: BarehandsControl | None = None) -> None:
         self.base_url = str(config.symphonia_origin)
         self.timeout_s = float(timeout_s)
         self._timings = timings or SymphoniaTimings()
         self.connection = SymphoniaConnection(config, runtime_root=runtime_root, environ=environ,
-                                              timings=self._timings, clock=clock, jitter=jitter)
+                                              timings=self._timings, clock=clock, jitter=jitter, barehands=barehands)
         self._diagnostics: Any = _NullSink()
         #: Demandes d'arrêt lancées par une annulation, attendues (bornées) à la fermeture.
         self._stoppers: set[asyncio.Task[None]] = set()
@@ -991,6 +1000,10 @@ class SymphoniaPersonalAssistantBrainBackend:
         del state
         work_id = f"brain-turn:{turn.correlation_id}"
         ids = {"conversation_id": turn.conversation_id, "correlation_id": turn.correlation_id}
+        launch_id = greeting_launch_id(turn.correlation_id) if turn.source is BrainTurnSource.SYSTEM else None
+        if launch_id is not None:
+            # L'accueil de lancement (§ 5.9) : le seul tour que Core ouvre lui-même et qui part au PA.
+            return await self._run_greeting(turn, launch_id, work_id, emit)
         if turn.source is BrainTurnSource.SYSTEM:
             # Tour ouvert par Core lui-même (réveil de travail de fond, rappel d'agenda) : son texte est une consigne
             # interne, jamais une parole de la personne. Le transmettre l'écrirait comme un message de la personne
@@ -999,8 +1012,13 @@ class SymphoniaPersonalAssistantBrainBackend:
             return BrainTurnResult(correlation_id=turn.correlation_id, status=BrainRunStatus.COMPLETED)
         if turn.addressing is AddressingDecision.UNCERTAIN:
             # § 5.6 : Symphonia n'a pas de convention « pas pour moi » ; le PA répondrait à une phrase captée à côté.
-            self._emit("uncertain_dropped", "tour d'adressage incertain non transmis au PA (V1)", data=ids)
-            return BrainTurnResult(correlation_id=turn.correlation_id, status=BrainRunStatus.COMPLETED)
+            # Décision D8 : la règle reste, mais la phrase n'est plus perdue en silence. `set_aside` fait consigner
+            # `brain.turn.set_aside` par Core, et le Chat la montre avec « commencez par « Maestro » » ; rien n'est dit.
+            reason = TurnSetAside.ADDRESS_UNCERTAIN
+            self._emit("uncertain_dropped", "tour d'adressage incertain non transmis au PA (V1), montré au Chat",
+                       data={**ids, "code": reason.value})
+            return BrainTurnResult(correlation_id=turn.correlation_id, status=BrainRunStatus.COMPLETED,
+                                   set_aside=reason)
         self.connection.start()
         usable = await self.connection.wait_usable(self._timings.connect_grace_s)
         if isinstance(usable, DegradedReason):
@@ -1034,13 +1052,19 @@ class SymphoniaPersonalAssistantBrainBackend:
         self.connection.refresh_assistant(dispatched.agent_id)
         return result
 
-    async def _dispatch(self, turn: BrainTurnInput, session: MaestroSession) -> TurnDispatched:
-        """`POST …/messages` (§ 5.2) : un rejeu après panne de transport, un après ré-enregistrement, écho exigé."""
+    async def _dispatch(self, turn: BrainTurnInput, session: MaestroSession, *,
+                        greeting_launch: str | None = None) -> TurnDispatched:
+        """`POST …/messages` (§ 5.2) : un rejeu après panne de transport, un après ré-enregistrement, écho exigé.
+
+        `greeting_launch` : l'accueil de ce lancement (§ 5.9), `kind: "greeting"` et message vide ; le texte interne
+        du tour de Core ne part jamais.
+        """
 
         retried_transport = retried_session = False
         while True:
             try:
-                body = TurnDispatch.for_turn(turn.text, turn.correlation_id, session.session_id)
+                body = (TurnDispatch.for_greeting(greeting_launch, session.session_id) if greeting_launch is not None
+                        else TurnDispatch.for_turn(turn.text, turn.correlation_id, session.session_id))
             except WireError as exc:
                 raise _TurnFailed(TurnFailure.TURN_REFUSED, exc.code) from None
             try:
@@ -1065,6 +1089,58 @@ class SymphoniaPersonalAssistantBrainBackend:
                     session = usable[0]
                     continue
                 raise _TurnFailed(self._failure_of(error), error.code) from None
+
+    # -- l'accueil de lancement (§ 5.9, tâche maestro-hands-welcome-open-pages, Slice 03) -------------------
+
+    async def _run_greeting(self, turn: BrainTurnInput, launch_id: str, work_id: str,
+                            emit: BrainEventSink) -> BrainTurnResult:
+        """Le tour d'accueil : `kind: "greeting"` au PA, sa réponse dite et écrite comme une réponse ordinaire.
+
+        Différences avec un tour de la personne : rien n'est dit si l'accueil n'aboutit pas (personne n'a rien
+        demandé : une phrase d'erreur à l'ouverture serait du bruit) ; l'échec est un `FAILED` sans texte (Core ne
+        prononce rien sans texte rédigé, Décision 14) et une ligne `greeting_failed` au journal, avec son code.
+        """
+
+        ids = {"conversation_id": turn.conversation_id, "correlation_id": turn.correlation_id, "launch_id": launch_id}
+        self.connection.start()
+        usable = await self.connection.wait_usable(self._timings.connect_grace_s)
+        if isinstance(usable, DegradedReason):
+            return await self._greeting_unsent(turn, work_id, NOT_READY_FAILURE[usable], usable.value, emit)
+        session, assistant = usable
+        await emit.emit(BrainEvent(kind=BrainEventKind.ACCEPTED, conversation_id=turn.conversation_id,
+                                   correlation_id=turn.correlation_id, work_id=work_id,
+                                   public_summary=f"Accueil demandé à {assistant.display_name}."))
+        dispatched: TurnDispatched | None = None
+        try:
+            dispatched = await self._dispatch(turn, session, greeting_launch=launch_id)
+            self._emit("greeting_dispatched", "accueil de lancement transmis au PA",
+                       data={**ids, "turn_id": dispatched.turn_id, "replayed": dispatched.replayed,
+                             "session_id": dispatched.maestro_session_id, "pa_agent_id": assistant.agent_id})
+            answer = await self._follow(turn, dispatched)
+        except asyncio.CancelledError:
+            await self._stop_after_cancel(turn, dispatched)
+            raise
+        except _TurnFailed as failed:
+            return await self._greeting_unsent(turn, work_id, failed.failure, failed.code, emit,
+                                               turn_id=None if dispatched is None else dispatched.turn_id)
+        self._emit("greeting_completed", "accueil du PA reçu",
+                   data={**ids, "turn_id": dispatched.turn_id, "answer_chars": len(answer)})
+        result = await self._settle_success(turn, work_id, answer, emit)
+        self.connection.refresh_assistant(dispatched.agent_id)
+        return result
+
+    async def _greeting_unsent(self, turn: BrainTurnInput, work_id: str, failure: TurnFailure, code: str,
+                               emit: BrainEventSink, *, turn_id: str | None = None) -> BrainTurnResult:
+        """Accueil non abouti : `FAILED` sans phrase (rien n'est dit ni écrit au Chat), la cause au journal."""
+
+        # `maestro_greeting_already_sent` : le serveur a déjà accueilli cette Maestro Session — un fait, pas une panne.
+        expected = code == "maestro_greeting_already_sent"
+        self._emit("greeting_failed", "accueil de lancement non servi par le PA", level="info" if expected else "warning",
+                   data={"conversation_id": turn.conversation_id, "correlation_id": turn.correlation_id,
+                         "turn_id": turn_id, "error_class": failure.value, "code": code})
+        await emit.emit(BrainEvent(kind=BrainEventKind.FAILED, conversation_id=turn.conversation_id,
+                                   correlation_id=turn.correlation_id, work_id=work_id, error=failure.value))
+        return BrainTurnResult(correlation_id=turn.correlation_id, status=BrainRunStatus.FAILED, error=failure.value)
 
     async def _follow(self, turn: BrainTurnInput, dispatched: TurnDispatched) -> str:
         """Sonder l'issue (§ 5.3) jusqu'au délai du tour (§ 5.4) : tout de suite, puis chaque `turn_poll_interval_s`.

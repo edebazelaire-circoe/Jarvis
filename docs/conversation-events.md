@@ -135,6 +135,7 @@ Shape: **I** instant, **O** span open, **C** span close. Visibility: **P** publi
 | `user.transcript.accepted` | user | I | P | correlation, turn | req | Core durable user turn (`VoiceTurnAdmissionService.persist_turn`, legacy `/turns`), see note 1 | `jarvis/core/voice_admission.py` |
 | `brain.turn.accepted` | brain | I | D | correlation, turn | — | bus `brain.turn.accepted` | `jarvis/core/brain_service.py` |
 | `brain.turn.failed` | brain | I | D | correlation | — | bus `brain.work.failed` with `work_id: null`; journal `core.brain.turn_failed` | `jarvis/core/brain_service.py` |
+| `brain.turn.set_aside` | brain | I | D | correlation | — | Human decision D8 (2026-12-01): the backend set an `uncertain` turn aside **unread** (`BrainTurnResult.set_aside`, `TurnSetAside`); journal `core.brain.turn_set_aside`. Attribute `code` only (`address_uncertain`); the words heard stay the content of the turn's `user.transcript.accepted`. Read by the Chat ([chat.md](chat.md), *Projection*) | `jarvis/core/brain_service.py` |
 | `brain.message.published` | brain | I | P | correlation, outcome | req | journal `core.brain.outcome_retained` (available outcome) | `jarvis/core/brain_outcomes.py` |
 | `brain.speech.requested` | brain | I | D | correlation, speech | req | bus `brain.speech.requested` | `jarvis/core/brain_service.py` |
 | `brain.ui_intent.published` | brain | I | D | correlation | — | Core `POST /v1/ui-intents` (Jarvis tool `ui_intent_publish`); see *Tool Brain intent* in [tool-brain-contracts.md](tool-brain-contracts.md) §11 | `jarvis/core/brain_service.py` |
@@ -296,7 +297,7 @@ same id. Recommended source ids:
 | event types | source_ids |
 |---|---|
 | `user.transcript.accepted` | `(turn_id,)`: the Core durable turn id (`brain-turn-` + hash of conversation and correlation on the brain and admission paths, so stable across retries; for direct admission the correlation already encodes session and canonical turn) |
-| `brain.turn.accepted`, `brain.turn.failed` | `(correlation_id,)` |
+| `brain.turn.accepted`, `brain.turn.failed`, `brain.turn.set_aside` | `(correlation_id,)` |
 | `brain.message.published` | `(correlation_id, outcome_id)` |
 | `brain.speech.requested`, `mouth.speech.*` | `(speech_id,)`; for mouth events the played chunk id (see Mouth speech identity) |
 | `brain.ui_intent.published` | `(intent_id,)`: the Core-minted intent id (never an envelope field, no migration) |
@@ -405,6 +406,7 @@ process through one emitter; other processes post batches to Core.
 | `user.transcript.accepted` | `VoiceTurnAdmissionService.record_user_turn_accepted`, called by `persist_turn` (new admission only), by `LocalProtocolServer.append_turn` (legacy, kind `user`) and by the start-up backfill `backfill_user_turns_accepted` (`jarvis/core/voice_admission.py`) | `core.voice_admission` | Core | durable turn `created_at` | none (user entries have no drill-down) |
 | `brain.turn.accepted` | `BrainOrchestrator.submit` (`jarvis/core/brain_service.py`), non-duplicate admission | `core.brain_service` | Core | acceptance | none (no Core journal line) |
 | `brain.turn.failed` | `BrainOrchestrator._record_turn_failed`: backend exception (`_run_turn`), `FAILED` result or correlation mismatch (`_settle`) | `core.brain_service` | Core | failure | `core.brain.turn_failed` `[conversation_id, correlation_id]`; mismatch: `core.brain.backend_contract_violation` `[]` |
+| `brain.turn.set_aside` | `BrainOrchestrator._record_set_aside`, from `_settle` when a `COMPLETED` result carries `set_aside` on an `uncertain`, non-system turn (any other turn: `core.brain.backend_contract_violation` `error`, code `set_aside_not_uncertain`, nothing recorded, the turn settles as an ordinary one) | `core.brain_service` | Core | settlement | `core.brain.turn_set_aside` `[conversation_id, correlation_id]` |
 | `brain.message.published` | `BrainOutcomeService.retain`, first retention of an outcome (`jarvis/core/brain_outcomes.py`) | `core.brain_outcomes` | Core | outcome `created_at` | `core.brain.outcome_retained` `[correlation_id, outcome_id]` (a later kind maturation of the same outcome is journaled as `core.brain.outcome_matured`, with the same `conversation_event_id`, so the join matches exactly one line) |
 | `brain.speech.requested` | `BrainOrchestrator._emit_speech` (backend speech, failure speech, notices) and `select_outcome` | `core.brain_service` | Core | `SpeechRequest.created_at` | selection: `core.brain.outcome_selected` `[conversation_id, speech_id]`; spontaneous notice: `core.brain.notice_relayed` `[conversation_id, speech_id]` (see Spontaneous notices) |
 | `brain.ui_intent.published` | `BrainOrchestrator.publish_ui_intent` (`jarvis/core/brain_service.py`) | `core.brain_service` | Core | intent `created_at` | none (attributes `kind`, `timing`, `ref_count`, `paragraph` only; refs and subject never leave the intent store) |
@@ -865,7 +867,8 @@ per `uncertain` turn that ends without promotion; journal
  "reason": "not_taken | failed | cancelled"}
 ```
 
-`not_taken` covers the recusal `[pas-pour-moi]` and any empty answer. A promoted
+`not_taken` covers the recusal `[pas-pour-moi]`, any empty answer and a turn
+the backend set aside unread (`brain.turn.set_aside`, decision D8). A promoted
 turn never gets it (its promotion is `brain.intent.revised`), nor does an
 addressed one. It is a fact about the turn, never a revision of public state.
 
@@ -1435,7 +1438,7 @@ doubles a text label, an icon and a status word.
 |---|---|---|
 | Utilisateur | `--tl-user` white | `user.transcript.accepted` cards (no drill-down: not a button, `role="article"`) |
 | Jarvis · voix | `--tl-mouth` light blue | `mouth.speech.*` cards with the playback text and an exact-duration bar; `mouth.reflex.started` compact cards (marked "réflexe"); left rail: `mouth.speech.queued` dots, and the Presentation instants `system.mode.changed` / `system.attention.*` (producer `voice.presentation`) as dots labelled by their tokens; right rail: `tool.*` bars from `voice.*` producers; `system.failure` from `voice.*` producers as a red card |
-| Brain | `--tl-brain` orange | `brain.message.published` cards; left rail: `brain.turn.accepted` and `brain.speech.requested` dots; right rail (next to the sub-agents): `brain.work.*` bars; `brain.turn.failed` and other `system.failure` as red cards |
+| Brain | `--tl-brain` orange | `brain.message.published` cards; left rail: `brain.turn.accepted`, `brain.turn.set_aside` (« Phrase mise de côté (adressage incertain) ») and `brain.speech.requested` dots; right rail (next to the sub-agents): `brain.work.*` bars; `brain.turn.failed` and other `system.failure` as red cards |
 | Tool Brain (optional) | `--tl-tb` violet | `tool_brain.*`: one bar per queued action from `queued` to its outcome (right rail), labelled markers on the left rail for wake, snapshot, inspection, decision (diamond), execution start, reschedule, replan and ownership change; see *Tool Brain events* |
 | Sous-agents | `--tl-sub` red | `subagent.*` duration blocks with the text inside: name (type, or description when the type is generic), description, start · duration · status |
 

@@ -371,6 +371,10 @@ class PersistentVoiceRuntime:
         self.voice_incarnation_id = f"voice-{uuid.uuid4().hex}"
         self._channel_seq = 0
         self._channel_report_failing = False
+        # Ouvertures demandées hors de la boucle (Slice 03 maestro-hands-welcome-open-pages) : `launch` (Maestro s'ouvre
+        # actif) et `reopen` (réveil à la réouverture). Servies par `run()`, le seul qui possède la séance.
+        self._open_requests: list[tuple[str, asyncio.Future]] = []
+        self._open_wake = asyncio.Event()
         self._engaged_at = self.clock.now()
         self._visual(self._rest_visual())
 
@@ -550,11 +554,20 @@ class PersistentVoiceRuntime:
         detection_task: asyncio.Task[str] | None = None
         rebind_task: asyncio.Task[bool] | None = None
         completion_task: asyncio.Task[bool] | None = None
+        open_task: asyncio.Task[bool] | None = None
         stop_task = asyncio.create_task(self._stop.wait(), name="jarvis-voice-stop-wait")
         self._start_mode_follower()
         self._start_completion_watch()
         try:
             while not self._stop.is_set():
+                if self._open_wake.is_set():
+                    # Une ouverture demandée hors de la boucle (`request_open`) est servie ici, où vit la séance.
+                    await self._serve_open_requests()
+                    continue
+                if open_task is not None and open_task.done():
+                    open_task = None
+                if open_task is None:
+                    open_task = asyncio.create_task(self._open_wake.wait(), name="jarvis-voice-open-wait")
                 if detection_task is None:
                     detection_task = asyncio.create_task(anext(detections), name="jarvis-manual-toggle")
                 if rebind_task is None:
@@ -564,15 +577,20 @@ class PersistentVoiceRuntime:
 
                 if self.runtime.state is VoiceLifecycleState.BACKGROUND:
                     try:
-                        done, _ = await asyncio.wait({detection_task, stop_task, rebind_task, completion_task},
-                                                     return_when=asyncio.FIRST_COMPLETED)
+                        done, _ = await asyncio.wait({detection_task, stop_task, rebind_task, completion_task,
+                                                      open_task}, return_when=asyncio.FIRST_COMPLETED)
                         if stop_task in done:
                             break
+                        if open_task in done and detection_task not in done:
+                            # Servie en tête de boucle. Un geste de la personne arrivé en même temps passe devant :
+                            # il ouvre la séance, et la demande en attente se solde alors sans rien rouvrir.
+                            open_task = None
+                            continue
                         if rebind_task in done:
                             rebind_task = None
                             await self.rebind_board()
                             continue
-                        if detection_task not in done:
+                        if detection_task not in done and completion_task in done:
                             # Fin d'une tâche entière : le mot d'éveil, s'il arrive en même temps, passe devant.
                             completion_task = None
                             await self._activate_for_completion()
@@ -672,6 +690,14 @@ class PersistentVoiceRuntime:
             if completion_task is not None:
                 completion_task.cancel()
                 await asyncio.gather(completion_task, return_exceptions=True)
+            if open_task is not None:
+                open_task.cancel()
+                await asyncio.gather(open_task, return_exceptions=True)
+            # Personne n'attend pour toujours une ouverture que la boucle ne servira plus.
+            pending_opens, self._open_requests = self._open_requests, []
+            for _trigger, future in pending_opens:
+                if not future.done():
+                    future.set_result(self.runtime.state)
             if self._completion_watcher is not None:
                 await self._completion_watcher.stop()
             stop_task.cancel()
@@ -746,6 +772,58 @@ class PersistentVoiceRuntime:
                                              "exception_type": type(exc).__name__})
             return False
         return True
+
+    # -- ouvertures demandées hors de la boucle (Slice 03 maestro-hands-welcome-open-pages, client § 9.5) ----
+
+    def request_open(self, trigger: str) -> asyncio.Future:
+        """Demander à `run()` d'ouvrir la séance (`launch`, `reopen`) ; le futur rend l'état après la tentative.
+
+        Synchrone et sans attente : la boucle de supervision (réveil à la réouverture) ne doit pas rester bloquée
+        pendant que le fournisseur répond. Plusieurs demandes en attente ne font qu'une ouverture.
+        """
+
+        future = asyncio.get_running_loop().create_future()
+        self._open_requests.append((trigger, future))
+        self._open_wake.set()
+        return future
+
+    async def open_unattended(self, trigger: str) -> VoiceLifecycleState:
+        """Ouvrir la séance sans geste de la personne et rendre l'état obtenu ; déjà ouverte : rien à faire."""
+
+        if self.runtime.state is not VoiceLifecycleState.BACKGROUND:
+            return self.runtime.state
+        return await self.request_open(trigger)
+
+    async def _serve_open_requests(self) -> None:
+        self._open_wake.clear()
+        requests, self._open_requests = self._open_requests, []
+        live = [(trigger, future) for trigger, future in requests if not future.done()]
+        if live and self.runtime.state is VoiceLifecycleState.BACKGROUND:
+            trigger = live[0][0]
+            before = self.runtime.state
+            await self._activate_unattended(trigger)
+            if trigger == "launch" and self.runtime.state is VoiceLifecycleState.ACTIVE:
+                # Le PA vient d'accueillir la personne : l'accueil figé du premier réveil n'a plus lieu d'être.
+                self._greeted = True
+            self._trace("voice.unattended_open", "Séance ouverte sans geste" if self.runtime.state is
+                        VoiceLifecycleState.ACTIVE else "Séance non ouverte",
+                        level="info" if self.runtime.state is VoiceLifecycleState.ACTIVE else "warning",
+                        data={"trigger": trigger, "requests": len(live), "state_before": before.value,
+                              "state_after": self.runtime.state.value})
+        for _trigger, future in live:
+            if not future.done():
+                future.set_result(self.runtime.state)
+
+    async def speech_subscribed(self, timeout_s: float) -> bool:
+        """Vrai quand l'ordonnanceur de parole de la séance est abonné à `/v1/events` (attente bornée).
+
+        Core ne rejoue rien : une parole publiée avant l'abonnement est perdue. L'accueil de lancement attend donc ceci.
+        """
+
+        speech = self._speech
+        if speech is None:
+            return False
+        return await speech.wait_subscribed(timeout_s)
 
     def _set_speech_listening(self, enabled: bool) -> None:
         setter = getattr(self.wakeword, "set_speech_listening", None)
@@ -910,7 +988,9 @@ class PersistentVoiceRuntime:
 
         `trigger` : `wake` (mot d'éveil, touche, réouverture de Board), `speech` (l'utilisateur
         parle pendant IDLE : sa parole tampon est transmise à la séance, pas d'accueil, SLEEP
-        n'est pas repoussé) ou `completion` (fin de tâche entière : la séance dit le compte rendu).
+        n'est pas repoussé), `completion` (fin de tâche entière : la séance dit le compte rendu),
+        `launch` (Maestro s'ouvre actif en mode assistant : l'accueil est celui du PA, jamais la phrase
+        figée de `voice_greeting.py`) ou `reopen` (Maestro rouvert alors qu'il tourne : aucun accueil).
 
         `source` (`wake_word` / `manual_key`) n'est que de la métadonnée de
         trace, posée sur `voice.connecting` ; elle ne change aucun

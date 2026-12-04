@@ -14,6 +14,8 @@ le transport, panne de Core 503 / délai 504).
 | `POST /api/chat/uploads` (multipart) | `PUT /v1/uploads/{client_upload_id}?purpose=chat` (flux) | 07 |
 | `POST /api/boards/drop?board_id=` (multipart) | `PUT /v1/uploads/{client_upload_id}?purpose=board&board_id=` (flux) | 08 |
 | `POST /api/boards/drop-link` | `POST /v1/uploads/links` | 08 |
+| `POST /api/voice/wake` | `POST /v1/voice/channel/wake` | mhw 03 |
+| `GET` / `POST /api/assistant/welcome` | `GET` / `POST /v1/assistant/welcome` (`requested_by: "page"`) | mhw 03 |
 
 Jamais `POST /v1/voice/channel/report` : seul le processus Voice rapporte son
 état, et rien de ce qui vient du navigateur n'est cru (le corps est relayé tel
@@ -48,6 +50,13 @@ rend `brain_readable` tel que Core l'a calculé pour l'agent du premier plan
 Journal `chat.upload.relayed` (statut, code, `artifact_id`, taille, type),
 jamais le nom d'origine ni un octet.
 
+**Maestro s'ouvre actif** (tâche maestro-hands-welcome-open-pages, Slice 03, `docs/symphonia-assistant-mode.md`
+§ 9.5) : `POST /api/voice/wake` réveille la Voix quand la personne rouvre Maestro (Desktop l'appelle depuis son main,
+sans `Origin`, comme `/api/barehands/commands` ; corps vide ou `{"client_request_id": "<uuid>"}`, un UUID tiré ici
+sinon) ; `/api/assistant/welcome` lit l'état de l'accueil de lancement et le demande pour la page quand la Voix ne le
+dira pas (`requested_by` est toujours `page` : rien de ce que le navigateur écrit n'est cru). Gardés comme `/api/chat`.
+Journal `voice.wake.relayed` / `assistant.welcome.relayed` (statut, code, état), jamais un corps.
+
 **Dépôt sur le Board** (Slice 08, `docs/chat.md` › *Board drop*) : le même
 relais en flux, `purpose=board` et le `board_id` affiché par la page ; l'URL
 déposée part en JSON fermé `{client_upload_id, url, board_id}` vers
@@ -80,7 +89,13 @@ CHAT_ROUTE = "/api/chat"
 #: Dépôt sur le Board affiché (Slice 08) : fichier (multipart, en flux) et URL inerte.
 BOARD_DROP_ROUTE = "/api/boards/drop"
 BOARD_DROP_LINK_ROUTE = "/api/boards/drop-link"
-GUARDED_PREFIXES = (CHAT_ROUTE, BOARD_DROP_ROUTE, BOARD_DROP_LINK_ROUTE)
+#: Maestro s'ouvre actif (Slice 03 maestro-hands-welcome-open-pages) : réveil à la réouverture, accueil de lancement.
+VOICE_WAKE_ROUTE = "/api/voice/wake"
+ASSISTANT_WELCOME_ROUTE = "/api/assistant/welcome"
+GUARDED_PREFIXES = (CHAT_ROUTE, BOARD_DROP_ROUTE, BOARD_DROP_LINK_ROUTE, VOICE_WAKE_ROUTE, ASSISTANT_WELCOME_ROUTE)
+#: Corps de `POST /api/voice/wake` : vide, ou cet objet fermé (au plus).
+_WAKE_FIELDS = frozenset({"client_request_id"})
+_MAX_OPENING_BODY_BYTES = 1024
 #: Corps JSON relayé au plus (`docs/chat.md` › *Error codes*).
 MAX_CHAT_BODY_BYTES = 64 * 1024
 #: Codes rendus quand Core n'a pas répondu (pas de `core_status`).
@@ -153,7 +168,75 @@ class ChatRelayRoutes(CaptureRelayRoutes):
             web.post(CHAT_ROUTE + "/uploads", self.upload),
             web.post(BOARD_DROP_ROUTE, self.board_drop),
             web.post(BOARD_DROP_LINK_ROUTE, self.board_drop_link),
+            web.post(VOICE_WAKE_ROUTE, self.voice_wake),
+            web.get(ASSISTANT_WELCOME_ROUTE, self.assistant_welcome),
+            web.post(ASSISTANT_WELCOME_ROUTE, self.assistant_welcome),
         ]
+
+    # ------------------------------------------------------------ Maestro s'ouvre actif (Slice 03 mhw, client § 9.5)
+
+    async def voice_wake(self, request: web.Request) -> web.Response:
+        """`POST /api/voice/wake` -> `POST /v1/voice/channel/wake` : la Voix se réveille quand Maestro est rouvert.
+
+        Corps vide (Desktop, sans `Content-Type`) ou `{"client_request_id": "<uuid>"}` en JSON. Réponse de Core telle
+        quelle : 202 `{request_id, state, status}`, 200 rien à faire (`active`, `connecting`, `absent`), 409
+        `voice_switching`.
+        """
+
+        if request.query:
+            return chat_error(400, "invalid_request", "unexpected query parameters")
+        try:
+            raw = await read_bounded(request.content, _MAX_OPENING_BODY_BYTES)
+        except ValueError:
+            return chat_error(413, "request_too_large", f"body exceeds {_MAX_OPENING_BODY_BYTES} bytes")
+        client_request_id = str(uuid.uuid4())
+        if raw.strip():
+            if request.content_type != "application/json":
+                return chat_error(415, "invalid_content_type", "Content-Type: application/json expected")
+            try:
+                body = loads_strict_json(raw, invalid_message="invalid wake JSON")
+                if not isinstance(body, dict) or not set(body) <= _WAKE_FIELDS:
+                    raise ValueError("wake body must be empty or {\"client_request_id\": \"<uuid>\"}")
+                if "client_request_id" in body:
+                    client_request_id = str(uuid.UUID(str(body["client_request_id"])))
+            except ValueError as exc:
+                return chat_error(400, "invalid_request", str(exc)[:200])
+        status, payload = await self._forward(
+            "POST", "/v1/voice/channel/wake", action="voice_wake", params=None,
+            body=json.dumps({"client_request_id": client_request_id}).encode("utf-8"), timeout_s=None)
+        ok = status in (200, 202) and isinstance(payload, dict)
+        self._journal.emit("voice.wake.relayed", f"réveil de la voix relayé à Core (HTTP {status})",
+                           level="info" if ok else "warning",
+                           data={"status": status, "code": None if ok else _code_of(payload),
+                                 "state": payload.get("state") if ok else None,
+                                 "request_id": payload.get("request_id") if ok else None,
+                                 "origin": request.headers.get("Origin") is not None})
+        return self._answer(status, payload)
+
+    async def assistant_welcome(self, request: web.Request) -> web.Response:
+        """`GET` : l'état de l'accueil de lancement ; `POST` : le demander pour la page (affiché, pas dit si la Voix dort).
+
+        Le corps du navigateur n'est pas relayé : Core reçoit toujours `{"requested_by": "page"}`.
+        """
+
+        if request.query:
+            return chat_error(400, "invalid_request", "unexpected query parameters")
+        body = None
+        if request.method == "POST":
+            try:
+                await read_bounded(request.content, _MAX_OPENING_BODY_BYTES)
+            except ValueError:
+                return chat_error(413, "request_too_large", f"body exceeds {_MAX_OPENING_BODY_BYTES} bytes")
+            body = json.dumps({"requested_by": "page"}).encode("utf-8")
+        status, payload = await self._forward(request.method, "/v1/assistant/welcome", action="assistant_welcome",
+                                              params=None, body=body, timeout_s=None)
+        if request.method == "POST":
+            ok = status in (200, 202) and isinstance(payload, dict)
+            self._journal.emit("assistant.welcome.relayed", f"accueil de lancement demandé par la page (HTTP {status})",
+                               level="info" if ok or status == 409 else "warning",
+                               data={"status": status, "code": None if ok else _code_of(payload),
+                                     "outcome": payload.get("outcome") if ok else None})
+        return self._answer(status, payload)
 
     async def upload(self, request: web.Request) -> web.Response:
         """`POST /api/chat/uploads` -> `PUT /v1/uploads/{client_upload_id}?purpose=chat`, en flux (Slice 07)."""

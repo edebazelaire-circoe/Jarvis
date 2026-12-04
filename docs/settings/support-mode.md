@@ -19,7 +19,7 @@ Rien d'autre :
 | ce que le cerveau et ses sous-agents peuvent appeler | le manifeste `agent_capabilities` ne dépend que de l'édition du processus ; seul `control_center.py` lit le bloc (test `test_support_mode_widens_no_agent_capability`) |
 | ce que `jarvis-console` voit ou écrit | le bloc n'est pas dans la projection `GET /api/settings` (test) |
 | les types de Board, les connecteurs, `developer_surfaces` | politique de l'édition ([../product-edition.md](../product-edition.md)) |
-| les outils Trace, Test Lab, MCP, Prefabs ; Bare Hands, Plugins MCP | réservés à `JARVIS_DEVELOPER_MODE=1` |
+| les outils Trace, Test Lab, MCP, Prefabs ; Bare Hands (mode local), Plugins MCP | réservés à `JARVIS_DEVELOPER_MODE=1` ; Bare Hands est montré sans lui en mode assistant avec ses modèles ([../barehands-contracts.md](../barehands-contracts.md) § 1) |
 
 En `full` (toutes les surfaces visibles), le mode support n'a aucun effet visible.
 
@@ -63,4 +63,4 @@ booléenne) : coupé, avec `problem` (`support_mode_block_malformed`, `support_m
 4. Fin du dépannage : couper le mode support (même interrupteur). Rien d'autre n'a changé.
 
 Ce qui demande toujours le mode développeur (`JARVIS_DEVELOPER_MODE=1` au lancement) : Trace, Test Lab, inspecteur MCP,
-Prefabs, Bare Hands, Plugins MCP.
+Prefabs, Bare Hands en mode local (en mode assistant avec ses modèles, sa section est montrée), Plugins MCP.

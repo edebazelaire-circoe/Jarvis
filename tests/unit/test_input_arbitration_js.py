@@ -229,6 +229,30 @@ def test_projection_follows_the_lifecycle_table(tmp_path):
     assert items[1]["tone"] == "error"
 
 
+def test_an_unavailable_page_keeps_bare_hands_listed_disabled_with_its_reason(tmp_path):
+    """Slice 04b de maestro-hands-welcome-open-pages : mode assistant sans modèles (`JarvisBarehands.offer()`
+    `unavailable`), l'entrée Bare Hands reste au premier niveau, `aria-disabled` (`disabled`), et dit pourquoi — la
+    note sur la ligne, la phrase entière dans `detail` (nom accessible, infobulle) ; `product` et rien : comme avant."""
+
+    v = run(tmp_path, """
+      const unavailable={surface:'unavailable',code:'barehands_assets_missing',note:'modèles absents',
+        reason:'Les modèles de suivi des mains ne sont pas installés avec ce Maestro.'};
+      const off=M.methodOf({lifecycle:'off'});
+      out({unavailable:M.selectionItems(off,unavailable),product:M.selectionItems(off,{surface:'product'}),
+        developer:M.selectionItems(off,{surface:'developer'}),none:M.selectionItems(off),
+        sleeping:M.selectionItems(M.methodOf({lifecycle:'sleep'}),{surface:'product'})});""")
+    mouse, hands = v["unavailable"]
+    assert mouse == {"id": "mouse", "label": "Souris", "icon": "mouse", "checked": True}
+    assert hands["id"] == "bare_hands" and hands["label"] == "Bare Hands" and hands["disabled"] is True
+    assert hands["note"] == "modèles absents"
+    assert hands["detail"] == "Les modèles de suivi des mains ne sont pas installés avec ce Maestro."
+    assert hands["code"] == "barehands_assets_missing"
+    for key in ("product", "developer", "none"):
+        assert "disabled" not in v[key][1] and v[key][1]["note"] == "", key
+    assert v["product"] == v["none"] == v["developer"]
+    assert v["sleeping"][1]["checked"] is True and v["sleeping"][1]["note"] == "En veille"
+
+
 def test_bare_hands_items_follow_installed_tools_and_quick_refusals(tmp_path):
     v = run(tmp_path, """
       const tools=[...C.describeTools(),{id:'ink',label:'Encre',installed:false,reason:'barehands_tool_not_installed'}];

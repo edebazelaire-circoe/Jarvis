@@ -194,8 +194,8 @@ ont été retirés. `test_no_legacy_tab_machinery_is_left_in_the_repository` emp
 ## 7. Édition produit (Slice 08 de `jarvis-presentation-edition-v1`)
 
 Une catégorie ou une section se déclare **surface de développement** là où elle est déclarée : `surface:'developer'`
-(catégories `agents_models` et `advanced_diagnostics` ; sections `barehands` d'Interface & Interactions et
-`mcp_plugins` de Plugins & MCP). Une section hérite du `developer` de sa catégorie. Valeurs permises : `product`
+(catégories `agents_models` et `advanced_diagnostics` ; sections `bare_hands` d'Interface & Interactions — sauf en
+mode assistant avec ses modèles, voir plus bas — et `mcp_plugins` de Plugins & MCP). Une section hérite du `developer` de sa catégorie. Valeurs permises : `product`
 (défaut) et `developer` ; toute autre est refusée (`settings_section_invalid`). Une catégorie peut porter `product`
 (`{label, description}`) : le libellé montré quand ces surfaces sont cachées (`connections` → « Connexions »,
 « Comptes et services que Maestro peut utiliser. »).
@@ -221,4 +221,14 @@ Rien n'est retiré du registre : la page enregistre toujours toutes ses sections
   produit (`bare_hands`, `mcp_plugins`) reste cachée. `categoryHidden(c, options)` et `sectionHidden(entry, options)`
   sont la seule règle ; `shellNavigation`, `targetShown` et `cycleCategory` les suivent.
 - `settingsEditionOptions()` (page) ajoute `support` : le bloc `support_mode` du battement `/api/status`.
-Régression : `tests/unit/test_product_edition_ui_js.py`, `tests/unit/test_presentation_edition_ui_browser.py`.
+
+**Slice 04b de maestro-hands-welcome-open-pages** : la section `bare_hands` déclare sa surface **au chargement**,
+d'après la place de Bare Hands que le serveur pose sur la page (`<html data-barehands-surface>`,
+[`../barehands-contracts.md`](../barehands-contracts.md) § 1 › *Bare Hands dans l'édition produit*) : `product` en mode
+assistant avec les modèles MediaPipe, `developer` sinon. `product.widened` (`{section, label, description}`) donne à
+une catégorie un libellé élargi quand cette section y est montrée : `interface_interactions` devient « Raccourcis et
+Bare Hands » (« Les touches et les gestes de la main qui pilotent Maestro. »). `categoriesFor(options, registry)`
+reçoit pour cela le registre (`shellNavigation` passe le sien ; la page passe `registry.page`) ; sans registre, ou
+section cachée, le libellé `product` d'avant.
+Régression : `tests/unit/test_product_edition_ui_js.py`, `tests/unit/test_presentation_edition_ui_browser.py`,
+`tests/unit/test_barehands_product_edition_browser.py`.

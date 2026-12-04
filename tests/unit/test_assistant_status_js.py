@@ -164,3 +164,53 @@ def test_only_the_assistant_agent_row_of_the_wheel_wraps_instead_of_being_cut(tm
     wheel = (RUNTIME / "control_center_tool_wheel.js").read_text(encoding="utf-8")
     assert "if(spec.wrap===true)b.setAttribute('data-tw-wrap','')" in wheel
     assert ".tw-item[data-tw-wrap] .tw-note{overflow:visible;text-overflow:clip;white-space:normal" in wheel
+
+
+# ---------------------------------------------------------------------- accueil demandé par la page (Slice 03 mhw, § 9.5)
+
+
+def test_the_page_asks_for_the_welcome_at_once_only_when_no_voice_will_say_it(tmp_path):
+    got = run(tmp_path, """
+      const Wl=globalThis.JarvisAssistantWelcome, t0=Date.parse('2026-11-30T18:00:00Z');
+      const steps=[];
+      // Mode local, connexion pas prête : rien.
+      let m=Wl.memo();
+      steps.push(Wl.step(m,F.local,t0).do, Wl.step(m,{...F.ready,connection:'connecting'},t0).do);
+      // Prête : lire l'état de la voix d'abord (une fois).
+      steps.push(Wl.step(m,F.ready,t0).do);
+      const silent=['off','stopping','degraded','not_running'].map(s=>{const k=Wl.memo();Wl.step(k,F.ready,t0);return Wl.probed(k,s)});
+      const sleeping=Wl.probed(m,'sleep');
+      // La Voix tourne : la page attend la grâce (la Voix l'a demandé), puis demande quand même (idempotent).
+      steps.push(Wl.step(m,F.ready,t0+44000).do, Wl.step(m,F.ready,t0+45000).do);
+      out({steps,silent,sleeping,unknown:Wl.probed(Wl.memo(),null),grace:Wl.WELCOME.graceMs});
+    """)
+    assert got["steps"] == ["wait", "wait", "probe", "wait", "request"]
+    assert [item["do"] for item in got["silent"]] == ["request"] * 4
+    assert got["silent"][0]["reason"] == "voice_off" and got["sleeping"] == {"do": "wait"}
+    assert got["unknown"] == {"do": "wait"} and got["grace"] == 45000
+
+
+def test_the_page_settles_once_and_retries_a_refusal_a_bounded_number_of_times(tmp_path):
+    got = run(tmp_path, """
+      const Wl=globalThis.JarvisAssistantWelcome, t0=1000000;
+      const done=Wl.memo();Wl.step(done,F.ready,t0);Wl.probed(done,'off');
+      const ok=[Wl.settled(done,202,null,t0),Wl.step(done,F.ready,t0+1).do];
+      const local=Wl.memo();Wl.step(local,F.ready,t0);Wl.probed(local,'off');
+      const localMode=Wl.settled(local,409,'assistant_welcome_local_mode',t0);
+      const busy=Wl.memo();Wl.step(busy,F.ready,t0);Wl.probed(busy,'off');
+      const verdicts=[Wl.settled(busy,409,'assistant_welcome_not_ready',t0)];
+      const between=Wl.step(busy,F.ready,t0+5000).do, after=Wl.step(busy,F.ready,t0+10000).do;
+      verdicts.push(Wl.settled(busy,0,'network_error',t0+10000),Wl.settled(busy,503,'core_unreachable',t0+20000));
+      out({ok,localMode,verdicts,between,after,last:Wl.step(busy,F.ready,t0+99999).do});
+    """)
+    assert got["ok"] == ["done", "wait"] and got["localMode"] == "done"
+    assert got["verdicts"] == ["retry", "retry", "gave_up"]
+    assert (got["between"], got["after"], got["last"]) == ("wait", "request", "wait")
+
+
+def test_the_page_runs_the_welcome_gate_on_every_status_beat():
+    html = PAGE.read_text(encoding="utf-8")
+    assert "if(window.JarvisAssistantWelcome)JarvisAssistantWelcome.gate(block);" in html
+    module = MODULE.read_text(encoding="utf-8")
+    # Le navigateur ne choisit pas qui demande : le relais force `requested_by: "page"` ; la voix est lue, pas devinée.
+    assert "fetch('/api/assistant/welcome',{method:'POST'" in module and "fetch('/api/voice/lifecycle')" in module

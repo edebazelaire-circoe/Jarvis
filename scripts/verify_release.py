@@ -229,7 +229,11 @@ PRODUCT_FORBIDDEN_TOOLS = ("Bash", "PowerShell", "Write", "Edit", "MultiEdit", "
 #: Outils que le paquet possède : en produit installé, jamais résolus sur le PATH (Slice 06).
 PACKAGE_OWNED_TOOLS = ("node", "npm", "npx", "python", "py", "ffmpeg", "ffprobe")
 #: Composants exclus du paquet Presentation qui ne doivent jamais revenir dans le verrou des roues (HV-PACKAGE-03..06).
+#: `mediapipe` est la roue Python : le Bare Hands natif n'en a pas besoin, il tourne dans la page sur les assets web
+#: MediaPipe que le paquet livre à part (`browser_assets`, D5, `browser_asset_findings`).
 EXCLUDED_WHEELS = ("openwakeword", "onnxruntime", "imageio-ffmpeg", "pvporcupine", "sherpa-onnx", "mediapipe")
+#: Instantanés amont AGPL-3.0-or-later : exclus de TOUS les canaux du paquet, sans exception (HV-PACKAGE-06).
+AGPL_SNAPSHOTS = ("barehands", "ai-visualizer")
 
 
 def product_release_findings(root: Path = ROOT) -> list[str]:
@@ -281,6 +285,36 @@ def product_release_findings(root: Path = ROOT) -> list[str]:
         if hits:
             found.append(f"excluded component {name} is back in packaging/windows/requirements.lock ({', '.join(hits)})")
     found += internal_lock_findings(root)
+    found += browser_asset_findings(root)
+    return found
+
+
+def browser_asset_findings(root: Path = ROOT) -> list[str]:
+    """Bare Hands natif (D5) : chaque canal livre exactement la liste blanche MediaPipe du produit
+    (`barehands_test_mode.ASSETS`), et les instantanés amont AGPL restent exclus de chaque canal."""
+
+    path = root / "packaging" / "windows" / "third_party_policy.json"
+    if not path.is_file():
+        return []
+    try:
+        policy = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return [f"packaging/windows/third_party_policy.json unreadable: {exc}"]
+    sys.path.insert(0, str(root))
+    try:
+        from jarvis.runtime.barehands_test_mode import ASSETS
+    finally:
+        sys.path.pop(0)
+    excluded = {item.get("id"): item for item in policy.get("excluded") or [] if isinstance(item, dict)}
+    found = [f"{name} (AGPL) is not excluded from every channel of the package" for name in AGPL_SNAPSHOTS
+             if name not in excluded or "channels" in excluded[name]]
+    entry = (policy.get("browser_assets") or {}).get("mediapipe-tasks-vision")
+    if not isinstance(entry, dict) or entry.get("status") != "bundled":
+        return found + ["mediapipe-tasks-vision is not bundled: native Bare Hands would be assets_missing in the installed product (D5)"]
+    if "channels" in entry:
+        found.append(f"mediapipe-tasks-vision is reserved to channels {entry['channels']}, D5 ships it in every channel")
+    if set(entry.get("files") or {}) != set(ASSETS):
+        found.append("the bundled MediaPipe files are not exactly the allowlist jarvis/runtime/barehands_test_mode.py::ASSETS")
     return found
 
 

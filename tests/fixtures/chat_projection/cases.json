@@ -2553,6 +2553,625 @@
           "collapsed_event_ids": []
         }
       ]
+    },
+    {
+      "name": "uncertain_set_aside_shown",
+      "description": "Decision D8: an `uncertain` user turn that Core set aside unread (`brain.turn.set_aside` of the same `correlation_id`, no Brain message) is shown at its own sequence with `status = set_aside`.",
+      "conversation_id": "conv-chat-a",
+      "events": [
+        {
+          "sequence": 1,
+          "recorded_at": "2026-09-16T10:00:01.005Z",
+          "event": {
+            "schema_version": 1,
+            "event_id": "cev-9a7ac8bd5817516d1e43fd48da688f780e420c0ca283e0cbd21a43a39113b715",
+            "event_type": "user.transcript.accepted",
+            "actor": "user",
+            "conversation_id": "conv-chat-a",
+            "producer": "core.voice_admission",
+            "visibility": "public",
+            "occurred_at": "2026-09-16T10:00:01.000Z",
+            "started_at": null,
+            "ended_at": null,
+            "span_id": null,
+            "session_id": "voice-session-1",
+            "turn_id": "brain-turn-corr-sa-1",
+            "correlation_id": "corr-sa-1",
+            "parent_event_id": null,
+            "task_id": null,
+            "work_id": null,
+            "speech_id": null,
+            "outcome_id": null,
+            "trace_ref": null,
+            "content": "Ouvre Work, s'il te plaît.",
+            "attributes": {
+              "source": "realtime",
+              "addressing": "uncertain"
+            }
+          }
+        },
+        {
+          "sequence": 2,
+          "recorded_at": "2026-09-16T10:00:02.005Z",
+          "event": {
+            "schema_version": 1,
+            "event_id": "cev-280b75166eb72a33a424abab8b593ada5ba3015b3576c56032065dd4b31bba37",
+            "event_type": "brain.turn.accepted",
+            "actor": "brain",
+            "conversation_id": "conv-chat-a",
+            "producer": "core.brain_service",
+            "visibility": "diagnostic",
+            "occurred_at": "2026-09-16T10:00:01.100Z",
+            "started_at": null,
+            "ended_at": null,
+            "span_id": null,
+            "session_id": null,
+            "turn_id": "brain-turn-corr-sa-1",
+            "correlation_id": "corr-sa-1",
+            "parent_event_id": null,
+            "task_id": null,
+            "work_id": null,
+            "speech_id": null,
+            "outcome_id": null,
+            "trace_ref": null,
+            "content": null,
+            "attributes": {}
+          }
+        },
+        {
+          "sequence": 3,
+          "recorded_at": "2026-09-16T10:00:03.005Z",
+          "event": {
+            "schema_version": 1,
+            "event_id": "cev-c6fb9910315b693e65c0977f2deea641ab35cb39831833b839414057a6b6031b",
+            "event_type": "brain.turn.set_aside",
+            "actor": "brain",
+            "conversation_id": "conv-chat-a",
+            "producer": "core.brain_service",
+            "visibility": "diagnostic",
+            "occurred_at": "2026-09-16T10:00:01.200Z",
+            "started_at": null,
+            "ended_at": null,
+            "span_id": null,
+            "session_id": null,
+            "turn_id": null,
+            "correlation_id": "corr-sa-1",
+            "parent_event_id": null,
+            "task_id": null,
+            "work_id": null,
+            "speech_id": null,
+            "outcome_id": null,
+            "trace_ref": null,
+            "content": null,
+            "attributes": {
+              "code": "address_uncertain"
+            }
+          }
+        }
+      ],
+      "expected": [
+        {
+          "role": "user",
+          "event_id": "cev-9a7ac8bd5817516d1e43fd48da688f780e420c0ca283e0cbd21a43a39113b715",
+          "sequence": 1,
+          "correlation_id": "corr-sa-1",
+          "text": "Ouvre Work, s'il te plaît.",
+          "kind": null,
+          "status": "set_aside",
+          "failure_code": null,
+          "collapsed_event_ids": []
+        }
+      ]
+    },
+    {
+      "name": "set_aside_run_then_addressed",
+      "description": "Two set-aside sentences in a row, then an addressed turn and its reply: each set-aside sentence is its own user item (`set_aside`); the addressed turn is unchanged.",
+      "conversation_id": "conv-chat-a",
+      "events": [
+        {
+          "sequence": 1,
+          "recorded_at": "2026-09-16T10:00:01.005Z",
+          "event": {
+            "schema_version": 1,
+            "event_id": "cev-fb407d98c290c2802cc5a64d25eeb16f541956e15e08c07596421c946c7b2807",
+            "event_type": "user.transcript.accepted",
+            "actor": "user",
+            "conversation_id": "conv-chat-a",
+            "producer": "core.voice_admission",
+            "visibility": "public",
+            "occurred_at": "2026-09-16T10:00:01.000Z",
+            "started_at": null,
+            "ended_at": null,
+            "span_id": null,
+            "session_id": "voice-session-1",
+            "turn_id": "brain-turn-corr-sa-2",
+            "correlation_id": "corr-sa-2",
+            "parent_event_id": null,
+            "task_id": null,
+            "work_id": null,
+            "speech_id": null,
+            "outcome_id": null,
+            "trace_ref": null,
+            "content": "Ouvre Work.",
+            "attributes": {
+              "source": "realtime",
+              "addressing": "uncertain"
+            }
+          }
+        },
+        {
+          "sequence": 2,
+          "recorded_at": "2026-09-16T10:00:02.005Z",
+          "event": {
+            "schema_version": 1,
+            "event_id": "cev-c331e94c7a8b6231ac211d5f279c77f331ca472b5d5fcce8ebc57ed1a4991f48",
+            "event_type": "brain.turn.set_aside",
+            "actor": "brain",
+            "conversation_id": "conv-chat-a",
+            "producer": "core.brain_service",
+            "visibility": "diagnostic",
+            "occurred_at": "2026-09-16T10:00:01.100Z",
+            "started_at": null,
+            "ended_at": null,
+            "span_id": null,
+            "session_id": null,
+            "turn_id": null,
+            "correlation_id": "corr-sa-2",
+            "parent_event_id": null,
+            "task_id": null,
+            "work_id": null,
+            "speech_id": null,
+            "outcome_id": null,
+            "trace_ref": null,
+            "content": null,
+            "attributes": {
+              "code": "address_uncertain"
+            }
+          }
+        },
+        {
+          "sequence": 3,
+          "recorded_at": "2026-09-16T10:00:03.005Z",
+          "event": {
+            "schema_version": 1,
+            "event_id": "cev-920a25e0f2326db553bb70ebff432536ce5a4c362924f2def89b2ce4c2d835e3",
+            "event_type": "user.transcript.accepted",
+            "actor": "user",
+            "conversation_id": "conv-chat-a",
+            "producer": "core.voice_admission",
+            "visibility": "public",
+            "occurred_at": "2026-09-16T10:00:02.000Z",
+            "started_at": null,
+            "ended_at": null,
+            "span_id": null,
+            "session_id": "voice-session-1",
+            "turn_id": "brain-turn-corr-sa-3",
+            "correlation_id": "corr-sa-3",
+            "parent_event_id": null,
+            "task_id": null,
+            "work_id": null,
+            "speech_id": null,
+            "outcome_id": null,
+            "trace_ref": null,
+            "content": "Ouvre Work, je te dis.",
+            "attributes": {
+              "source": "realtime",
+              "addressing": "uncertain"
+            }
+          }
+        },
+        {
+          "sequence": 4,
+          "recorded_at": "2026-09-16T10:00:04.005Z",
+          "event": {
+            "schema_version": 1,
+            "event_id": "cev-dc812fa63d45f5685e044b48d2e77ed45a13ac014a26c84801eee9b0e415d13e",
+            "event_type": "brain.turn.set_aside",
+            "actor": "brain",
+            "conversation_id": "conv-chat-a",
+            "producer": "core.brain_service",
+            "visibility": "diagnostic",
+            "occurred_at": "2026-09-16T10:00:02.100Z",
+            "started_at": null,
+            "ended_at": null,
+            "span_id": null,
+            "session_id": null,
+            "turn_id": null,
+            "correlation_id": "corr-sa-3",
+            "parent_event_id": null,
+            "task_id": null,
+            "work_id": null,
+            "speech_id": null,
+            "outcome_id": null,
+            "trace_ref": null,
+            "content": null,
+            "attributes": {
+              "code": "address_uncertain"
+            }
+          }
+        },
+        {
+          "sequence": 5,
+          "recorded_at": "2026-09-16T10:00:05.005Z",
+          "event": {
+            "schema_version": 1,
+            "event_id": "cev-824a6db756aca21b19a685d904b7531c82b9fb5000c23f916d1d9b9e6f6a9c06",
+            "event_type": "user.transcript.accepted",
+            "actor": "user",
+            "conversation_id": "conv-chat-a",
+            "producer": "core.voice_admission",
+            "visibility": "public",
+            "occurred_at": "2026-09-16T10:00:03.000Z",
+            "started_at": null,
+            "ended_at": null,
+            "span_id": null,
+            "session_id": "voice-session-1",
+            "turn_id": "brain-turn-corr-ad-1",
+            "correlation_id": "corr-ad-1",
+            "parent_event_id": null,
+            "task_id": null,
+            "work_id": null,
+            "speech_id": null,
+            "outcome_id": null,
+            "trace_ref": null,
+            "content": "Maestro, ouvre Work.",
+            "attributes": {
+              "source": "realtime",
+              "addressing": "addressed"
+            }
+          }
+        },
+        {
+          "sequence": 6,
+          "recorded_at": "2026-09-16T10:00:06.005Z",
+          "event": {
+            "schema_version": 1,
+            "event_id": "cev-19dfccfccfec6f0338ecfe8ad99a6ee52e5e7ce923adf2cfff45e2c68cb04ec9",
+            "event_type": "brain.message.published",
+            "actor": "brain",
+            "conversation_id": "conv-chat-a",
+            "producer": "core.brain_outcomes",
+            "visibility": "public",
+            "occurred_at": "2026-09-16T10:00:03.500Z",
+            "started_at": null,
+            "ended_at": null,
+            "span_id": null,
+            "session_id": null,
+            "turn_id": null,
+            "correlation_id": "corr-ad-1",
+            "parent_event_id": null,
+            "task_id": null,
+            "work_id": null,
+            "speech_id": null,
+            "outcome_id": "outcome-ad-1",
+            "trace_ref": null,
+            "content": "J'ouvre Work.",
+            "attributes": {
+              "kind": "turn_result",
+              "status": "completed"
+            }
+          }
+        }
+      ],
+      "expected": [
+        {
+          "role": "user",
+          "event_id": "cev-fb407d98c290c2802cc5a64d25eeb16f541956e15e08c07596421c946c7b2807",
+          "sequence": 1,
+          "correlation_id": "corr-sa-2",
+          "text": "Ouvre Work.",
+          "kind": null,
+          "status": "set_aside",
+          "failure_code": null,
+          "collapsed_event_ids": []
+        },
+        {
+          "role": "user",
+          "event_id": "cev-920a25e0f2326db553bb70ebff432536ce5a4c362924f2def89b2ce4c2d835e3",
+          "sequence": 3,
+          "correlation_id": "corr-sa-3",
+          "text": "Ouvre Work, je te dis.",
+          "kind": null,
+          "status": "set_aside",
+          "failure_code": null,
+          "collapsed_event_ids": []
+        },
+        {
+          "role": "user",
+          "event_id": "cev-824a6db756aca21b19a685d904b7531c82b9fb5000c23f916d1d9b9e6f6a9c06",
+          "sequence": 5,
+          "correlation_id": "corr-ad-1",
+          "text": "Maestro, ouvre Work.",
+          "kind": null,
+          "status": null,
+          "failure_code": null,
+          "collapsed_event_ids": []
+        },
+        {
+          "role": "brain",
+          "event_id": "cev-19dfccfccfec6f0338ecfe8ad99a6ee52e5e7ce923adf2cfff45e2c68cb04ec9",
+          "sequence": 6,
+          "correlation_id": "corr-ad-1",
+          "text": "J'ouvre Work.",
+          "kind": "turn_result",
+          "status": "completed",
+          "failure_code": null,
+          "collapsed_event_ids": []
+        }
+      ]
+    },
+    {
+      "name": "set_aside_then_reply_reply_wins",
+      "description": "A Brain message of the correlation wins over a set-aside (any order): the user item is a plain promoted turn (`status` null).",
+      "conversation_id": "conv-chat-a",
+      "events": [
+        {
+          "sequence": 1,
+          "recorded_at": "2026-09-16T10:00:01.005Z",
+          "event": {
+            "schema_version": 1,
+            "event_id": "cev-05403d464d55257d46f0da057cb338ae2320de3f1f4056c902fd42f913ed9d71",
+            "event_type": "user.transcript.accepted",
+            "actor": "user",
+            "conversation_id": "conv-chat-a",
+            "producer": "core.voice_admission",
+            "visibility": "public",
+            "occurred_at": "2026-09-16T10:00:01.000Z",
+            "started_at": null,
+            "ended_at": null,
+            "span_id": null,
+            "session_id": "voice-session-1",
+            "turn_id": "brain-turn-corr-sa-4",
+            "correlation_id": "corr-sa-4",
+            "parent_event_id": null,
+            "task_id": null,
+            "work_id": null,
+            "speech_id": null,
+            "outcome_id": null,
+            "trace_ref": null,
+            "content": "Note ça.",
+            "attributes": {
+              "source": "realtime",
+              "addressing": "uncertain"
+            }
+          }
+        },
+        {
+          "sequence": 2,
+          "recorded_at": "2026-09-16T10:00:02.005Z",
+          "event": {
+            "schema_version": 1,
+            "event_id": "cev-853de8c21a76dead30f675794b3d4fdf24ce29cdac5fa2bf416c2caf90c0ff78",
+            "event_type": "brain.turn.set_aside",
+            "actor": "brain",
+            "conversation_id": "conv-chat-a",
+            "producer": "core.brain_service",
+            "visibility": "diagnostic",
+            "occurred_at": "2026-09-16T10:00:01.100Z",
+            "started_at": null,
+            "ended_at": null,
+            "span_id": null,
+            "session_id": null,
+            "turn_id": null,
+            "correlation_id": "corr-sa-4",
+            "parent_event_id": null,
+            "task_id": null,
+            "work_id": null,
+            "speech_id": null,
+            "outcome_id": null,
+            "trace_ref": null,
+            "content": null,
+            "attributes": {
+              "code": "address_uncertain"
+            }
+          }
+        },
+        {
+          "sequence": 3,
+          "recorded_at": "2026-09-16T10:00:03.005Z",
+          "event": {
+            "schema_version": 1,
+            "event_id": "cev-4780161dbf76f240215a052d44d6a3b79a19ec604f9ea4a45a3f471931b7d30b",
+            "event_type": "brain.message.published",
+            "actor": "brain",
+            "conversation_id": "conv-chat-a",
+            "producer": "core.brain_outcomes",
+            "visibility": "public",
+            "occurred_at": "2026-09-16T10:00:01.200Z",
+            "started_at": null,
+            "ended_at": null,
+            "span_id": null,
+            "session_id": null,
+            "turn_id": null,
+            "correlation_id": "corr-sa-4",
+            "parent_event_id": null,
+            "task_id": null,
+            "work_id": null,
+            "speech_id": null,
+            "outcome_id": "outcome-sa-4",
+            "trace_ref": null,
+            "content": "C'est noté.",
+            "attributes": {
+              "kind": "turn_result",
+              "status": "completed"
+            }
+          }
+        }
+      ],
+      "expected": [
+        {
+          "role": "user",
+          "event_id": "cev-05403d464d55257d46f0da057cb338ae2320de3f1f4056c902fd42f913ed9d71",
+          "sequence": 1,
+          "correlation_id": "corr-sa-4",
+          "text": "Note ça.",
+          "kind": null,
+          "status": null,
+          "failure_code": null,
+          "collapsed_event_ids": []
+        },
+        {
+          "role": "brain",
+          "event_id": "cev-4780161dbf76f240215a052d44d6a3b79a19ec604f9ea4a45a3f471931b7d30b",
+          "sequence": 3,
+          "correlation_id": "corr-sa-4",
+          "text": "C'est noté.",
+          "kind": "turn_result",
+          "status": "completed",
+          "failure_code": null,
+          "collapsed_event_ids": []
+        }
+      ]
+    },
+    {
+      "name": "set_aside_on_addressed_turn_ignored",
+      "description": "A set-aside never changes an addressed turn (Core refuses it as a backend contract violation; the projection ignores it anyway): `status` stays null.",
+      "conversation_id": "conv-chat-a",
+      "events": [
+        {
+          "sequence": 1,
+          "recorded_at": "2026-09-16T10:00:01.005Z",
+          "event": {
+            "schema_version": 1,
+            "event_id": "cev-5a04d9fea9bfa1f3697041fc60fe53119de2a4a0164e2b5255a2a4e76be76c06",
+            "event_type": "user.transcript.accepted",
+            "actor": "user",
+            "conversation_id": "conv-chat-a",
+            "producer": "core.voice_admission",
+            "visibility": "public",
+            "occurred_at": "2026-09-16T10:00:01.000Z",
+            "started_at": null,
+            "ended_at": null,
+            "span_id": null,
+            "session_id": "voice-session-1",
+            "turn_id": "brain-turn-corr-ad-2",
+            "correlation_id": "corr-ad-2",
+            "parent_event_id": null,
+            "task_id": null,
+            "work_id": null,
+            "speech_id": null,
+            "outcome_id": null,
+            "trace_ref": null,
+            "content": "Ouvre Work.",
+            "attributes": {
+              "source": "realtime",
+              "addressing": "addressed"
+            }
+          }
+        },
+        {
+          "sequence": 2,
+          "recorded_at": "2026-09-16T10:00:02.005Z",
+          "event": {
+            "schema_version": 1,
+            "event_id": "cev-70b540e45bdd690c32e8d798d4df5a07ccd0f8296674d23e99d1405993a2b014",
+            "event_type": "brain.turn.set_aside",
+            "actor": "brain",
+            "conversation_id": "conv-chat-a",
+            "producer": "core.brain_service",
+            "visibility": "diagnostic",
+            "occurred_at": "2026-09-16T10:00:01.100Z",
+            "started_at": null,
+            "ended_at": null,
+            "span_id": null,
+            "session_id": null,
+            "turn_id": null,
+            "correlation_id": "corr-ad-2",
+            "parent_event_id": null,
+            "task_id": null,
+            "work_id": null,
+            "speech_id": null,
+            "outcome_id": null,
+            "trace_ref": null,
+            "content": null,
+            "attributes": {
+              "code": "address_uncertain"
+            }
+          }
+        }
+      ],
+      "expected": [
+        {
+          "role": "user",
+          "event_id": "cev-5a04d9fea9bfa1f3697041fc60fe53119de2a4a0164e2b5255a2a4e76be76c06",
+          "sequence": 1,
+          "correlation_id": "corr-ad-2",
+          "text": "Ouvre Work.",
+          "kind": null,
+          "status": null,
+          "failure_code": null,
+          "collapsed_event_ids": []
+        }
+      ]
+    },
+    {
+      "name": "set_aside_other_conversation_ignored",
+      "description": "A `brain.turn.set_aside` of another conversation sharing the correlation never shows the uncertain turn here.",
+      "conversation_id": "conv-chat-a",
+      "events": [
+        {
+          "sequence": 1,
+          "recorded_at": "2026-09-16T10:00:01.005Z",
+          "event": {
+            "schema_version": 1,
+            "event_id": "cev-957b0cb585f0e6d4162e630edb8aebf532e00af4db3c9826ea17d40e7bb1adcb",
+            "event_type": "user.transcript.accepted",
+            "actor": "user",
+            "conversation_id": "conv-chat-a",
+            "producer": "core.voice_admission",
+            "visibility": "public",
+            "occurred_at": "2026-09-16T10:00:01.000Z",
+            "started_at": null,
+            "ended_at": null,
+            "span_id": null,
+            "session_id": "voice-session-1",
+            "turn_id": "brain-turn-corr-sa-5",
+            "correlation_id": "corr-sa-5",
+            "parent_event_id": null,
+            "task_id": null,
+            "work_id": null,
+            "speech_id": null,
+            "outcome_id": null,
+            "trace_ref": null,
+            "content": "Ouvre Work.",
+            "attributes": {
+              "source": "realtime",
+              "addressing": "uncertain"
+            }
+          }
+        },
+        {
+          "sequence": 2,
+          "recorded_at": "2026-09-16T10:00:02.005Z",
+          "event": {
+            "schema_version": 1,
+            "event_id": "cev-8aefea7a242efb3eb84712911178d7821769bc05797b3e3647e384da1d523493",
+            "event_type": "brain.turn.set_aside",
+            "actor": "brain",
+            "conversation_id": "conv-chat-b",
+            "producer": "core.brain_service",
+            "visibility": "diagnostic",
+            "occurred_at": "2026-09-16T10:00:01.100Z",
+            "started_at": null,
+            "ended_at": null,
+            "span_id": null,
+            "session_id": null,
+            "turn_id": null,
+            "correlation_id": "corr-sa-5",
+            "parent_event_id": null,
+            "task_id": null,
+            "work_id": null,
+            "speech_id": null,
+            "outcome_id": null,
+            "trace_ref": null,
+            "content": null,
+            "attributes": {
+              "code": "address_uncertain"
+            }
+          }
+        }
+      ],
+      "expected": []
     }
   ]
 }

@@ -485,3 +485,83 @@ async def test_a_stale_ack_resent_with_a_non_background_state_is_failed():
     request = core.service.snapshot()["voice"]["request"]
     assert (request["status"], request["code"]) == ("failed", "voice_disable_failed")
     assert core.service.write_gate() == "voice_active"
+
+
+# ---------------------------------------------------------------------- réveil et ouverture sans geste (Slice 03 mhw)
+
+
+async def test_a_wake_request_asks_the_voice_loop_to_open_once():
+    """Réouverture de Maestro : la demande de Core est confiée à la boucle de Voice (`reopen`), une seule fois."""
+
+    core, journal = Core(), Journal()
+    voice = runtime(core, journal)
+    opened: list[str] = []
+    voice.request_open = opened.append  # type: ignore[method-assign]
+    channel = app.VoiceChannelReporting()
+    await app._report_voice_channel(voice, journal, channel)
+    status, body = core.service.wake({"client_request_id": str(uuid.uuid4())})
+    assert status == 202
+    for _ in range(3):  # la demande revient à chaque rapport tant qu'elle vit : servie une fois
+        await app._report_voice_channel(voice, journal, channel)
+    assert opened == ["reopen"] and channel.handled_wake_id == body["request_id"]
+    assert journal.kinds() == ["voice.channel.wake_requested"]
+    assert core.other_calls == []
+
+
+async def test_a_wake_request_for_a_voice_in_error_is_ignored_and_said():
+    core, journal = Core(), Journal()
+    voice = runtime(core, journal)
+    opened: list[str] = []
+    voice.request_open = opened.append  # type: ignore[method-assign]
+    channel = app.VoiceChannelReporting()
+    await app._report_voice_channel(voice, journal, channel)
+    core.service.wake({"client_request_id": str(uuid.uuid4())})
+    voice.runtime.state = VoiceLifecycleState.ERROR
+    await app._report_voice_channel(voice, journal, channel)
+    assert opened == [] and journal.kinds() == ["voice.channel.wake_ignored"]
+
+
+async def test_the_run_loop_serves_open_requests_once_and_launch_replaces_the_canned_greeting(monkeypatch):
+    """`request_open` est servi par `run()` (le seul qui possède la séance) : deux demandes, une ouverture."""
+
+    import jarvis.runtime.realtime_audio as realtime_audio
+
+    monkeypatch.setattr(realtime_audio, "SoundDeviceRealtimeAudio", FakeDeviceAudio)
+    core, journal = Core(), Journal()
+    sessions: list[OpenSession] = []
+
+    async def factory(_context):
+        sessions.append(OpenSession())
+        return sessions[-1]
+
+    class QuietCore(Core):
+        """`run()` suit aussi le mode d'interaction et les fins de tâche : un flux d'évènements qui se tait."""
+
+        def events(self, *, on_connected=None):
+            del on_connected
+
+            async def silent():
+                await asyncio.Event().wait()
+                yield None
+
+            return silent()
+
+    core = QuietCore()
+    core.service.started_at -= 10.0
+    voice = runtime(core, journal, factory)
+    voice.greet_on_first_wake = True
+    run = asyncio.create_task(voice.run(), name="test-voice-run")
+    try:
+        first, second = voice.request_open("launch"), voice.request_open("launch")
+        assert await asyncio.wait_for(first, 5) is VoiceLifecycleState.ACTIVE
+        assert await asyncio.wait_for(second, 1) is VoiceLifecycleState.ACTIVE
+        assert len(sessions) == 1 and voice._greeted is True  # le PA accueille : plus d'accueil figé au réveil
+        assert await voice.open_unattended("reopen") is VoiceLifecycleState.ACTIVE  # déjà ouverte : rien
+        assert len(sessions) == 1
+        late = voice.request_open("reopen")  # mise en file pendant la séance, jamais servie avant l'arrêt
+    finally:
+        run.cancel()
+        await asyncio.gather(run, return_exceptions=True)
+    assert late.done()  # personne n'attend pour toujours une ouverture que la boucle ne servira plus
+    [served] = [e["data"] for e in journal.events if e["kind"] == "voice.unattended_open"]
+    assert served == {"trigger": "launch", "requests": 2, "state_before": "background", "state_after": "active"}

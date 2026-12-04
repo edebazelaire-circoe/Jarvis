@@ -19,8 +19,17 @@ V1 : seule `memory_search` est offerte. `calendar_list` / `calendar_get` / `driv
 en mémoire (un succès vide y serait un mensonge) et Drive répond « Aucun Google Drive n'est configuré ». Les ajouter est
 une entrée de `ALLOWLIST` plus un test, le jour où leurs identifiants sont prouvés.
 
+**Exception étroite : `barehands`** (contrat C3 de maestro-hands-welcome-open-pages, décision Humain D4). Une seule
+capacité hors lecture, classe `side_effect: local_control` (réversible, sans donnée de la personne, n'agit que sur cet
+ordinateur) : activer Bare Hands ou le mettre en veille, sur demande explicite de la personne. Elle ne passe pas par
+`CoreToolRouter` (ce n'est pas un outil du cerveau) mais par un pilote injecté (`BarehandsControl`, implanté par
+`jarvis/adapters/barehands_capability.py` : Core → Control Center en boucle locale) ; annoncée seulement quand ce
+pilote est branché et que les modèles MediaPipe sont installés. Elle ne produit jamais un clic (H5 : le flux de la main
+n'a qu'un écrivain, la page du Control Center).
+
 Le cycle de vie (tâche par action, échéance, annulation à la déconnexion, envoi du résultat) appartient à
-`SymphoniaConnection` (`jarvis/adapters/symphonia_brain.py`) ; ce module ne fait pas d'E/S réseau.
+`SymphoniaConnection` (`jarvis/adapters/symphonia_brain.py`) ; ce module ne fait pas d'E/S réseau (le pilote
+`barehands`, injecté, en fait).
 """
 
 from __future__ import annotations
@@ -71,6 +80,14 @@ class CoreTools(Protocol):
 
 
 Emit = Callable[..., None]
+
+
+class BarehandsControl(Protocol):
+    """Ce que l'exécuteur lit du pilote Bare Hands (`ControlCenterBarehands`) : l'adaptateur n'importe pas aiohttp."""
+
+    def available(self) -> bool: ...
+
+    async def run(self, action: str) -> ActionResult: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,6 +167,43 @@ MEMORY_SEARCH = LocalCapability(
 #: LA liste blanche V1 (§ 10). Rien d'autre n'est annoncé ni exécuté.
 ALLOWLIST: tuple[LocalCapability, ...] = (MEMORY_SEARCH,)
 
+#: Les actions du PA sur Bare Hands (`input_schema.action`) : la main pilote, ou la caméra reste prête sans piloter.
+BAREHANDS_ACTIONS: tuple[str, ...] = ("activate", "sleep")
+
+#: La capacité `barehands` (contrat C3) : descripteur identique à la fixture partagée
+#: `tests/fixtures/symphonia_assistant/capability_barehands.json` (= `capability_barehands.json` côté Symphonia).
+BAREHANDS = CapabilityDescriptor(
+    name="barehands",
+    title="Bare Hands, piloter à la main",
+    description=(
+        "Active ou met en veille Bare Hands sur l'ordinateur de la personne : la caméra de Maestro suit sa main, qui "
+        "pilote alors l'interface de Symphonia (pointer, clic gauche, clic droit, glisser). À n'appeler que lorsque la "
+        "personne le demande (« active les mains », « mets les mains en veille »)."
+    ),
+    side_effect=SideEffect.LOCAL_CONTROL,
+    input_schema={
+        "type": "object",
+        "properties": {
+            "action": {"type": "string", "enum": list(BAREHANDS_ACTIONS),
+                       "description": "activate : la main pilote ; sleep : la caméra reste prête, la main ne pilote plus"},
+        },
+        "required": ["action"],
+        "additionalProperties": False,
+    },
+    output_example={"lifecycle": "active", "target": "symphonia"},
+    timeout_seconds=10,
+)
+
+
+def _barehands_action(raw: Mapping[str, Any]) -> str:
+    unknown = sorted(set(raw) - {"action"})
+    if unknown:
+        raise ValueError(f"unknown argument {unknown[0]!r}")
+    action = raw.get("action")
+    if action not in BAREHANDS_ACTIONS:
+        raise ValueError(f"action must be one of {', '.join(BAREHANDS_ACTIONS)}")
+    return str(action)
+
 
 def _refused(status: ActionStatus, code: str, message: str) -> ActionResult:
     return ActionResult(status, error=ActionError(code, message[:600]))
@@ -159,18 +213,34 @@ class LocalCapabilityExecutor:
     """Exécute UNE action du PA par `CoreToolRouter` et rend son `ActionResult`. Sans E/S réseau ni état partagé, sauf
     le tour mémoire courant (un tour neuf du PA ouvre un budget d'outils mémoire neuf, `CoreToolRouter.open_memory_turn`)."""
 
-    def __init__(self, tools: CoreTools, *, emit: Emit, allowlist: tuple[LocalCapability, ...] = ALLOWLIST) -> None:
+    def __init__(self, tools: CoreTools, *, emit: Emit, allowlist: tuple[LocalCapability, ...] = ALLOWLIST,
+                 barehands: BarehandsControl | None = None) -> None:
         self._tools = tools
         self._emit = emit
         self._allowlist = {capability.descriptor.name: capability for capability in allowlist}
+        self._barehands = barehands
         self._memory_turn: object = object()  # aucun tour encore : le premier ouvre le budget
 
-    def manifest(self) -> tuple[CapabilityDescriptor, ...]:
-        """Le Maestro Capability Manifest de CE Core : les entrées de la liste blanche qui peuvent s'exécuter ici."""
+    def _barehands_available(self) -> bool:
+        if self._barehands is None:
+            return False
+        try:
+            return bool(self._barehands.available())
+        except OSError as exc:  # le dossier des modèles illisible : la capacité n'est pas annoncée, et on le dit
+            self._emit("action.barehands_unavailable", "Bare Hands non annoncé : assets illisibles", level="warning",
+                       data={"exception_type": type(exc).__name__})
+            return False
 
-        return tuple(c.descriptor for c in self._allowlist.values() if c.available(self._tools))
+    def manifest(self) -> tuple[CapabilityDescriptor, ...]:
+        """Le Maestro Capability Manifest de CE Core : les entrées de la liste blanche qui peuvent s'exécuter ici,
+        puis `barehands` quand son pilote est branché et que Bare Hands peut exister (assets MediaPipe présents)."""
+
+        listed = tuple(c.descriptor for c in self._allowlist.values() if c.available(self._tools))
+        return listed + ((BAREHANDS,) if self._barehands_available() else ())
 
     async def execute(self, action: ActionRequest) -> ActionResult:
+        if action.capability == BAREHANDS.name:
+            return await self._execute_barehands(action)
         capability = self._allowlist.get(action.capability)
         if capability is None or not capability.available(self._tools):
             return _refused(ActionStatus.UNAVAILABLE, CODE_UNKNOWN,
@@ -199,6 +269,28 @@ class LocalCapabilityExecutor:
             return _refused(ActionStatus.ERROR, CODE_FAILED,
                             f"La capacité locale a échoué dans Maestro ({type(exc).__name__}).")
         return await self._settle(capability, answer)
+
+    async def _execute_barehands(self, action: ActionRequest) -> ActionResult:
+        """`barehands` (contrat C3) : arguments fermés, puis le pilote ; la politique locale décide, rien à distance."""
+
+        if self._barehands is None or not self._barehands_available():
+            return _refused(ActionStatus.UNAVAILABLE, CODE_UNKNOWN,
+                            "Maestro ne propose pas cette capacité locale dans cette session.")
+        try:
+            wanted = _barehands_action(action.arguments)
+        except ValueError as exc:
+            return _refused(ActionStatus.ERROR, CODE_INVALID_ARGUMENTS, f"Arguments refusés par Maestro : {exc}")
+        try:
+            return await self._barehands.run(wanted)
+        except asyncio.CancelledError:
+            raise
+        # argued: the driver maps every expected failure itself; anything left is a Jarvis defect, typed and journaled
+        except Exception as exc:  # noqa: BLE001
+            self._emit("action.failed", "capacité locale en échec : défaut de Jarvis", level="error",
+                       data={"action_id": action.action_id, "capability": action.capability,
+                             "exception_type": type(exc).__name__})
+            return _refused(ActionStatus.ERROR, CODE_FAILED,
+                            f"La capacité locale a échoué dans Maestro ({type(exc).__name__}).")
 
     async def _settle(self, capability: LocalCapability, answer: Mapping[str, object]) -> ActionResult:
         """La décision du routeur (`V2ActionBroker`) -> le résultat typé. Une confirmation n'est jamais accordée d'ici."""
@@ -238,6 +330,6 @@ class LocalCapabilityExecutor:
 
 
 __all__ = [
-    "ALLOWLIST", "CODE_CLARIFY", "CODE_CONFIRMATION_REQUIRED", "CODE_DENIED", "CODE_FAILED", "CODE_INVALID_ARGUMENTS",
+    "ALLOWLIST", "BAREHANDS", "BAREHANDS_ACTIONS", "BarehandsControl", "CODE_CLARIFY", "CODE_CONFIRMATION_REQUIRED", "CODE_DENIED", "CODE_FAILED", "CODE_INVALID_ARGUMENTS",
     "CODE_RESULT_TOO_LARGE", "CODE_UNKNOWN", "CoreTools", "LocalCapability", "LocalCapabilityExecutor", "MEMORY_SEARCH",
 ]

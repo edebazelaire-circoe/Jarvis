@@ -8,7 +8,7 @@ Two layers, forced by the stream (a promotion arrives after the cursor has
 passed the uncertain turn):
 
 - `is_chat_event`, the **stateless** filter Core applies to a page
-  (`projection=chat`, Slice 05): three types only;
+  (`projection=chat`, Slice 05): four types only;
 - `project_chat`, the reference implementation of the **stateful** rules the
   browser model (`jarvis/runtime/control_center_chat_model.js`) applies to the
   pages it accumulates. Both are played on `tests/fixtures/chat_projection/cases.json`
@@ -31,10 +31,14 @@ from jarvis.domain.conversation_transcript import TranscriptEntry, collapse_publ
 
 #: Value of the `projection` query parameter (`docs/chat.md`, "Reading").
 CHAT_PROJECTION = "chat"
-CHAT_EVENT_TYPES = frozenset({T.USER_TRANSCRIPT_ACCEPTED, T.BRAIN_MESSAGE_PUBLISHED, T.BRAIN_TURN_FAILED})
+CHAT_EVENT_TYPES = frozenset({T.USER_TRANSCRIPT_ACCEPTED, T.BRAIN_MESSAGE_PUBLISHED, T.BRAIN_TURN_FAILED,
+                              T.BRAIN_TURN_SET_ASIDE})
 #: `attributes.addressing` of a user turn the Chat may show; any other value is excluded by prudence.
 _SHOWN_ADDRESSING = frozenset({None, "addressed", "uncertain"})
 _UNCERTAIN = "uncertain"
+#: `status` of a user item shown because Core set its uncertain turn aside (`brain.turn.set_aside`, decision D8):
+#: the words heard, never read by the Brain. The page adds « commence par « Maestro » » under the run.
+SET_ASIDE_STATUS = "set_aside"
 #: `failure_code` of a `brain.turn.failed` that carries no `attributes.code`: the
 #: bubble still leaves "pending" (bounded failure), the code says nothing more.
 UNKNOWN_FAILURE_CODE = "brain_turn_failed"
@@ -91,6 +95,8 @@ def project_chat(stored_events: Iterable[StoredConversationEvent], *,
     rows = sorted(unique.values(), key=lambda s: (s.sequence, s.event.event_id))
     published = {s.event.correlation_id for s in rows
                  if s.event.event_type is T.BRAIN_MESSAGE_PUBLISHED and s.event.correlation_id is not None}
+    set_aside = {s.event.correlation_id for s in rows
+                 if s.event.event_type is T.BRAIN_TURN_SET_ASIDE and s.event.correlation_id is not None}
     # The latest failure of a correlation is its status, only while the Brain published nothing for it:
     # a Brain message (any status, before or after the failure) is the answer, its own words win.
     failures = {s.event.correlation_id: _failure_code(s.event) for s in rows
@@ -102,12 +108,16 @@ def project_chat(stored_events: Iterable[StoredConversationEvent], *,
     for stored in rows:
         event = stored.event
         if event.event_type is T.USER_TRANSCRIPT_ACCEPTED:
-            # An uncertain turn is shown, at its own sequence, once the Brain answered its correlation.
+            # An uncertain turn is shown, at its own sequence, once the Brain answered its correlation, or once
+            # Core set it aside unread (`set_aside` status; a Brain answer, if any ever came, wins).
+            status = None
             if event.attributes.get("addressing") == _UNCERTAIN and event.correlation_id not in published:
-                continue
+                if event.correlation_id not in set_aside:
+                    continue
+                status = SET_ASIDE_STATUS
             failure = failures.get(event.correlation_id) if event.correlation_id is not None else None
             items.append(ChatItem("user", event.event_id, stored.sequence, event.correlation_id, event.content,
-                                  None, None, failure))
+                                  None, status, failure))
         elif event.event_type is T.BRAIN_MESSAGE_PUBLISHED and event.event_id in folded:
             items.append(ChatItem("brain", event.event_id, stored.sequence, event.correlation_id, event.content,
                                   event.attributes.get("kind"), event.attributes.get("status"), None,

@@ -35,6 +35,7 @@ l'onglet fermé, par `test_an_external_transition_repaints_the_button`.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -984,7 +985,11 @@ async def test_the_page_serves_the_pointer_before_the_hud_that_subscribes_to_it(
     # Slice 01 de l'orbital UI, avec un miroir en tête de page.
     registry = (ROOT / "docs" / "control-center-shell.md").read_text(encoding="utf-8")
     assert "| 32 | `#barehandsHud` | `control_center_barehands_hud.js` | `#${DOM.hostId} .bh-hud-btn` |" in registry
-    assert "@shell-layer 32: .dock, #chatTab, #barehandsHud" in raw, "le registre d'empilement le nomme"
+    # Le miroir de la page nomme le contrôle au rang 32, quelle que soit la place de ses voisins (`#chatTab`,
+    # que cette ligne citait, est devenu `#railDock` le 2026-10-29 : l'assertion littérale était périmée).
+    mirror = re.search(r"@shell-layer 32: ([^\n*]+)", raw)
+    assert mirror and "#barehandsHud" in [name.strip() for name in mirror.group(1).split(",")], \
+        "le registre d'empilement le nomme"
     # Le contrôle n'entre pas dans le dock : le dock reste six boutons de texte.
     dock = raw[raw.index('<nav class="dock"'):raw.index("</nav>")]
     assert "barehandsHud" not in dock
@@ -1567,6 +1572,39 @@ def test_select_method_is_the_same_sequence_as_the_chooser(tmp_path):
     assert result["hands"] == {"calls": ["activate", "enable"], "landed": ["active", True]}
     assert result["refused"] == "barehands_hud_method_unknown"
     assert result["exported"] is True
+
+
+def test_an_unavailable_page_refuses_to_light_up_before_touching_the_camera(tmp_path):
+    """Slice 04b de maestro-hands-welcome-open-pages : mode assistant sans modèles (`offer().surface` `unavailable`),
+    Veille et Actif sont refusés **avant** tout appel au moteur (aucune caméra ouverte pour échouer), sous la phrase de
+    la page et son code ; Éteint reste permis. `product` : la séquence d'avant."""
+
+    result = run_node(tmp_path, browser() + """
+      const offer={surface:'unavailable',code:'barehands_assets_missing',note:'modèles absents',
+        reason:'Les modèles de suivi des mains ne sont pas installés avec ce Maestro.'};
+      const box=sandbox();box.surface.offer=()=>offer;
+      box.start({lifecycle:'off',state:'off'});
+      const picked=await box.control.selectMethod('bare_hands');await settle();
+      const active={out:picked,calls:[...box.calls],failure:box.control.failure(),open:box.control.isOpen(),
+        logs:box.logs.filter(l=>l[1]==='barehands.hud_mode_refused').map(l=>l[2].code)};
+      box.calls.length=0;box.control.close();box.control.open();
+      await modeButton(box.box,'sleep').fire('click');await settle();
+      const sleep={calls:[...box.calls],failure:box.control.failure()};
+      box.calls.length=0;
+      const off={out:await box.control.selectMethod('mouse'),calls:[...box.calls]};await settle();
+      const ok=sandbox();ok.surface.offer=()=>({surface:'product',code:null,note:'',reason:''});
+      ok.start({lifecycle:'off',state:'off'});
+      await ok.control.selectMethod('bare_hands');await settle();
+      out({active,sleep,off,product:ok.calls});
+    """, name="unavailable")
+    reason = "Les modèles de suivi des mains ne sont pas installés avec ce Maestro."
+    assert result["active"]["out"] is None and result["active"]["calls"] == []
+    assert result["active"]["failure"] == f"Le mode « Actif » n’a pas été pris : {reason}"
+    assert result["active"]["open"] is True, "the refusal reopens the chooser on its sentence"
+    assert result["active"]["logs"] == ["barehands_assets_missing"]
+    assert result["sleep"] == {"calls": [], "failure": f"Le mode « Veille » n’a pas été pris : {reason}"}
+    assert result["off"] == {"out": "off", "calls": ["disable"]}
+    assert result["product"] == ["activate", "enable"]
 
 
 def test_the_wheel_takes_the_column_only_while_it_is_on():
