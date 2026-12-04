@@ -82,6 +82,25 @@ Transitions (delays are settings, see below; defaults 10 s and 30 s):
    « I only wake on Hey Jarvis or on a whole-task notification », which amends Decision 33. Only the voice switched Off
    (no Voice process) never wakes.
 
+### Speaking keeps the conversation (user report 2026-12-04)
+
+In continuous mode a sentence is judged against the **engagement window** (30 s,
+`RealtimeConversationBridge.engagement_window_s`): outside it, a sentence that does not name the
+assistant is `uncertain`, and the Symphonia PA brain drops uncertain turns (`core.brain.symphonia.uncertain_dropped`).
+The window used to run from the last addressed turn / JARVIS speech / wake only, so a long explanation
+ended outside it and was lost, and every retry was lost the same way while the orb stayed blue
+(14 sentences in a week, trace of 2026-11-28 → 2026-12-04). Now:
+
+- the user's voice captured **during** an engaged conversation extends the window from the last word
+  (`_note_user_voice` → `_voice_engaged_at`), at most `VOICE_ENGAGEMENT_MAX_S` (180 s) after the last real
+  exchange, so a neighbouring conversation cannot hold it forever; a voice heard outside the window never
+  re-engages by itself;
+- the session's inactivity timeout (`check_timeout`, every architecture) restarts while that voice is
+  heard and its sentence is not yet transcribed (`user_voice_holds_session`); once transcribed, its
+  addressing decides (Decision 10 unchanged). In Solo Owner only the owner's voice holds;
+- « Maestro » counts as the assistant's name like « Jarvis » (`ASSISTANT_NAMES`), and leading
+  hesitations (« euh », « bah ») no longer hide an imperative request (`without_leading_fillers`).
+
 ### A close the provider never confirms
 
 Closing every 10 s exposes GPT-Live's `session.close` flakiness: measured on real GPT-Live, 3 closes out of 12 on the

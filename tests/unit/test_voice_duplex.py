@@ -1284,6 +1284,26 @@ def test_addressing_follows_the_engagement_window():
     assert classifier.classify(long_request, active=True) is AddressingDecision.UNCERTAIN
 
 
+def test_maestro_is_a_name_like_jarvis():
+    """Dans Symphonia Desktop l'assistant s'appelle Maestro : son nom l'adresse, hors fenêtre comprise."""
+
+    classifier = ConservativeAddressingClassifier()
+    assert mentions_jarvis("Merci Maestro !")
+    assert not mentions_jarvis("le maestrolab du projet")
+    assert classifier.classify("Maestro, tu en penses quoi", active=True, engaged=False) is AddressingDecision.ADDRESSED
+
+
+def test_leading_hesitations_do_not_hide_a_request():
+    """Retour du 2 décembre 2026 : « euh Note dans le board… » était pris pour une conversation voisine."""
+
+    classifier = ConservativeAddressingClassifier()
+    request = "euh Note dans le board crée une colonne maestro pour toutes les idées que je te donne"
+    assert looks_like_request(request)
+    assert classifier.classify(request.replace("maestro", "spéciale"), active=True, engaged=True) is AddressingDecision.ADDRESSED
+    long_followup = "bah oui et puis il faudrait aussi reprendre toutes les cartes de la colonne du milieu"
+    assert classifier.classify(long_followup, active=True, engaged=True) is AddressingDecision.ADDRESSED
+
+
 # --------------------------------------------------------------------------
 # 3. Le bridge : barge-in, écho, bruit, accusé
 
@@ -1630,6 +1650,63 @@ async def test_outside_the_engagement_window_a_turn_is_uncertain_unless_jarvis_i
         ("Tu viens déjeuner avec nous ?", "uncertain"),
         ("Jarvis, quelle heure est-il ?", "addressed"),
     ]
+
+
+async def test_speaking_to_jarvis_keeps_the_conversation_engaged():
+    """Retour du 4 décembre 2026 : une longue explication finissait hors fenêtre et n'arrivait jamais.
+
+    La fenêtre d'engagement (30 s) courait depuis le dernier tour adressé : la
+    voix de l'utilisateur ne la réarmait pas. Une phrase dite après 25 s de
+    réflexion puis 25 s de parole était classée « incertaine », et le PA de
+    Symphonia écarte le doute. La voix captée pendant la conversation la
+    prolonge désormais.
+    """
+
+    clock = ManualClock()
+    core = RecordingCore()
+    bridge = build_bridge(GuardedAudio(guarded=False), core=core, clock=clock)
+    await feed(bridge, [event("realtime.transcript", text="Bonjour !", item_id="i1")])
+    clock.now += 25
+    await bridge._note_user_voice()  # l'utilisateur commence une longue explication
+    clock.now += 25  # 50 s après le dernier tour adressé, 25 s après sa dernière parole captée
+    await bridge._note_user_voice()
+    clock.now += 2
+
+    await feed(bridge, [event("realtime.transcript", text="Tu viens déjeuner avec nous ?", item_id="i2")])
+
+    assert [turn["addressing"] for turn in core.brain_turns] == ["addressed", "addressed"]
+
+
+async def test_the_voice_alone_does_not_prolong_the_conversation_forever():
+    """Une conversation voisine qui ne finit pas : la voix seule prolonge au plus `VOICE_ENGAGEMENT_MAX_S`."""
+
+    clock = ManualClock()
+    core = RecordingCore()
+    bridge = build_bridge(GuardedAudio(guarded=False), core=core, clock=clock)
+    await feed(bridge, [event("realtime.transcript", text="Bonjour !", item_id="i1")])
+    for _ in range(int(bridge.VOICE_ENGAGEMENT_MAX_S // 20) + 3):
+        clock.now += 20
+        await bridge._note_user_voice()
+    clock.now += bridge.engagement_window_s + 1
+
+    await feed(bridge, [event("realtime.transcript", text="Tu viens déjeuner avec nous ?", item_id="i2")])
+
+    assert [turn["addressing"] for turn in core.brain_turns] == ["addressed", "uncertain"]
+
+
+async def test_a_voice_heard_outside_the_window_does_not_engage_by_itself():
+    """Hors conversation, une voix de la pièce ne rouvre pas la fenêtre : seul le nom ou le réveil le font."""
+
+    clock = ManualClock()
+    core = RecordingCore()
+    bridge = build_bridge(GuardedAudio(guarded=False), core=core, clock=clock)
+    clock.now += 120
+    await bridge._note_user_voice()
+    clock.now += 2
+
+    await feed(bridge, [event("realtime.transcript", text="Tu viens déjeuner avec nous ?", item_id="i1")])
+
+    assert [turn["addressing"] for turn in core.brain_turns] == ["uncertain"]
 
 
 async def _surface_states(bridge) -> list[str]:  # noqa: ANN001

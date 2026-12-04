@@ -162,6 +162,50 @@ async def test_the_inactivity_timeout_still_ends_an_idle_session():
     assert muted == [VoiceStopReason.IDLE]
 
 
+async def test_the_inactivity_timeout_never_closes_the_session_while_the_user_speaks():
+    """Retour du 4 décembre 2026 : « il passe en mode sommeil pendant que je parle ».
+
+    Tant que le bridge capte la voix de l'utilisateur (orbe vert), le délai
+    repart de zéro, quelle que soit l'architecture ; il ne court qu'une fois
+    l'utilisateur tu.
+    """
+    runtime, clock = _expired_runtime(tool_in_flight=False)
+    muted: list[object] = []
+
+    async def fake_mute(reason) -> None:  # noqa: ANN001
+        muted.append(reason)
+
+    runtime.mute = fake_mute  # type: ignore[method-assign]
+    runtime._bridge.user_voice_holds_session = True
+    await runtime.user_voice(True)
+
+    assert await runtime.check_timeout() is False
+    clock.advance(9)
+    assert await runtime.check_timeout() is False
+    assert muted == []
+
+    await runtime.user_voice(False)
+    clock.advance(11)
+    assert await runtime.check_timeout() is True
+    assert len(muted) == 1
+
+
+async def test_a_voice_outside_the_conversation_does_not_hold_the_session():
+    """Décision 10 : le bavardage de la pièce, hors conversation engagée, ne garde pas la séance ouverte."""
+    runtime, _ = _expired_runtime(tool_in_flight=False)
+    muted: list[object] = []
+
+    async def fake_mute(reason) -> None:  # noqa: ANN001
+        muted.append(reason)
+
+    runtime.mute = fake_mute  # type: ignore[method-assign]
+    runtime._bridge.user_voice_holds_session = False
+    await runtime.user_voice(True)
+
+    assert await runtime.check_timeout() is True
+    assert len(muted) == 1
+
+
 @pytest.mark.parametrize("tool_in_flight", [False, True])
 async def test_a_zero_timeout_never_mutes_nor_reports_a_deferral(tool_in_flight):
     """Délai à 0 : la boucle de supervision interroge chaque seconde, et rien

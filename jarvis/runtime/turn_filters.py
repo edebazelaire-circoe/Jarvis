@@ -149,10 +149,30 @@ def noise_reason(text: str, *, near_playback: bool = False) -> str | None:
     return None
 
 
-def mentions_jarvis(text: str) -> bool:
-    """Le nom est prononcé, où que ce soit dans la phrase (« merci Jarvis »)."""
+#: Les noms sous lesquels l'assistant est appelé. Dans Symphonia Desktop il
+#: s'appelle Maestro : « Maestro, note ça » est une adresse explicite au même
+#: titre que « Jarvis, note ça » (retour utilisateur du 4 décembre 2026).
+ASSISTANT_NAMES = frozenset({"jarvis", "maestro"})
 
-    return "jarvis" in words(text)
+
+def mentions_jarvis(text: str) -> bool:
+    """Le nom est prononcé, où que ce soit dans la phrase (« merci Jarvis », « merci Maestro »)."""
+
+    return not ASSISTANT_NAMES.isdisjoint(words(text))
+
+
+def without_leading_fillers(tokens: list[str]) -> list[str]:
+    """Les mots de la phrase sans les hésitations qui l'ouvrent (« euh note ça » → « note ça »).
+
+    La transcription garde les « euh », « bah », « hum » du début : sans ce
+    retrait, « euh note dans le board… » ne commençait plus par un impératif et
+    une vraie consigne était prise pour une conversation voisine.
+    """
+
+    index = 0
+    while index < len(tokens) and tokens[index] in FILLERS:
+        index += 1
+    return tokens[index:]
 
 
 # Verbes qui ouvrent une consigne à l'impératif (« Regarde dans mon Drive… »,
@@ -188,7 +208,7 @@ def looks_like_request(text: str) -> bool:
     fichier des comptes » en est une, quelle que soit sa longueur.
     """
 
-    tokens = words(text)
+    tokens = without_leading_fillers(words(text))
     if not tokens:
         return False
     if tokens[0] in IMPERATIVE_OPENERS:

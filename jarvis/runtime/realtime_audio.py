@@ -45,7 +45,9 @@ from jarvis.protocol.client import CoreProtocolError, LocalCoreClient
 from jarvis.runtime.conversation_event_forwarder import PRODUCER_REALTIME_AUDIO, optional_id
 from jarvis.runtime.journal import RuntimeJournal
 from jarvis.runtime.output_admission import OutputAdmission, OutputAdmissionState
-from jarvis.runtime.turn_filters import EchoGuard, looks_like_request, mentions_jarvis, noise_reason, words
+from jarvis.runtime.turn_filters import (
+    EchoGuard, looks_like_request, mentions_jarvis, noise_reason, without_leading_fillers, words,
+)
 
 if TYPE_CHECKING:
     from jarvis.audio.duplex import CaptureProcessor
@@ -315,7 +317,10 @@ class ConservativeAddressingClassifier:
             return AddressingDecision.AMBIENT
         if engaged is False:
             return AddressingDecision.UNCERTAIN
-        if normalized.endswith("?") or normalized.startswith(self.FOLLOWUPS) or len(normalized.split()) <= 8:
+        # « euh oui », « bah non » : l'hésitation du début ne change pas la relance.
+        body = " ".join(without_leading_fillers(words(text)))
+        if (normalized.endswith("?") or normalized.startswith(self.FOLLOWUPS) or body.startswith(self.FOLLOWUPS)
+                or len(normalized.split()) <= 8):
             return AddressingDecision.ADDRESSED
         if engaged and looks_like_request(text):
             return AddressingDecision.ADDRESSED
@@ -1703,6 +1708,11 @@ class RealtimeConversationBridge:
         self.barge_in_min_margin_db = barge_in_min_margin_db
         # Le réveil vaut engagement : la première phrase après F9 est adressée.
         self._last_engaged = self._clock()
+        # Dernière voix captée pendant une conversation engagée (`_note_user_voice`).
+        self._voice_engaged_at: float | None = None
+        # Une voix est captée depuis la dernière transcription finale : la
+        # phrase en cours n'est pas encore jugée (`user_voice_holds_session`).
+        self._voice_segment_open = False
         self._echo = EchoGuard(clock=self._clock)
         self._recent_reflexes: deque[str] = deque(maxlen=4)
         self._user_speaking = False
@@ -4281,12 +4291,42 @@ class RealtimeConversationBridge:
             message = "Début de parole signalé par le fournisseur après l'arrêt local : corrélé, rien à recouper"
         self._trace(BARGE_IN_PROVIDER_ADVISORY_KIND, message, data=data)
 
+    #: Combien de temps la seule voix captée peut prolonger une conversation
+    #: sans le moindre échange (tour adressé, parole de JARVIS, réveil) : une
+    #: longue explication tient, une conversation voisine finit par rendre la
+    #: main (Décision 10 : le bavardage de la pièce ne garde pas la séance).
+    VOICE_ENGAGEMENT_MAX_S = 180.0
+
     def _engaged(self) -> bool:
-        """L'utilisateur est-il en conversation avec JARVIS en ce moment ?"""
+        """L'utilisateur est-il en conversation avec JARVIS en ce moment ?
+
+        La fenêtre court depuis le dernier échange réel, ou depuis la dernière
+        voix captée pendant la conversation : parler à JARVIS, c'est être en
+        conversation avec lui (retour utilisateur du 4 décembre 2026).
+        """
 
         if self.engagement_window_s <= 0:
             return True
-        return self._clock() - self._last_engaged <= self.engagement_window_s
+        now = self._clock()
+        if now - self._last_engaged <= self.engagement_window_s:
+            return True
+        voice = self._voice_engaged_at
+        return voice is not None and voice >= self._last_engaged and now - voice <= self.engagement_window_s
+
+    @property
+    def user_voice_holds_session(self) -> bool:
+        """L'utilisateur parle, en conversation, et sa phrase n'est pas encore jugée.
+
+        Le runtime ne ferme pas la séance sous lui (délai d'inactivité). Une
+        fois la phrase transcrite, c'est son adressage qui décide : une phrase
+        de la pièce ne réarme rien (Décision 10), une phrase adressée réarme
+        par son propre chemin.
+        """
+
+        if self.barge_in_authority is BargeInAuthority.OWNER and not self._local_speech:
+            # Solo Owner : seule la voix du propriétaire compte, jamais celle d'un collègue.
+            return False
+        return self._user_voice and self._voice_segment_open and (self._engaged() if self.continuous else True)
 
     async def _rest_surface(self) -> None:
         """L'état d'écran entre deux segments qui n'étaient pas pour JARVIS.
@@ -4357,6 +4397,20 @@ class RealtimeConversationBridge:
         """La voix de l'utilisateur est captée : l'orbe passe au vert, aussitôt."""
 
         self._user_voice_at = self._clock()
+        self._voice_segment_open = True
+        if self._engaged() and self._user_voice_at - self._last_engaged <= self.VOICE_ENGAGEMENT_MAX_S:
+            # Parler à JARVIS, c'est être en conversation avec lui : la fenêtre
+            # d'engagement court depuis le dernier mot, pas depuis le dernier
+            # tour adressé. Sans ce réarmement, une explication de plus de
+            # `engagement_window_s` finissait hors fenêtre, était classée
+            # « incertaine » et n'arrivait jamais au cerveau (le PA de Symphonia
+            # écarte le doute) ; chaque relance suivante subissait le même sort,
+            # l'orbe restait au bleu, et seul un réveil rendait la parole
+            # (retour utilisateur du 4 décembre 2026, 14 phrases perdues en une
+            # semaine). Hors fenêtre, la voix ne réengage pas : une conversation
+            # voisine ne doit pas ouvrir la porte d'elle-même ; et la voix seule
+            # ne prolonge pas au-delà de `VOICE_ENGAGEMENT_MAX_S`.
+            self._voice_engaged_at = self._user_voice_at
         if not self._user_voice_check:
             self._user_voice_check = True
             asyncio.get_running_loop().call_later(self.USER_VOICE_RELEASE_S, self._post, "user_voice_check")
@@ -4812,6 +4866,7 @@ class RealtimeConversationBridge:
         return False
 
     async def _handle_transcript(self, event: ProtocolEnvelope) -> bool:
+        self._voice_segment_open = False
         try:
             return await self._handle_admitted_transcript(event)
         finally:

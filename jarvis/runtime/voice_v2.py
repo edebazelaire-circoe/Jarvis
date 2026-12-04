@@ -1966,6 +1966,17 @@ class PersistentVoiceRuntime:
             return False
         from jarvis.domain.voice_architecture import VoiceArchitectureId
         duplex = self.conversation_architecture is VoiceArchitectureId.DUPLEX
+        if self.activity.enabled and self._user_voice and self._user_voice_holds_session():
+            # Toutes architectures : tant que le bridge capte la voix de
+            # l'utilisateur (orbe vert) pendant une conversation engagée, la
+            # séance ne se ferme pas sous lui. Le délai ne commence à courir
+            # qu'une fois qu'il s'est tu, même au milieu d'une longue
+            # explication (retour utilisateur du 4 décembre 2026). Hors
+            # conversation, une voix de la pièce ne retient rien (Décision 10).
+            # `_user_voice` retombe seul après un court silence local.
+            self._last_user_voice_at = self.clock.now()
+            self.activity.reset()
+            return False
         if duplex and self.activity.enabled and self._live_user_active():
             self._last_user_voice_at = self.clock.now()
             # Tant que l'utilisateur parle, le délai repart de zéro à chaque tic :
@@ -2029,6 +2040,10 @@ class PersistentVoiceRuntime:
         from jarvis.domain.voice_frontend import VoiceStopReason
         await self.mute(VoiceStopReason.IDLE)
         return True
+
+    def _user_voice_holds_session(self) -> bool:
+        holds = getattr(self._bridge, "user_voice_holds_session", None)
+        return holds is True
 
     def _awaiting_reply(self) -> bool:
         """L'utilisateur a parlé et JARVIS n'a rien dit depuis : la réponse se prépare (bornée par `IDLE_AWAIT_REPLY_S`)."""
