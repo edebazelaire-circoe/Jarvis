@@ -98,7 +98,7 @@ ended outside it and was lost, and every retry was lost the same way while the o
 - the session's inactivity timeout (`check_timeout`, every architecture) restarts while that voice is
   heard and its sentence is not yet transcribed (`user_voice_holds_session`); once transcribed, its
   addressing decides (Decision 10 unchanged). In Solo Owner only the owner's voice holds;
-- « Maestro » counts as the assistant's name like « Jarvis » (`ASSISTANT_NAMES`), and leading
+- « Maestro » counts as the assistant's name like « Jarvis » (`jarvis/domain/address_name.py`), and leading
   hesitations (« euh », « bah ») no longer hide an imperative request (`without_leading_fillers`).
 
 ### A close the provider never confirms
