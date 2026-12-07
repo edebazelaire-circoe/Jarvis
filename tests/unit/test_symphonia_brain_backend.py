@@ -203,9 +203,10 @@ async def test_the_backend_matches_the_brain_backend_port_and_omits_the_control_
     assert inspect.iscoroutinefunction(SymphoniaPersonalAssistantBrainBackend.run_turn)
     assert (inspect.signature(SymphoniaPersonalAssistantBrainBackend.run_turn)
             == inspect.signature(BrainBackend.run_turn))
-    for absent in ("board_host", "next_notices", "observe_interaction_mode", "run_turn_with_context"):
+    for absent in ("board_host", "observe_interaction_mode", "run_turn_with_context"):
         assert not hasattr(SymphoniaPersonalAssistantBrainBackend, absent)
-    for present in ("attach_diagnostics", "close", "start_connection", "assistant_status"):
+    # § 6.5 (annonces du PA) : `next_notices` est la voie des relais de Core.
+    for present in ("attach_diagnostics", "close", "start_connection", "assistant_status", "next_notices"):
         assert callable(getattr(SymphoniaPersonalAssistantBrainBackend, present))
 
 
@@ -892,7 +893,7 @@ async def test_a_real_core_serves_a_text_turn_through_the_pa_without_the_local_c
     await legacy.start_server()
     headers = {"Authorization": f"Bearer {token}"}
     try:
-        assert core.board_host is None and core._brain_notices is None
+        assert core.board_host is None and core._brain_notices is not None  # annonces du PA (§ 6.5)
         await backend.start_connection()
         await until(lambda: backend.connection.state is ConnectionState.READY)
         published = backend.assistant_status()
@@ -1144,3 +1145,149 @@ async def test_a_greeting_while_symphonia_is_unreachable_says_nothing_and_sends_
     assert result.status is BrainRunStatus.FAILED and result.error == "symphonia_unreachable"
     assert sink.kinds() == ["failed"] and sink.events[0].speech is None and sink.events[0].public_summary == ""
     assert journal.of("greeting_failed")[0]["code"] == "symphonia_unreachable"
+
+
+# ---------------------------------------------------------------------- annonces du PA (contrat Symphonia § 6.5)
+
+REPORT = "C'est bon, le Chief me confirme que la tâche est créée sur le tableau."
+
+
+async def test_an_announcement_from_the_long_poll_becomes_one_spoken_result_notice(symphonia, tmp_path):
+    """Le long-poll remet une annonce : Core reçoit UN relais `result` avec son texte ; une remise répétée du même
+    `announcement_id` n'est pas redite ; un genre inconnu se dit pareil ; le texte n'entre pas au journal."""
+
+    backend, journal = backend_for(symphonia, tmp_path)
+    try:
+        await connected(backend)
+        first = symphonia.queue_announcement(REPORT, turn_id="7f3a9c2e5b1d4f6a8e0c2b4d6f8a0c1e")
+        notices = await asyncio.wait_for(backend.next_notices(), 5)
+        symphonia.queue_announcement(REPORT, announcement_id=first["announcement_id"])
+        await until(lambda: journal.of("announcement.duplicate"))
+        symphonia.queue_announcement("Autre nouvelle.", kind="future_kind")
+        later = await asyncio.wait_for(backend.next_notices(), 5)
+    finally:
+        await backend.close()
+
+    assert notices == ({"text": REPORT, "kind": "result", "supersedes_key": None, "ttl_s": None, "work_id": None},)
+    assert [item["text"] for item in later] == ["Autre nouvelle."]
+    assert journal.of("announcement.received")[1]["unknown_kind"] is True
+    assert journal.of("announcement.duplicate")[0]["announcement_id"] == first["announcement_id"]
+    assert REPORT not in repr(journal.rows)
+    assert dispatches(symphonia) == []  # jamais renvoyée comme un tour
+
+
+async def test_a_poll_without_announcements_relays_nothing(symphonia, tmp_path):
+    backend, journal = backend_for(symphonia, tmp_path)
+    try:
+        await connected(backend)
+        symphonia.queue_action()
+        await until(lambda: journal.of("action.settled"))
+        pending = asyncio.ensure_future(backend.next_notices())
+        await asyncio.sleep(0.3)
+        assert not pending.done()
+        pending.cancel()
+        await asyncio.gather(pending, return_exceptions=True)
+    finally:
+        await backend.close()
+
+    assert not journal.of("announcement.received")
+
+
+async def test_an_announcement_waits_for_the_turn_in_flight_then_comes_right_after(symphonia, tmp_path):
+    """Un tour de la personne est en vol chez le PA : l'annonce attend sa réponse, puis passe aussitôt."""
+
+    symphonia.default_script = TurnScript(delay_s=0.6)
+    backend, journal = backend_for(symphonia, tmp_path)
+    try:
+        await connected(backend)
+        turn = asyncio.ensure_future(backend.run_turn(a_turn(), STATE, RecordingSink()))
+        await until(lambda: dispatches(symphonia))
+        symphonia.queue_announcement(REPORT)
+        relay = asyncio.ensure_future(backend.next_notices())
+        await until(lambda: journal.of("announcement.held"))
+        assert not relay.done()
+        result = await asyncio.wait_for(turn, 5)
+        notices = await asyncio.wait_for(relay, 5)
+    finally:
+        await backend.close()
+
+    assert result.status is BrainRunStatus.COMPLETED
+    assert [item["text"] for item in notices] == [REPORT]
+
+
+async def test_a_real_core_says_the_announcement_like_an_answer_and_never_as_a_turn(symphonia, tmp_path):
+    """Bout à bout : long-poll → `next_notices` → `announce_notice` de Core → `brain.speech.requested` `result` du
+    cerveau, la parole qui rouvre une voix au repos (`is_task_completion_speech`, `CompletionWatcher`) ; l'ordonnanceur
+    de la voix la garde tant que la personne parle, puis la dit une fois. Aucun tour n'est envoyé au PA pour elle."""
+
+    from jarvis.core.v2_app import JarvisCoreApplication
+    from jarvis.domain.voice_rest import is_task_completion_speech
+    from jarvis.protocol.server import LocalProtocolServer
+    from jarvis.runtime.speech_scheduler import SpeechScheduler
+    from tests.unit.test_voice_duplex import CONVERSATION, ControllableSession, EmptyCore
+
+    token = "t" * 48
+    backend, journal = backend_for(symphonia, tmp_path)
+    core = JarvisCoreApplication(data_root=tmp_path / "data", brain_backend=backend, diagnostics=journal)
+    await core.start()
+    server = TestServer(LocalProtocolServer(core, host="127.0.0.1", port=0, token=token,
+                                            assistant_status=backend.assistant_status)._app())
+    await server.start_server()
+    queue = core.events.subscribe(max_queue=512)
+    try:
+        await backend.start_connection()
+        await until(lambda: backend.connection.state is ConnectionState.READY)
+        core.voice_channel.started_at -= 10.0
+        conversation_id = (await core.sessions.current()).binding.conversation_id
+        body = {"content": QUESTION, "correlation_id": "voice:1", "source": "realtime", "addressing": "addressed"}
+        async with aiohttp.ClientSession(headers={"Authorization": f"Bearer {token}"}) as http:
+            async with http.post(f"http://127.0.0.1:{server.port}/v1/conversations/{conversation_id}/brain-turns",
+                                 json=body) as response:
+                assert response.status == 202
+        await until(lambda: not core.brain.active_turn_count)
+        symphonia.queue_announcement(REPORT)
+        spoken = []
+
+        async def speech_of(text):  # noqa: ANN001, ANN202
+            while True:
+                envelope = await queue.get()
+                if (envelope.message_type == "brain.speech.requested"
+                        and (envelope.payload or {}).get("text") == text):
+                    return envelope
+
+        envelope = await asyncio.wait_for(speech_of(REPORT), 5)
+    finally:
+        core.events.unsubscribe(queue)
+        await server.close()
+        await core.stop()
+        await backend.close()
+
+    payload = envelope.payload
+    from jarvis.domain.v2 import SpeechProvenance
+    assert payload["kind"] == "result" and payload.get("provenance") == SpeechProvenance.BRAIN.value
+    assert is_task_completion_speech(envelope.message_type, payload)  # une voix au repos se rouvre pour la dire
+    assert len(dispatches(symphonia)) == 1  # le seul tour envoyé est celui de la personne
+
+    # La bouche de la voix : gardée pendant que la personne parle, puis dite une fois.
+    # Même parole, rattachée à la source que connaît la bouche de test (`EmptyCore` : intention « c1 »).
+    from jarvis.domain.v2 import ProtocolEnvelope, SpeechPriority, SpeechRequest
+    from tests.fakes.speech_context import source
+    request = SpeechRequest(conversation_id=CONVERSATION, text=payload["text"], kind=SpeechKind(payload["kind"]),
+                            priority=SpeechPriority.NORMAL, correlation_id="c1", source=source("c1"),
+                            provenance=SpeechProvenance(payload["provenance"]))
+    session = ControllableSession()
+    scheduler = SpeechScheduler(core=EmptyCore(), conversation_id=CONVERSATION, session=session,
+                                user_speech_hold_s=0.2)
+    await scheduler.start()
+    try:
+        scheduler.note_user_speech(True)
+        await scheduler.handle_core_event(ProtocolEnvelope(message_type="brain.speech.requested",
+                                                           payload=request.to_payload()))
+        await asyncio.sleep(0.15)
+        assert session.spoken == []
+        scheduler.note_user_speech(False)
+        await until(lambda: session.spoken)
+        await asyncio.sleep(0.3)
+    finally:
+        await scheduler.stop()
+    assert [item.text for item in session.spoken] == [REPORT]

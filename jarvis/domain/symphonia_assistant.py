@@ -896,14 +896,71 @@ class ActionRequest:
                    None if issued is None else parse_instant(issued, "action.issued_at"), data.get("turn_id"))
 
 
+#: Annonce : ce que le PA dit sans qu'on le lui demande (contrat Symphonia § 6.5).
+_ANNOUNCEMENT_ID = re.compile(r"mann_[0-9a-f]{32}")
+MAX_ANNOUNCEMENT_CHARS = 4000
+#: Le seul genre de la V1. Un genre inconnu se dit de la même façon (§ 6.5) : il n'est jamais refusé.
+ANNOUNCEMENT_KIND_MISSION_REPORT = "delegated_mission_report"
+
+
+@dataclass(frozen=True, slots=True)
+class Announcement:
+    """Une annonce remise par le long-poll (objet fermé, § 6.5) : au plus une fois, à dire comme une réponse de tour.
+
+    `created_at` est gardé tel que servi (millisecondes comprises), après validation : l'aller-retour reste exact.
+    """
+
+    announcement_id: str
+    kind: str
+    content: str
+    created_at: str
+    turn_id: str | None = None
+    agent_run_id: str | None = None
+
+    def __post_init__(self) -> None:
+        _match(self.announcement_id, "announcement.announcement_id", _ANNOUNCEMENT_ID)
+        _match(self.kind, "announcement.kind", _CODE)
+        _text(self.content, "announcement.content", MAX_ANNOUNCEMENT_CHARS)
+        parse_instant(self.created_at, "announcement.created_at")
+        if self.turn_id is not None:
+            _text(self.turn_id, "announcement.turn_id", 128)
+        if self.agent_run_id is not None:
+            _text(self.agent_run_id, "announcement.agent_run_id", 160)
+
+    def to_payload(self) -> dict[str, Any]:
+        payload: dict[str, Any] = {"announcement_id": self.announcement_id, "kind": self.kind,
+                                   "content": self.content, "created_at": self.created_at}
+        if self.turn_id is not None:
+            payload["turn_id"] = self.turn_id
+        if self.agent_run_id is not None:
+            payload["agent_run_id"] = self.agent_run_id
+        return payload
+
+    @classmethod
+    def from_payload(cls, payload: object) -> Announcement:
+        data = _object(payload, "announcement",
+                       allowed=frozenset({"announcement_id", "kind", "content", "created_at", "turn_id",
+                                          "agent_run_id"}),
+                       required=frozenset({"announcement_id", "kind", "content", "created_at"}))
+        return cls(data["announcement_id"], data["kind"], data["content"], data["created_at"],
+                   data.get("turn_id"), data.get("agent_run_id"))
+
+
 @dataclass(frozen=True, slots=True)
 class ActionsPoll:
-    """Réponse du long-poll `GET …/actions?wait=` : renouvelle le bail, remet les actions (au plus une fois)."""
+    """Réponse du long-poll `GET …/actions?wait=` : renouvelle le bail, remet les actions (au plus une fois).
+
+    `announcements` (§ 6.5, additive, protocole 1 inchangé) : la clé est ABSENTE quand il n'y en a pas, jamais `[]`.
+    Une annonce hors forme est écartée seule (`rejected_announcements`) : elle ne coûte ni le long-poll ni la
+    connexion — seulement sa parole, comme une réponse perdue (le serveur garde la ligne de conversation).
+    """
 
     session_id: str
     state: str
     lease_expires_at: datetime
     actions: tuple[ActionRequest, ...] = ()
+    announcements: tuple[Announcement, ...] = ()
+    rejected_announcements: int = 0
 
     def __post_init__(self) -> None:
         _match(self.session_id, "poll.session_id", _OPAQUE_ID)
@@ -911,9 +968,12 @@ class ActionsPoll:
         _aware(self.lease_expires_at, "poll.lease_expires_at")
 
     def to_payload(self) -> dict[str, Any]:
-        return {"ok": True, "session_id": self.session_id, "state": self.state,
-                "lease_expires_at": format_instant(self.lease_expires_at),
-                "actions": [action.to_payload() for action in self.actions]}
+        payload: dict[str, Any] = {"ok": True, "session_id": self.session_id, "state": self.state,
+                                   "lease_expires_at": format_instant(self.lease_expires_at),
+                                   "actions": [action.to_payload() for action in self.actions]}
+        if self.announcements:
+            payload["announcements"] = [item.to_payload() for item in self.announcements]
+        return payload
 
     @classmethod
     def from_payload(cls, payload: object) -> ActionsPoll:
@@ -921,8 +981,18 @@ class ActionsPoll:
                        required=frozenset({"ok", "session_id", "state", "lease_expires_at", "actions"}))
         if data["ok"] is not True or not isinstance(data["actions"], list):
             raise WireError("actions poll must be ok with an actions list")
+        raw = data.get("announcements")
+        announcements: list[Announcement] = []
+        rejected = 0
+        for item in raw if isinstance(raw, list) else ():
+            try:
+                announcements.append(Announcement.from_payload(item))
+            except WireError:
+                rejected += 1
+        if raw is not None and not isinstance(raw, list):
+            rejected += 1
         return cls(data["session_id"], data["state"], parse_instant(data["lease_expires_at"], "poll.lease_expires_at"),
-                   tuple(ActionRequest.from_payload(item) for item in data["actions"]))
+                   tuple(ActionRequest.from_payload(item) for item in data["actions"]), tuple(announcements), rejected)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1338,8 +1408,8 @@ class AssistantConnectionStatus:
 
 
 __all__ = [
-    "ASSISTANT_MODE_ENV", "ActionError", "ActionRequest", "ActionResult", "ActionStatus", "ActionsPoll",
-    "AssistantConnectionStatus", "AssistantIdentity", "AssistantMode", "AssistantModeConfig", "AssistantModeError",
+    "ANNOUNCEMENT_KIND_MISSION_REPORT", "ASSISTANT_MODE_ENV", "ActionError", "ActionRequest", "ActionResult", "ActionStatus", "ActionsPoll",
+    "Announcement", "AssistantConnectionStatus", "AssistantIdentity", "AssistantMode", "AssistantModeConfig", "AssistantModeError",
     "BACKOFF_STEPS_S", "CLIENT_NAME", "CLI_MODE_LOCAL", "CLI_MODE_SYMPHONIA", "CapabilityDescriptor", "ClientIdentity",
     "ConnectionState", "DEGRADED_MESSAGES", "DegradedReason", "GREETING_CORRELATION_PREFIX", "INTERFACE",
     "LAUNCH_ID_ENV", "LAUNCH_ID_PREFIX", "LOGIN_LINK_ENV", "LOGIN_LINK_FILE_ENV",

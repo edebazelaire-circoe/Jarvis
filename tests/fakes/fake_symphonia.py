@@ -85,6 +85,7 @@ class _Session:
     instance_id: str
     state: str = "live"
     actions: list[ActionRequest] = field(default_factory=list)
+    announcements: list[dict[str, Any]] = field(default_factory=list)
     action_event: asyncio.Event = field(default_factory=asyncio.Event)
 
 
@@ -210,6 +211,18 @@ class FakeSymphonia:
         session.action_event.set()
         return action
 
+    def queue_announcement(self, content: str, *, announcement_id: str | None = None,
+                           kind: str = "delegated_mission_report", **extra: Any) -> dict[str, Any]:
+        """Remettre une annonce du PA (contrat § 6.5) à la session vivante au prochain long-poll ; une annonce
+        fournie telle quelle (`announcement_id` répété) sert à éprouver le dédoublonnage du client."""
+
+        session = [item for item in self.sessions.values() if item.state == "live"][-1]
+        item = {"announcement_id": announcement_id or f"mann_{secrets.token_hex(16)}", "kind": kind,
+                "content": content, "created_at": _now().strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z", **extra}
+        session.announcements.append(item)
+        session.action_event.set()
+        return item
+
     def live_session(self) -> MaestroSession | None:
         live = [item.record for item in self.sessions.values() if item.state == "live"]
         return live[-1] if live else None
@@ -311,7 +324,7 @@ class FakeSymphonia:
         if isinstance(session, web.Response):
             return session
         wait = min(float(request.query.get("wait", "25")), self.max_wait_s)
-        if not session.actions:
+        if not session.actions and not session.announcements:
             session.action_event.clear()
             try:
                 await asyncio.wait_for(session.action_event.wait(), wait)
@@ -321,8 +334,12 @@ class FakeSymphonia:
         if isinstance(current, web.Response):
             return current
         actions, session.actions = tuple(session.actions), []
+        announcements, session.announcements = session.announcements, []
         lease = _now() + timedelta(seconds=session.record.lease_seconds)
-        return web.json_response(ActionsPoll(session.record.session_id, "live", lease, actions).to_payload())
+        payload = ActionsPoll(session.record.session_id, "live", lease, actions).to_payload()
+        if announcements:
+            payload["announcements"] = announcements  # § 6.5 : la clé n'existe que s'il y a quelque chose à remettre
+        return web.json_response(payload)
 
     async def result(self, request: web.Request) -> web.Response:
         refused = self._authenticate(request) or self._protocol(request)
