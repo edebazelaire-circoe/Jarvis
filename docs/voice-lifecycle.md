@@ -101,6 +101,59 @@ ended outside it and was lost, and every retry was lost the same way while the o
 - « Maestro » counts as the assistant's name like « Jarvis » (`jarvis/domain/address_name.py`), and leading
   hesitations (« euh », « bah ») no longer hide an imperative request (`without_leading_fillers`).
 
+### Maestro: one sleep timer from the last word (user cards 2026-12-07)
+
+Two clocks used to decide whether Maestro (assistant mode, composition forced to `continuous_brain`) still listened
+without its name: the session inactivity delay (`active_timeout_s`, « Mise en veille après inactivité », 90 s by
+default) and the bridge's engagement window (30 s). Outside the window a sentence without « Maestro » is `uncertain`
+and the PA drops it, while the orb stayed the same blue (`visual_idle` published `waiting`): the person waited for a
+slow answer, the window lapsed under her, and she had to repeat herself with « Maestro ». In assistant mode there is
+now **one** timer:
+
+- **Value**: the « Mise en veille après inactivité » setting, **5 minutes** by default for Maestro
+  (`assistant_containment.maestro_sleep_timeout`: stored setting, then `JARVIS_ACTIVE_TIMEOUT_S`, then
+  `MAESTRO_SLEEP_TIMEOUT_S` = 300 s). A stored 90 s is the local default the Control Center copies into the settings
+  file on any save, not a choice, so it reads as 300 s; `0` (« jamais ») keeps the session open and the window at
+  300 s. The same value closes the session **and** bounds the engagement window (`engagement_window_s`), so « the
+  session listens » and « no need to say Maestro » no longer diverge. Outside assistant mode nothing changes (30 s).
+- **Measured from the last word**, the person's or Maestro's: an addressed turn, the end of Maestro's speech
+  (`realtime.response_done`), the person's voice during the conversation (rules above, Decision 10 unchanged: a
+  voice heard outside the window never re-engages by itself, and the voice alone extends at most
+  `VOICE_ENGAGEMENT_MAX_S` after the last exchange).
+- **Suspended while Maestro speaks**: `RealtimeConversationBridge._engaged()` is true while output is live, and
+  `PersistentVoiceRuntime.check_timeout` restarts the inactivity delay while the bridge reports `output_live` (every
+  architecture except Duplex, which has its own output evidence). A late answer therefore puts Maestro back to active
+  listening, and the timer restarts at the end of its speech, never at its start.
+- **Visible sleep** (`visible_sleep`, assistant mode only): whenever the name is needed — session in the background,
+  or session open but the window lapsed — the orb shows `sleep` (the existing gray, `STATE_COLORS.sleep`), never the
+  blue of active listening (`waiting`). The supervision tick (`_refresh_engagement_visual`) follows the window, which
+  lapses without any event; a voice that does not name Maestro does not turn it green. The drawing itself is
+  unchanged (fixture `orb_activity_v1.json` shared byte for byte with Symphonia): a dimmer « sleep » glow would be a
+  fixture change on both sides.
+
+### Cutting Maestro off (user card 2026-12-07)
+
+The acoustic barge-in (`_on_near_end` → provider `speech_started` → `_confirm_sustained_barge_in`) needs three proofs:
+the echo guard open, the provider VAD still in speech after `barge_in_sustain_s` (0.9 s), and at least 350 ms of near
+frames 6 dB above the predicted echo with no local gap over 300 ms. When one of them fails (`voice.barge_in_ignored`,
+`voice.barge_in_rejected` with its `code`), the person's sentence was still transcribed and sent to the brain, but
+**the playback was never cut by it**: she had to wait for the end. Now a final transcript cuts the speech still
+playing (`_transcript_barge_in_evidence`, trace `voice.barge_in_by_transcript` with `evidence`) when all of these hold:
+
+- it already passed the noise and echo filters (`noise_reason(near_playback=True)`, `EchoGuard`): Maestro's own
+  sentence never cuts him nor becomes a turn;
+- the segment began during Maestro's speech (`near_playback`) and output is still live; open room (`ACOUSTIC`) on the
+  brain path — Solo Owner and direct conversation keep their own authority;
+- proof that a person spoke: the assistant's name (« Maestro, attends »), or a voice confirmed by the local capture
+  during the segment (`user_voice` signal: sustained near frames above the predicted echo). Without duplex capture
+  there is no such proof and the acoustic path alone decides, as before.
+
+The cut is the usual `_barge_in`: local stop first, the interrupted chain is blocked (`SpeechScheduler.note_interruption`),
+so **what was not said is abandoned and nothing resumes by itself**; the sentence then goes to the brain as a normal
+turn carrying `interrupted_speech_id`. This fallback cuts once the sentence is transcribed (after the provider's
+end-of-speech silence), not at its first syllable: the immediate cut remains the acoustic path, whose thresholds are
+unchanged (calibrated on real speakers, 2026-09-18).
+
 ### A close the provider never confirms
 
 Closing every 10 s exposes GPT-Live's `session.close` flakiness: measured on real GPT-Live, 3 closes out of 12 on the

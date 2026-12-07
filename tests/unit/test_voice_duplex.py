@@ -44,6 +44,7 @@ from jarvis.ports.v2 import supports_reflex
 from jarvis.runtime import voice_stack
 from jarvis.runtime.realtime_audio import (
     NEAR_END_SIGNAL,
+    USER_VOICE_SIGNAL,
     ConservativeAddressingClassifier,
     RealtimeConversationBridge,
     SoundDeviceRealtimeAudio,
@@ -1706,6 +1707,135 @@ async def test_a_voice_heard_outside_the_window_does_not_engage_by_itself():
     await feed(bridge, [event("realtime.transcript", text="Tu viens déjeuner avec nous ?", item_id="i1")])
 
     assert [turn["addressing"] for turn in core.brain_turns] == ["uncertain"]
+
+
+async def _streaming(bridge):  # noqa: ANN001, ANN202
+    """Le bridge consomme une file que le test remplit au fil de l'eau (signaux de capture compris)."""
+
+    queue: asyncio.Queue[ProtocolEnvelope | None] = asyncio.Queue()
+
+    async def stream():
+        while (item := await queue.get()) is not None:
+            yield item
+
+    return queue, asyncio.create_task(bridge._consume(stream()))
+
+
+async def test_a_late_answer_puts_maestro_back_to_active_listening():
+    """Carte du 7 décembre 2026 : « une réponse qui arrive après un long calcul remet Maestro en écoute active ».
+
+    La fenêtre retombe pendant que le PA réfléchit ; dès que Maestro parle elle
+    est suspendue (la personne peut lui répondre sans dire son nom), et la fin
+    de sa parole la remet à zéro.
+    """
+
+    clock = ManualClock()
+    core = RecordingCore()
+    bridge = build_bridge(GuardedAudio(guarded=False), core=core, clock=clock)
+    await feed(bridge, [event("realtime.transcript", text="Fais le point sur le board", item_id="i1")])
+    clock.now += 120  # le PA calcule longtemps : la fenêtre (30 s) est retombée
+    assert bridge.engaged is False
+
+    queue, running = await _streaming(bridge)
+    await queue.put(event("realtime.output_started", output_id="out-1", speech_id="speech-1"))
+    await queue.put(audio_delta(2, output_id="out-1", speech_id="speech-1", item_id="item-1"))
+    await until(lambda: bridge._playing)
+    assert bridge.engaged is True and bridge.output_live is True
+    clock.now += 45  # une longue réponse : le minuteur ne court pas sous sa voix
+    assert bridge.engaged is True
+    await queue.put(event("realtime.response_done", status="completed", output_id="out-1", speech_id="speech-1"))
+    await until(lambda: not bridge.output_live)
+    clock.now += bridge.engagement_window_s - 1  # le minuteur repart de la fin de sa parole
+    await queue.put(event("realtime.transcript",
+                          text="Et pour la colonne du milieu il faudrait tout reprendre depuis le début",
+                          item_id="i2"))
+    await until(lambda: len(core.brain_turns) == 2)
+    await queue.put(None)
+    await asyncio.wait_for(running, timeout=TIMEOUT_S)
+
+    assert [turn["addressing"] for turn in core.brain_turns] == ["addressed", "addressed"]
+
+
+async def _maestro_speaking(audio, **options):  # noqa: ANN001, ANN202
+    session, core, journal = ControllableSession(), RecordingCore(), RecordingJournal()
+    bridge = build_bridge(audio, session=session, core=core, journal=journal, **options)
+    queue, running = await _streaming(bridge)
+    await queue.put(event("realtime.output_started", output_id="out-1", speech_id="speech-1"))
+    await queue.put(event("realtime.assistant_transcript", text="Voici les trois cartes de la colonne du milieu.",
+                          output_id="out-1", speech_id="speech-1"))
+    await queue.put(audio_delta(2, output_id="out-1", speech_id="speech-1", item_id="item-1"))
+    await until(lambda: bridge._playing)
+    return bridge, core, journal, queue, running
+
+
+async def test_a_sentence_spoken_over_maestro_cuts_him_even_when_the_acoustic_proof_failed():
+    """Carte du 7 décembre 2026 : « la voix de la personne interrompt Maestro ; il écoute ce qu'elle dit à la place ».
+
+    La preuve acoustique n'a pas coupé (garde d'écho fermée au `speech_started`)
+    mais la capture locale a confirmé une vraie voix pendant le segment, et sa
+    transcription passe les filtres d'écho : la lecture est coupée avant que la
+    phrase parte au cerveau comme un tour normal ; la sortie coupée ne rejoue
+    plus rien.
+    """
+
+    audio = GuardedAudio(guarded=True, gate_open=False)
+    bridge, core, journal, queue, running = await _maestro_speaking(audio)
+    bridge._on_capture_signal(USER_VOICE_SIGNAL)
+    await queue.put(event("realtime.speech_started", item_id="item-user"))
+    await until(lambda: journal.count("voice.barge_in_ignored") == 1)
+    assert audio.stop_output_calls == 0
+
+    await queue.put(event("realtime.transcript", text="Non attends, regarde plutôt la colonne de droite",
+                          item_id="item-user"))
+    await until(lambda: len(core.brain_turns) == 1)
+    await queue.put(None)
+    await asyncio.wait_for(running, timeout=TIMEOUT_S)
+
+    assert audio.stop_output_calls == 1
+    assert journal.of("voice.barge_in_by_transcript")[0]["data"]["evidence"] == "local_voice"
+    assert journal.count("voice.barge_in") == 1
+    assert "speech-1" in bridge._interrupted_outputs or "out-1" in bridge._interrupted_outputs
+    assert core.brain_turns[0]["addressing"] == "addressed"
+    assert core.brain_turns[0]["content"] == "Non attends, regarde plutôt la colonne de droite"
+
+
+async def test_naming_maestro_over_his_voice_cuts_him():
+    audio = GuardedAudio(guarded=True, gate_open=False)
+    bridge, core, journal, queue, running = await _maestro_speaking(audio)
+    await queue.put(event("realtime.speech_started", item_id="item-user"))
+    await queue.put(event("realtime.transcript", text="Maestro, attends, j'ai une autre question",
+                          item_id="item-user"))
+    await until(lambda: len(core.brain_turns) == 1)
+    await queue.put(None)
+    await asyncio.wait_for(running, timeout=TIMEOUT_S)
+
+    assert audio.stop_output_calls == 1
+    assert journal.of("voice.barge_in_by_transcript")[0]["data"]["evidence"] == "address_name"
+
+
+async def test_maestro_hearing_his_own_voice_never_cuts_him_nor_becomes_a_turn():
+    """Garde d'écho de la coupure par transcript : sa propre phrase, même portée par
+    une « voix » locale (écho qui fuit l'annulation), reste de l'écho ; et un
+    segment sans voix locale ni nom ne coupe jamais."""
+
+    audio = GuardedAudio(guarded=True, gate_open=False)
+    bridge, core, journal, queue, running = await _maestro_speaking(audio)
+    bridge._on_capture_signal(USER_VOICE_SIGNAL)
+    await queue.put(event("realtime.speech_started", item_id="item-echo"))
+    await queue.put(event("realtime.transcript", text="Voici les trois cartes de la colonne du milieu",
+                          item_id="item-echo"))
+    await until(lambda: journal.count("voice.transcript_dropped") == 1)
+    await queue.put(event("realtime.speech_started", item_id="item-noise"))
+    await queue.put(event("realtime.transcript", text="Il faudrait voir avec toute l'équipe demain matin",
+                          item_id="item-noise"))
+    await until(lambda: journal.count("voice.transcript") == 2)
+    await queue.put(None)
+    await asyncio.wait_for(running, timeout=TIMEOUT_S)
+
+    assert audio.stop_output_calls == 0
+    assert journal.count("voice.barge_in_by_transcript") == 0
+    assert journal.of("voice.transcript_dropped")[0]["data"]["reason"] == "echo"
+    assert all(turn["content"] != "Voici les trois cartes de la colonne du milieu" for turn in core.brain_turns)
 
 
 async def _surface_states(bridge) -> list[str]:  # noqa: ANN001

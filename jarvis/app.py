@@ -1413,6 +1413,17 @@ async def _run_voice_v2() -> int:
         # GPT-Live owns a separately validated billing-idle contract.  The
         # legacy value may legitimately be zero and must never disable it.
         active_timeout = composition.selection.config.idle_timeout_s
+    # Maestro (mode assistant) : UN minuteur de veille, cinq minutes par défaut, mesuré depuis le dernier mot de la
+    # personne ou de Maestro. Il ferme la séance ET borne la fenêtre où la personne n'a pas à redire « Maestro » : les
+    # deux horloges ne divergent plus (cartes du 7 décembre 2026, docs/voice-lifecycle.md). Hors mode assistant, rien
+    # ne change : délai réglé et fenêtre de 30 s.
+    engagement_window_s = 30.0
+    if assistant_mode.is_symphonia:
+        from jarvis.runtime.assistant_containment import MAESTRO_SLEEP_TIMEOUT_S, maestro_sleep_timeout
+        active_timeout = maestro_sleep_timeout(overrides)
+        engagement_window_s = active_timeout if active_timeout > 0 else MAESTRO_SLEEP_TIMEOUT_S
+        journal.emit("voice.assistant_mode.sleep_timer", "Minuteur de veille de Maestro",
+                     data={"sleep_after_s": active_timeout, "engagement_window_s": engagement_window_s})
 
     # Une voix vide enregistree (possible si le champ a ete vide a la main)
     # ferait refuser la session par le fournisseur : on retombe sur le defaut
@@ -1778,6 +1789,9 @@ async def _run_voice_v2() -> int:
         core=core,
         realtime_factory=realtime_factory,
         active_timeout_s=active_timeout,
+        engagement_window_s=engagement_window_s,
+        # Maestro : la veille se voit (orbe grise) dès qu'il faut redire son nom.
+        visible_sleep=assistant_mode.is_symphonia,
         signals=signals,
         journal=journal,
         audio_input_device=audio_input_device,

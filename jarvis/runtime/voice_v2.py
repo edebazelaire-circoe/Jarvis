@@ -200,8 +200,13 @@ class PersistentVoiceRuntime:
         greet_on_first_wake: bool = False,
         sleep_timeout_s: float | None = None,
         idle_speech_wake: bool = True,
+        visible_sleep: bool = False,
     ) -> None:
         self.voice_arch = voice_arch
+        #: Maestro (mode assistant) : la veille se voit. Quand il faut redire « Maestro » pour être entendu —
+        #: séance au fond, ou séance ouverte hors fenêtre d'engagement —, l'orbe est grise (`sleep`), jamais le
+        #: bleu de l'écoute active (cartes du 7 décembre 2026). Faux : le rendu d'avant (`idle` / `waiting`).
+        self.visible_sleep = bool(visible_sleep)
         # Deux niveaux de repos (`jarvis/domain/voice_rest.py`) : IDLE (micro local, la parole
         # rouvre) puis SLEEP (gris, seuls le mot d'éveil, la touche ou une fin de tâche rouvrent).
         # `sleep_timeout_s=None` : l'ancien repos unique, ni IDLE ni SLEEP (legacy, SIMPLE, Front Brain).
@@ -381,6 +386,9 @@ class PersistentVoiceRuntime:
     def _rest_visual(self) -> str:
         """Ce que l'orbe montre au repos : le gris de SLEEP, ou la veille d'avant (IDLE, ou repos unique)."""
 
+        if self.visible_sleep:
+            # Maestro au fond : seul « Maestro » (réveil) ou une fin de tâche le rouvre, donc gris.
+            return "sleep"
         return "sleep" if self.sleep_timeout_s is not None and self._rest is RestLevel.SLEEP else "idle"
 
     @property
@@ -1941,6 +1949,25 @@ class PersistentVoiceRuntime:
         """
 
         if self.runtime.state is VoiceLifecycleState.ACTIVE:
+            # Maestro : hors fenêtre il faut redire son nom, et l'orbe le montre (gris), au lieu du bleu de l'écoute.
+            self._visual("sleep" if self.visible_sleep else "waiting")
+
+    def _refresh_engagement_visual(self) -> None:
+        """Maestro : faire suivre l'orbe à la fenêtre d'engagement, qui expire sans évènement (tic de supervision).
+
+        Bleu (`waiting`) tant que la personne est écoutée sans dire « Maestro », gris (`sleep`) quand la fenêtre est
+        retombée. Seuls ces deux états de repos sont touchés : parler, réfléchir et l'écoute verte gardent les leurs.
+        """
+
+        if not self.visible_sleep or self.runtime.state is not VoiceLifecycleState.ACTIVE:
+            return
+        engaged = getattr(self._bridge, "engaged", None)
+        if not isinstance(engaged, bool):
+            return
+        requested = self._requested_visual
+        if not engaged and requested in {"waiting", "listening"}:
+            self._visual("sleep")
+        elif engaged and requested == "sleep":
             self._visual("waiting")
 
     async def visual_thinking(self) -> None:
@@ -2044,8 +2071,15 @@ class PersistentVoiceRuntime:
         # `voice.timeout_deferred` à chaque tic de la boucle de supervision.
         if self.runtime.state is not VoiceLifecycleState.ACTIVE:
             return False
+        self._refresh_engagement_visual()
         from jarvis.domain.voice_architecture import VoiceArchitectureId
         duplex = self.conversation_architecture is VoiceArchitectureId.DUPLEX
+        if not duplex and self.activity.enabled and getattr(self._bridge, "output_live", False) is True:
+            # Le minuteur de veille est suspendu pendant que JARVIS / Maestro parle : il ne repart qu'à la fin de sa
+            # parole (`turn_completed`), jamais du début d'une longue réponse (cartes du 7 décembre 2026). Le fil
+            # Live (Duplex) a sa propre preuve de sortie (`_live_user_active`).
+            self.activity.reset()
+            return False
         if self.activity.enabled and self._user_voice and self._user_voice_holds_session():
             # Toutes architectures : tant que le bridge capte la voix de
             # l'utilisateur (orbe vert) pendant une conversation engagée, la

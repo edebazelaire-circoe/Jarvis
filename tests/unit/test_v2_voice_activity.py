@@ -225,3 +225,121 @@ async def test_a_zero_timeout_never_mutes_nor_reports_a_deferral(tool_in_flight)
     assert muted == []
     assert "voice.timeout" not in journal.kinds
     assert "voice.timeout_deferred" not in journal.kinds
+
+
+# --------------------------------------------------------------------------
+# Maestro : un minuteur de veille depuis le dernier mot (cartes du 7 décembre 2026)
+
+
+async def test_the_sleep_timer_is_suspended_while_jarvis_speaks():
+    """« Pendant que Maestro parle, le minuteur est suspendu ; il ne redémarre qu'à la fin de sa réponse. »
+
+    Une longue réponse ne fait pas expirer la séance sous la voix de Maestro, et
+    le délai repart de la fin de sa parole, jamais de son début.
+    """
+    runtime, clock = _expired_runtime(tool_in_flight=False)
+    muted: list[object] = []
+
+    async def fake_mute(reason) -> None:  # noqa: ANN001
+        muted.append(reason)
+
+    runtime.mute = fake_mute  # type: ignore[method-assign]
+    runtime._bridge.output_live = True
+    assert await runtime.check_timeout() is False
+    clock.advance(25)  # vingt-cinq secondes de parole, au-delà du délai de 10 s
+    assert await runtime.check_timeout() is False
+    assert muted == []
+
+    runtime._bridge.output_live = False  # fin de la réponse
+    clock.advance(9)
+    assert await runtime.check_timeout() is False
+    clock.advance(2)
+    assert await runtime.check_timeout() is True
+    assert len(muted) == 1
+
+
+class _RecordingSignals:
+    def __init__(self) -> None:
+        self.states: list[str] = []
+
+    def state(self, value: str) -> None:
+        self.states.append(value)
+
+
+def _maestro_runtime(*, visible_sleep: bool = True):
+    from jarvis.domain.v2 import VoiceLifecycleState
+    from jarvis.runtime.voice_v2 import PersistentVoiceRuntime
+
+    signals = _RecordingSignals()
+    runtime = PersistentVoiceRuntime(
+        wakeword=None,  # type: ignore[arg-type]
+        core=None,  # type: ignore[arg-type]
+        realtime_factory=None,  # type: ignore[arg-type]
+        active_timeout_s=300,
+        clock=FakeClock(),
+        signals=signals,  # type: ignore[arg-type]
+        visible_sleep=visible_sleep,
+    )
+    return runtime, signals, VoiceLifecycleState
+
+
+async def test_maestro_shows_sleep_in_grey_whenever_his_name_is_needed():
+    """« En veille = nettement grisé, pour voir au premier coup d'œil qu'il faut dire Maestro ; actif = bleu. »
+
+    Au fond : gris (`sleep`), jamais la veille bleutée. Séance ouverte : bleu
+    (`waiting`) tant que la fenêtre court, gris dès qu'elle retombe — sans
+    attendre un évènement, au tic de supervision — et bleu de nouveau quand
+    Maestro réengage (sa parole, une phrase qui le nomme).
+    """
+    runtime, signals, State = _maestro_runtime()
+    assert signals.states[-1] == "sleep"
+
+    runtime.runtime.state = State.ACTIVE
+    runtime._bridge = _StubBridge(False)
+    runtime._bridge.engaged = True
+    await runtime.visual_listening()
+    assert signals.states[-1] == "waiting"
+
+    runtime._bridge.engaged = False  # la fenêtre est retombée, sans rien d'entendu
+    await runtime.check_timeout()
+    assert signals.states[-1] == "sleep"
+    await runtime.user_voice(True)  # une voix qui ne le nomme pas ne rallume pas l'écoute
+    assert signals.states[-1] == "sleep"
+    await runtime.user_voice(False)
+
+    runtime._bridge.engaged = True  # Maestro a parlé : de nouveau à l'écoute
+    await runtime.check_timeout()
+    assert signals.states[-1] == "waiting"
+
+    await runtime.visual_idle()  # le bridge écarte une phrase hors fenêtre
+    assert signals.states[-1] == "sleep"
+
+
+async def test_outside_maestro_the_rest_looks_unchanged():
+    runtime, signals, State = _maestro_runtime(visible_sleep=False)
+    assert signals.states[-1] == "idle"
+    runtime.runtime.state = State.ACTIVE
+    runtime._bridge = _StubBridge(False)
+    runtime._bridge.engaged = False
+    await runtime.visual_listening()
+    await runtime.check_timeout()
+    await runtime.visual_idle()
+    assert signals.states[-1] == "waiting"
+
+
+@pytest.mark.parametrize(("stored", "env", "expected"), [
+    (None, None, 300.0),            # rien de choisi : les 5 minutes de Maestro
+    ("90", None, 300.0),            # le défaut local recopié par le Control Center n'est pas un choix
+    ("", "90", 300.0),
+    ("600", None, 600.0),           # un choix de la personne
+    ("0", None, 0.0),               # « jamais » reste un choix
+    (None, "120", 120.0),
+    ("abc", "45", 45.0),            # illisible : la source suivante
+    ("2", None, 300.0),             # hors bornes (5 s minimum)
+])
+def test_maestro_sleep_timer_value(stored, env, expected):  # noqa: ANN001
+    from jarvis.runtime.assistant_containment import maestro_sleep_timeout
+
+    overrides = {} if stored is None else {"active_timeout_s": stored}
+    environ = {} if env is None else {"JARVIS_ACTIVE_TIMEOUT_S": env}
+    assert maestro_sleep_timeout(overrides, environ) == expected

@@ -64,6 +64,40 @@ def contained_voice_settings(settings: Mapping[str, Any]) -> dict[str, Any]:
     return contained
 
 
+#: Minuteur de veille de Maestro (cartes du 7 décembre 2026) : cinq minutes depuis le dernier mot, de la personne ou
+#: de Maestro. Tant qu'il court, la personne n'a pas à redire « Maestro » ; la séance vocale se ferme à la même échéance.
+MAESTRO_SLEEP_TIMEOUT_S = 300.0
+#: Le défaut du mode local. Le Control Center l'écrit dans le fichier de réglages au premier enregistrement de
+#: n'importe quel réglage (`ControlCenter._settings`) : lu en mode assistant, il ne dit donc pas un choix de la personne.
+_LOCAL_DEFAULT_ACTIVE_TIMEOUT_S = 90.0
+
+
+def maestro_sleep_timeout(overrides: Mapping[str, Any], environ: Mapping[str, str] | None = None) -> float:
+    """Le minuteur de veille de Maestro, en secondes : le réglage « Mise en veille après inactivité » s'il a été choisi.
+
+    Ordre : réglage enregistré (`active_timeout_s`), puis `JARVIS_ACTIVE_TIMEOUT_S`, puis `MAESTRO_SLEEP_TIMEOUT_S`.
+    Une valeur égale au défaut du mode local (90 s) n'est pas un choix (voir ci-dessus) : Maestro garde ses 5 minutes.
+    `0` (« jamais ») reste un choix. Une valeur illisible retombe sur la suivante, jamais sur une panne.
+    """
+
+    from jarvis.domain.errors import ConfigurationError
+    from jarvis.v2_config import parse_active_timeout
+
+    env = os.environ if environ is None else environ
+    for name, raw in (("active_timeout_s", overrides.get("active_timeout_s")),
+                      ("JARVIS_ACTIVE_TIMEOUT_S", env.get("JARVIS_ACTIVE_TIMEOUT_S"))):
+        if raw is None or not str(raw).strip():
+            continue
+        try:
+            value = parse_active_timeout(raw, name=name)
+        except ConfigurationError:
+            continue
+        if value == _LOCAL_DEFAULT_ACTIVE_TIMEOUT_S:
+            continue
+        return value
+    return MAESTRO_SLEEP_TIMEOUT_S
+
+
 def locked_changes(previous: Mapping[str, Any], updated: Mapping[str, Any]) -> tuple[str, ...]:
     """Les réglages verrouillés que `updated` change par rapport à `previous` (renvoyer la valeur affichée est permis)."""
 
@@ -94,7 +128,7 @@ def containment_payload(config: AssistantModeConfig) -> dict[str, Any]:
 
 
 __all__ = [
-    "CONTAINED_VOICE_ARCH", "LOCAL_BRAIN_REFUSED", "LOCKED_SETTINGS", "SETTING_LOCKED", "VOICE_STACK_REFUSED",
-    "containment_payload", "contained_voice_settings", "lock_reason", "locked_changes", "process_assistant_mode",
-    "refusal_message",
+    "CONTAINED_VOICE_ARCH", "LOCAL_BRAIN_REFUSED", "LOCKED_SETTINGS", "MAESTRO_SLEEP_TIMEOUT_S", "SETTING_LOCKED",
+    "VOICE_STACK_REFUSED", "containment_payload", "contained_voice_settings", "lock_reason", "locked_changes",
+    "maestro_sleep_timeout", "process_assistant_mode", "refusal_message",
 ]

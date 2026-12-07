@@ -641,8 +641,14 @@ fois à sa boucle (`request_open("reopen")`, sans attendre le fournisseur dans l
 **10 s** (`voice_wake_expired`, journalisé). Un Voice d'avant cette Slice ignore le champ : la demande expire et le
 dit.
 
-**Inchangé** : la mise en veille après `active_timeout_s` d'inactivité ; le Chat verrouillé pendant que la Voix est
-active (« Passer au chat »).
+**Mise en veille (cartes du 7 décembre 2026)** : un seul minuteur, le réglage « Mise en veille après inactivité »
+(`active_timeout_s`), **5 minutes par défaut** en mode assistant (`assistant_containment.maestro_sleep_timeout` ; un 90
+enregistré est le défaut local recopié par le Control Center, lu comme 300 s). Il ferme la séance et borne la fenêtre
+où la personne n'a pas à redire « Maestro » ; il court depuis le dernier mot (de la personne ou de Maestro), est
+suspendu pendant que Maestro parle et repart à la fin de sa parole ; la veille se voit (boule grise `sleep`, jamais le
+bleu de l'écoute). La voix de la personne coupe Maestro, y compris quand seule sa phrase transcrite le prouve. Détail :
+[voice-lifecycle.md](voice-lifecycle.md) § *Maestro: one sleep timer from the last word* et § *Cutting Maestro off*.
+**Inchangé** : le Chat verrouillé pendant que la Voix est active (« Passer au chat »).
 
 **Preuve** : `tests/unit/test_assistant_opening.py` — la chaîne entière en mémoire (faux Symphonia → vrai backend →
 vrai Core avec sa garde → vrai client → vrai `PersistentVoiceRuntime` `continuous_brain` et son ordonnanceur, seuls la
