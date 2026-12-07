@@ -409,3 +409,26 @@ async def test_barge_in_sequence_emits_cancel_then_truncate():
             "audio_end_ms": 640,
         },
     ]
+
+
+async def test_the_completed_transcript_carries_its_token_logprobs():
+    """Phrases fantômes (7 décembre 2026) : la confiance de la transcription arrive jusqu'à la surface."""
+
+    session = make_session([{
+        "type": "conversation.item.input_audio_transcription.completed",
+        "item_id": "item-user", "content_index": 0, "transcript": "OK.",
+        "logprobs": [{"token": "OK", "logprob": -0.73, "bytes": [79, 75]}, {"token": ".", "logprob": -0.01}],
+    }])
+
+    events = await drain(session)
+
+    assert events == [("realtime.transcript", {"text": "OK.", "item_id": "item-user", "content_index": 0,
+                                               "logprobs": [-0.73, -0.01]})]
+
+
+def test_the_session_asks_for_logprobs_only_from_a_model_that_returns_them():
+    from jarvis.adapters.openai_realtime import TRANSCRIPTION_LOGPROBS_INCLUDE, transcription_include
+
+    assert transcription_include("gpt-4o-mini-transcribe") == [TRANSCRIPTION_LOGPROBS_INCLUDE]
+    assert transcription_include("whisper-1") == []
+    assert transcription_include(None) == []

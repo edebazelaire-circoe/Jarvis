@@ -201,12 +201,15 @@ class PersistentVoiceRuntime:
         sleep_timeout_s: float | None = None,
         idle_speech_wake: bool = True,
         visible_sleep: bool = False,
+        evidence_store=None,
     ) -> None:
         self.voice_arch = voice_arch
         #: Maestro (mode assistant) : la veille se voit. Quand il faut redire « Maestro » pour être entendu —
         #: séance au fond, ou séance ouverte hors fenêtre d'engagement —, l'orbe est grise (`sleep`), jamais le
         #: bleu de l'écoute active (cartes du 7 décembre 2026). Faux : le rendu d'avant (`idle` / `waiting`).
         self.visible_sleep = bool(visible_sleep)
+        #: Preuve locale des tours envoyés au cerveau (`jarvis/runtime/voice_evidence.py`), ou None (coupée).
+        self.evidence_store = evidence_store
         # Deux niveaux de repos (`jarvis/domain/voice_rest.py`) : IDLE (micro local, la parole
         # rouvre) puis SLEEP (gris, seuls le mot d'éveil, la touche ou une fin de tâche rouvrent).
         # `sleep_timeout_s=None` : l'ancien repos unique, ni IDLE ni SLEEP (legacy, SIMPLE, Front Brain).
@@ -1297,6 +1300,7 @@ class PersistentVoiceRuntime:
             # Solo Owner (tâche 05) : qui a le droit de couper JARVIS.
             barge_in_authority=barge_in_authority,
             barge_in_decider=self.barge_in_decider,
+            evidence_store=self.evidence_store,
             owner_source=owner_source,
             # Tâche 07 : vérificateur perdu en cours de session → alerte.
             on_authorization_refused=self.authorization_lost if owner_source is not None else None,

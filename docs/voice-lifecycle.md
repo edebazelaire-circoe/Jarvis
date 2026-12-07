@@ -154,6 +154,38 @@ turn carrying `interrupted_speech_id`. This fallback cuts once the sentence is t
 end-of-speech silence), not at its first syllable: the immediate cut remains the acoustic path, whose thresholds are
 unchanged (calibrated on real speakers, 2026-09-18).
 
+### Phantom sentences (urgent user card 2026-12-07)
+
+Sentences the person never said (« OK. », « Non pas. », « Il n'a pas. ») reached the PA as hers; a short « oui »
+could validate an action in her place. Every path from a provider transcript to the brain goes through
+`RealtimeConversationBridge._handle_admitted_transcript` → `_submit_brain_turn`, and « OK. » passed all of it:
+`noise_reason` keeps any segment holding a `SHORT_INTERRUPTION_WORDS` word, `EchoGuard` ignores one-word segments,
+the classifier makes any sentence of at most 8 words `addressed` while engaged, the engagement was extended by the
+provider VAD alone, and no confidence nor local voice duration was asked for. Now (brain path of continuous mode):
+
+- **Confidence**: the session asks the transcription model for token log-probabilities
+  (`include: ["item.input_audio_transcription.logprobs"]`, only for a `*transcribe` model; `whisper-1` has none) and
+  the transcript carries them (`logprobs`, `openai_realtime.transcript_logprobs`).
+- **Short segments** (at most 2 words, hesitations excluded; `turn_filters.short_turn_reason`) are not sent when
+  the mean confidence is under 60 % (`short_low_confidence`), when the duplex capture confirmed less than 300 ms of
+  local voice during the segment (`short_without_local_voice`; no capture = no measure, criterion skipped), or during
+  Maestro's speech or less than **4 s** after it (`short_near_playback`). The assistant's name always wins (« oui
+  Maestro »). Each refusal is traced `voice.transcript_dropped` with its `reason`, `since_playback_ms`, `voice_ms`,
+  `mean_logprob`. Consequence assumed: a bare « oui » within 4 s of a question is not sent; « oui Maestro », or the
+  same « oui » a few seconds later, is. A short stop order (« stop », « attends », « chut ») said over Maestro with a
+  confirmed local voice cuts his speech (`voice.barge_in_by_transcript`, `evidence: stop_word`) without becoming a
+  turn. The Symphonia side (a short sentence never settles a pending question) is a separate change.
+- **Engagement held by a real voice only**: the person's voice extends the window (rules above) only when the local
+  capture confirmed it (`user_voice` signal), or the owner in Solo Owner; the provider VAD or a partial transcript
+  alone no longer does. Without duplex capture the provider still decides, as before.
+- **Evidence of each sent turn**: `voice.turn_evidence` (correlation id, item id, text, log-probabilities, mean,
+  `near_playback`, `since_playback_ms`, `voice_ms`, addressing, WAV name), written when Core accepts the turn; and the
+  segment's audio as heard by the provider, in WAV, under `<runtime root>/voice-evidence/`
+  (`jarvis/runtime/voice_evidence.py`, kept in memory for the last 40 s by `SoundDeviceRealtimeAudio.recent_input`).
+  **Privacy**: written for sent turns only (never for dropped room speech), never transmitted, outside git (the
+  runtime root is ignored), bounded to the last 50 turns and 7 days, pruned at each write;
+  `JARVIS_VOICE_EVIDENCE=0` turns it off (the trace line remains, without `wav`).
+
 ### A close the provider never confirms
 
 Closing every 10 s exposes GPT-Live's `session.close` flakiness: measured on real GPT-Live, 3 closes out of 12 on the

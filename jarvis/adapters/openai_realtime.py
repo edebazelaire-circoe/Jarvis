@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import asyncio
 import json
+import math
 import uuid
 from collections import OrderedDict
 from collections.abc import AsyncIterator
@@ -301,6 +302,35 @@ def build_transcription(model: str | None, language: str | None = None) -> dict[
     if code:
         config["language"] = code
     return config
+
+
+#: Confiance de la transcription (phrases fantômes, 7 décembre 2026) : les modèles `gpt-4o*-transcribe` rendent les
+#: log-probabilités de chaque jeton quand la session les demande. `whisper-1` ne les rend pas : on ne les demande
+#: alors pas, et la surface juge sans elles.
+TRANSCRIPTION_LOGPROBS_INCLUDE = "item.input_audio_transcription.logprobs"
+
+
+def transcription_include(model: str | None) -> list[str]:
+    """Le champ `include` de la session : les log-probabilités, pour un modèle qui sait les rendre."""
+
+    name = (model or "").strip().lower()
+    return [TRANSCRIPTION_LOGPROBS_INCLUDE] if "transcribe" in name else []
+
+
+def transcript_logprobs(raw: object) -> list[float] | None:
+    """Les log-probabilités d'un transcript complété (`logprobs: [{token, logprob, bytes}]`), ou None.
+
+    Des nombres finis seulement, au plus 256 : ce qui part à la surface et à la trace reste du JSON scalaire.
+    """
+
+    if not isinstance(raw, list):
+        return None
+    values: list[float] = []
+    for entry in raw[:256]:
+        value = entry.get("logprob") if isinstance(entry, dict) else None
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
+            values.append(round(float(value), 4))
+    return values or None
 
 
 def build_noise_reduction(value: str | None) -> dict[str, object] | None:
@@ -608,6 +638,7 @@ class OpenAIRealtimeSession:
                                 "voice": voice,
                             },
                         },
+                        **({"include": include} if (include := transcription_include(transcription_model)) else {}),
                         "tools": tools or [],
                         # Catalogue vide (mode continu, Décision 34) : le dire au
                         # fournisseur plutôt que le laisser deviner. « auto » sur
@@ -962,6 +993,7 @@ class OpenAIRealtimeSession:
                         "item_id": data.get("item_id"),
                         "content_index": data.get("content_index"),
                         **({"usage": data["usage"]} if "usage" in data else {}),
+                        **({"logprobs": logprobs} if (logprobs := transcript_logprobs(data.get("logprobs"))) else {}),
                     },
                 )
             elif kind == "conversation.item.input_audio_transcription.delta":

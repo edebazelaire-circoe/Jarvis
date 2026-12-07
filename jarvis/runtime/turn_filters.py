@@ -14,6 +14,7 @@ pire que de laisser passer un bruit, que le cerveau peut encore récuser.
 
 from __future__ import annotations
 
+import math
 import re
 import time
 import unicodedata
@@ -150,6 +151,82 @@ def noise_reason(text: str, *, near_playback: bool = False) -> str | None:
     if len(tokens) <= MAX_ECHO_WORDS:
         return "residual_echo"
     return None
+
+
+# -- Phrases fantômes (carte urgente du 7 décembre 2026) ----------------------
+#
+# « OK. », « Non pas. », « Il n'a pas. » partaient au PA comme des phrases de la
+# personne : bruit transcrit en un mot court, écho de Maestro juste après sa
+# parole, hallucination de la transcription sur un silence. Un mot court qui
+# passe pour un « oui » peut valider une action à sa place. Un segment court
+# doit donc prouver qu'il vient d'une vraie voix, loin de la lecture.
+
+#: Au plus tant de mots (hésitations exclues) : un segment « court ».
+SHORT_TURN_MAX_WORDS = 2
+#: Fenêtre autour de la parole de JARVIS où un segment court est tenu pour de
+#: l'écho (plus large que `ECHO_WINDOW_S` du bridge, 2 s, qui vaut pour tout segment).
+SHORT_TURN_PLAYBACK_WINDOW_S = 4.0
+#: Voix locale confirmée exigée pour un segment court, quand la capture duplex la mesure.
+SHORT_TURN_MIN_VOICE_MS = 300.0
+#: Confiance moyenne de la transcription exigée pour un segment court (log-probabilité
+#: moyenne des jetons, quand le modèle la rend) : 60 %.
+SHORT_TURN_MIN_MEAN_LOGPROB = math.log(0.6)
+#: Les ordres d'arrêt : dits par-dessus JARVIS avec une vraie voix locale, ils coupent
+#: sa parole (c'est leur seul sens) sans partir au cerveau comme un tour.
+STOP_WORDS: frozenset[str] = frozenset({
+    "stop", "arrete", "arretez", "arreter", "attends", "attendez", "chut", "tais", "taisez", "silence", "coupe",
+})
+
+
+def short_turn_tokens(text: str) -> list[str]:
+    """Les mots d'un segment sans ses hésitations."""
+
+    return [token for token in normalize(text).split() if token not in FILLERS]
+
+
+def mean_logprob(values: object) -> float | None:
+    """La log-probabilité moyenne des jetons d'une transcription, ou None (non rendue)."""
+
+    if not isinstance(values, (list, tuple)):
+        return None
+    numbers = [float(v) for v in values
+               if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)]
+    return sum(numbers) / len(numbers) if numbers else None
+
+
+def short_turn_reason(text: str, *, near_playback: bool, mean_logprob: float | None,
+                      local_voice_ms: float | None) -> str | None:
+    """Pourquoi un segment court n'est pas une phrase de la personne, ou None.
+
+    Ne juge que les segments d'au plus `SHORT_TURN_MAX_WORDS` mots ; le nom de
+    l'assistant l'emporte toujours (« Maestro », « oui Maestro »). Dans l'ordre :
+
+    - `short_low_confidence` : la transcription doute (confiance moyenne sous 60 %) ;
+    - `short_without_local_voice` : la capture locale n'a pas confirmé
+      `SHORT_TURN_MIN_VOICE_MS` de voix (`None` : pas de capture duplex, pas de mesure) ;
+    - `short_near_playback` : pendant la parole de JARVIS ou moins de
+      `SHORT_TURN_PLAYBACK_WINDOW_S` après.
+    """
+
+    if mentions_address_name(text):
+        return None
+    tokens = short_turn_tokens(text)
+    if not tokens or len(tokens) > SHORT_TURN_MAX_WORDS:
+        return None
+    if mean_logprob is not None and mean_logprob < SHORT_TURN_MIN_MEAN_LOGPROB:
+        return "short_low_confidence"
+    if local_voice_ms is not None and local_voice_ms < SHORT_TURN_MIN_VOICE_MS:
+        return "short_without_local_voice"
+    if near_playback:
+        return "short_near_playback"
+    return None
+
+
+def is_stop_request(text: str) -> bool:
+    """« Stop », « attends », « chut » : un ordre d'arrêt court."""
+
+    tokens = short_turn_tokens(text)
+    return 0 < len(tokens) <= SHORT_TURN_MAX_WORDS and any(token in STOP_WORDS for token in tokens)
 
 
 def without_leading_fillers(tokens: list[str]) -> list[str]:

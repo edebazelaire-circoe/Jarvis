@@ -1548,25 +1548,35 @@ async def test_office_noise_is_never_learned_as_speaker_echo():
     assert core.brain_turns == [] and audio.learns == []
 
 
-async def test_a_short_answer_over_jarvis_voice_is_still_a_turn():
-    """La règle brève ne doit pas manger la réponse la plus naturelle à une question."""
+async def test_a_short_answer_right_after_jarvis_needs_his_name():
+    """Phrases fantômes (carte urgente du 7 décembre 2026) : remplace « une réponse brève reste un tour ».
 
-    core = RecordingCore()
-    bridge = build_bridge(GuardedAudio(guarded=False), core=core)
+    Juste après « Je l'applique ? », un « Non, arrête. » sans nom ne se distingue
+    pas d'un écho ou d'une hallucination qui validerait l'action à la place de
+    la personne : il ne part plus au cerveau (moins de 4 s après la parole). Le
+    nom l'emporte toujours, et la même réponse dite plus tard passe.
+    """
 
-    await feed(
-        bridge,
-        [
-            event("realtime.output_started", output_id="out-1"),
-            audio_delta(1, output_id="out-1"),
-            event("realtime.assistant_transcript", text="Je propose d'allonger le délai. Je l'applique ?", output_id="out-1"),
-            event("realtime.response_done", status="completed", output_id="out-1"),
-            event("realtime.speech_started", item_id="item-1"),
-            event("realtime.transcript", text="Non, arrête.", item_id="item-1"),
-        ],
-    )
+    clock = ManualClock()
+    core, journal = RecordingCore(), RecordingJournal()
+    bridge = build_bridge(GuardedAudio(guarded=False), core=core, journal=journal, clock=clock)
+    question = [
+        event("realtime.output_started", output_id="out-1"),
+        audio_delta(1, output_id="out-1"),
+        event("realtime.assistant_transcript", text="Je propose d'allonger le délai. Je l'applique ?", output_id="out-1"),
+        event("realtime.response_done", status="completed", output_id="out-1"),
+    ]
+    await feed(bridge, [*question,
+                        event("realtime.speech_started", item_id="item-1"),
+                        event("realtime.transcript", text="Non, arrête.", item_id="item-1"),
+                        event("realtime.speech_started", item_id="item-2"),
+                        event("realtime.transcript", text="Non Maestro.", item_id="item-2")])
+    clock.now += 5
+    await feed(bridge, [event("realtime.speech_started", item_id="item-3"),
+                        event("realtime.transcript", text="Non, arrête.", item_id="item-3")])
 
-    assert [turn["content"] for turn in core.brain_turns] == ["Non, arrête."]
+    assert [turn["content"] for turn in core.brain_turns] == ["Non Maestro.", "Non, arrête."]
+    assert journal.of("voice.transcript_dropped")[0]["data"]["reason"] == "short_near_playback"
 
 
 async def test_repeating_jarvis_long_after_he_spoke_is_a_real_answer():
@@ -1836,6 +1846,193 @@ async def test_maestro_hearing_his_own_voice_never_cuts_him_nor_becomes_a_turn()
     assert journal.count("voice.barge_in_by_transcript") == 0
     assert journal.of("voice.transcript_dropped")[0]["data"]["reason"] == "echo"
     assert all(turn["content"] != "Voici les trois cartes de la colonne du milieu" for turn in core.brain_turns)
+
+
+# -- Phrases fantômes (carte urgente du 7 décembre 2026) ----------------------
+
+
+async def _after_jarvis_spoke(audio, clock, **options):  # noqa: ANN001, ANN202
+    """Un bridge dont JARVIS vient de finir une phrase (« Je l'applique ? »), consommant une file."""
+
+    core, journal = RecordingCore(), RecordingJournal()
+    bridge = build_bridge(audio, core=core, journal=journal, clock=clock, **options)
+    queue, running = await _streaming(bridge)
+    for item in (event("realtime.output_started", output_id="out-1", speech_id="speech-1"),
+                 audio_delta(1, output_id="out-1", speech_id="speech-1"),
+                 event("realtime.assistant_transcript", text="Je propose d'allonger le délai. Je l'applique ?",
+                       output_id="out-1", speech_id="speech-1"),
+                 event("realtime.response_done", status="completed", output_id="out-1", speech_id="speech-1")):
+        await queue.put(item)
+    await until(lambda: bridge._last_playback_end == clock.now)
+    return bridge, core, journal, queue, running
+
+
+async def _say(bridge, queue, text: str, *, item_id: str, local_voice: bool, **payload):  # noqa: ANN001, ANN003
+    if local_voice:
+        bridge._on_capture_signal(USER_VOICE_SIGNAL)
+    await queue.put(event("realtime.speech_started", item_id=item_id))
+    await queue.put(event("realtime.transcript", text=text, item_id=item_id, **payload))
+    await until(lambda: any(e["kind"] == "voice.transcript" and e["message"] == text for e in bridge.journal.events))
+    await bridge.wait_idle()
+
+
+async def test_ok_one_second_after_maestro_spoke_is_never_sent():
+    """« OK. » une seconde après « Je l'applique ? » : écho ou fantôme possible, jamais une validation."""
+
+    clock = ManualClock()
+    bridge, core, journal, queue, running = await _after_jarvis_spoke(GuardedAudio(guarded=True), clock)
+    clock.now += 1
+    await _say(bridge, queue, "OK.", item_id="item-ok", local_voice=True)
+    await queue.put(None)
+    await asyncio.wait_for(running, timeout=TIMEOUT_S)
+
+    assert core.brain_turns == []
+    dropped = journal.of("voice.transcript_dropped")[0]["data"]
+    assert dropped["reason"] == "short_near_playback" and dropped["since_playback_ms"] == 1000
+
+
+async def test_ok_with_a_real_local_voice_ten_seconds_later_is_sent():
+    clock = ManualClock()
+    bridge, core, journal, queue, running = await _after_jarvis_spoke(GuardedAudio(guarded=True), clock)
+    clock.now += 10
+    await _say(bridge, queue, "OK.", item_id="item-ok", local_voice=True)
+    await queue.put(None)
+    await asyncio.wait_for(running, timeout=TIMEOUT_S)
+
+    assert [turn["content"] for turn in core.brain_turns] == ["OK."]
+    evidence = journal.of("voice.turn_evidence")[0]["data"]
+    assert evidence["text"] == "OK." and evidence["item_id"] == "item-ok"
+    assert evidence["since_playback_ms"] == 10000 and evidence["voice_ms"] >= 300
+    assert evidence["correlation_id"] == core.brain_turns[0]["correlation_id"]
+
+
+async def test_ok_without_a_local_voice_is_noise_even_long_after():
+    """Un mot court que la capture locale n'a pas entendu comme une voix : bruit transcrit, ou hallucination sur silence."""
+
+    clock = ManualClock()
+    bridge, core, journal, queue, running = await _after_jarvis_spoke(GuardedAudio(guarded=True), clock)
+    clock.now += 20
+    await _say(bridge, queue, "Non pas.", item_id="item-1", local_voice=False)
+    await queue.put(None)
+    await asyncio.wait_for(running, timeout=TIMEOUT_S)
+
+    assert core.brain_turns == []
+    assert journal.of("voice.transcript_dropped")[0]["data"]["reason"] == "short_without_local_voice"
+
+
+async def test_an_isolated_word_over_maestro_is_echo_and_never_cuts_him():
+    audio = GuardedAudio(guarded=True, gate_open=False)
+    bridge, core, journal, queue, running = await _maestro_speaking(audio)
+    # « Oui » passe le filtre d'écho d'avant (mot d'interruption) : c'est la voix locale absente qui l'écarte.
+    await _say(bridge, queue, "Oui.", item_id="item-echo", local_voice=False)
+    await queue.put(None)
+    await asyncio.wait_for(running, timeout=TIMEOUT_S)
+
+    assert core.brain_turns == [] and audio.stop_output_calls == 0
+    assert journal.of("voice.transcript_dropped")[0]["data"]["reason"] == "short_without_local_voice"
+
+
+async def test_stop_said_over_maestro_with_a_real_voice_cuts_him_without_a_turn():
+    """Carte B : « stop » par-dessus Maestro coupe sa parole ; ce mot court ne part pas au cerveau pour autant."""
+
+    audio = GuardedAudio(guarded=True, gate_open=False)
+    bridge, core, journal, queue, running = await _maestro_speaking(audio)
+    await _say(bridge, queue, "Stop !", item_id="item-stop", local_voice=True)
+    await queue.put(None)
+    await asyncio.wait_for(running, timeout=TIMEOUT_S)
+
+    assert audio.stop_output_calls == 1 and core.brain_turns == []
+    assert journal.of("voice.barge_in_by_transcript")[0]["data"]["evidence"] == "stop_word"
+
+
+async def test_a_doubtful_short_transcription_is_not_sent():
+    clock = ManualClock()
+    bridge, core, journal, queue, running = await _after_jarvis_spoke(GuardedAudio(guarded=True), clock)
+    clock.now += 10
+    await _say(bridge, queue, "Oui.", item_id="item-1", local_voice=True, logprobs=[-1.4, -0.9])
+    await queue.put(None)
+    await asyncio.wait_for(running, timeout=TIMEOUT_S)
+
+    assert core.brain_turns == []
+    assert journal.of("voice.transcript_dropped")[0]["data"]["reason"] == "short_low_confidence"
+
+
+async def test_the_name_still_wins_over_every_short_turn_rule():
+    clock = ManualClock()
+    bridge, core, journal, queue, running = await _after_jarvis_spoke(GuardedAudio(guarded=True), clock)
+    clock.now += 0.5
+    await _say(bridge, queue, "Oui Maestro.", item_id="item-1", local_voice=False, logprobs=[-2.0])
+    await queue.put(None)
+    await asyncio.wait_for(running, timeout=TIMEOUT_S)
+
+    assert [turn["content"] for turn in core.brain_turns] == ["Oui Maestro."]
+
+
+async def test_only_a_locally_confirmed_voice_extends_the_conversation():
+    """Le VAD ou la transcription du fournisseur seuls répondent au bruit et à l'écho : ils ne prolongent rien."""
+
+    clock = ManualClock()
+    core = RecordingCore()
+    bridge = build_bridge(GuardedAudio(guarded=True), core=core, clock=clock)
+    await feed(bridge, [event("realtime.transcript", text="Bonjour !", item_id="i1")])
+    clock.now += 25
+    await bridge._note_user_voice()  # le fournisseur seul
+    clock.now += 25
+    assert bridge.engaged is False
+    clock.now -= 25
+    await bridge._note_user_voice(local=True)  # la capture locale confirme une voix
+    clock.now += 25
+    assert bridge.engaged is True
+
+
+async def test_a_sent_turn_leaves_a_local_wav_and_its_evidence(tmp_path):
+    from jarvis.runtime.voice_evidence import VoiceEvidenceStore
+
+    clock = ManualClock()
+    audio = GuardedAudio(guarded=True)
+    store = VoiceEvidenceStore(tmp_path / "voice-evidence")
+    bridge, core, journal, queue, running = await _after_jarvis_spoke(audio, clock, evidence_store=store)
+    clock.now += 10
+    bridge._on_capture_signal(USER_VOICE_SIGNAL)
+    await queue.put(event("realtime.speech_started", item_id="item-1"))
+    await until(lambda: bridge._segment_mono is not None)
+    audio._remember_input(b"\x10\x00" * 2400)  # 100 ms de la phrase, tels que partis au fournisseur
+    await queue.put(event("realtime.speech_stopped", item_id="item-1"))
+    await queue.put(event("realtime.transcript", text="Et pour la colonne du milieu ?", item_id="item-1",
+                          logprobs=[-0.01, -0.2]))
+    await until(lambda: journal.count("voice.turn_evidence") == 1)
+    await queue.put(None)
+    await asyncio.wait_for(running, timeout=TIMEOUT_S)
+
+    evidence = journal.of("voice.turn_evidence")[0]["data"]
+    files = list((tmp_path / "voice-evidence").glob("*.wav"))
+    assert [path.name for path in files] == [evidence["wav"]]
+    assert evidence["logprobs"] == [-0.01, -0.2] and evidence["mean_logprob"] == -0.105
+    assert evidence["near_playback"] is False and evidence["addressing"] == "addressed"
+    import wave
+    with wave.open(str(files[0])) as handle:
+        assert handle.getframerate() == 24000 and handle.getnframes() == 2400
+
+
+def test_the_voice_evidence_folder_is_bounded(tmp_path):
+    import os
+    import time
+    from jarvis.runtime.voice_evidence import MAX_AGE_S, MAX_FILES, VoiceEvidenceStore, evidence_enabled
+
+    assert MAX_FILES == 50 and MAX_AGE_S == 7 * 24 * 3600
+    now = [time.time()]
+    store = VoiceEvidenceStore(tmp_path, max_files=3, clock=lambda: now[0])
+    old = store.write(b"\x00\x00" * 10, correlation_id="old")
+    os.utime(old, (now[0] - MAX_AGE_S - 60, now[0] - MAX_AGE_S - 60))
+    store.prune()
+    assert not old.exists()  # plus de sept jours : retiré
+    for index in range(5):
+        now[0] += 1
+        store.write(b"\x00\x00" * 10, correlation_id=f"c{index}")
+    store.prune()
+
+    assert sorted(p.name.split("-", 1)[1] for p in tmp_path.glob("*.wav")) == ["c2.wav", "c3.wav", "c4.wav"]
+    assert evidence_enabled({}) is True and evidence_enabled({"JARVIS_VOICE_EVIDENCE": "0"}) is False
 
 
 async def _surface_states(bridge) -> list[str]:  # noqa: ANN001
@@ -2343,6 +2540,8 @@ async def test_the_session_asks_for_noise_reduction_and_a_fixed_language():
     assert audio_input["transcription"] == {"model": "gpt-4o-transcribe", "language": "fr"}
     assert audio_input["noise_reduction"] == {"type": "far_field"}
     assert audio_input["turn_detection"]["create_response"] is False
+    # Phrases fantômes : la confiance de chaque jeton est demandée au modèle de transcription.
+    assert http.ws.sent[0]["session"]["include"] == ["item.input_audio_transcription.logprobs"]
 
 
 async def test_a_reflex_is_a_single_tracked_response_without_a_user_turn():

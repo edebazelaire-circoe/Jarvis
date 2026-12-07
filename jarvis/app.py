@@ -1780,6 +1780,7 @@ async def _run_voice_v2() -> int:
             precondition=lambda: presentation_architecture_refusal(voice_holder["voice"]),
             timeline=presentation_timeline,
         )
+    from jarvis.runtime.voice_evidence import VoiceEvidenceStore, evidence_enabled
     voice = PersistentVoiceRuntime(
         presentation=presentation,
         manual_wake_key=manual_key,
@@ -1792,6 +1793,10 @@ async def _run_voice_v2() -> int:
         engagement_window_s=engagement_window_s,
         # Maestro : la veille se voit (orbe grise) dès qu'il faut redire son nom.
         visible_sleep=assistant_mode.is_symphonia,
+        # Phrases fantômes : trace et WAV local de chaque tour vocal envoyé au cerveau, bornés, jamais transmis
+        # (`JARVIS_VOICE_EVIDENCE=0` les coupe ; docs/voice-lifecycle.md § Phantom sentences).
+        evidence_store=(VoiceEvidenceStore(settings.runtime_root / "voice-evidence", sample_rate=stack.input_sample_rate)
+                        if evidence_enabled() else None),
         signals=signals,
         journal=journal,
         audio_input_device=audio_input_device,
