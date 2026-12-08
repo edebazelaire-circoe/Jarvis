@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from typing import Any
+import re
+
 import httpx
 
 from jarvis.domain.errors import ProviderError
@@ -48,6 +50,8 @@ class OpenAIHTTP:
                     operation,
                     f"OpenAI HTTP {response.status_code}",
                     retryable=response.status_code in {408, 409, 429} or response.status_code >= 500,
+                    status_code=response.status_code,
+                    provider_message=safe_provider_message(response, secret=self.api_key),
                 )
             return response
         except ProviderError:
@@ -59,3 +63,29 @@ class OpenAIHTTP:
         finally:
             if own_client:
                 await client.aclose()
+
+
+#: Longest provider explanation kept: enough for "Invalid value for 'prompt': …", never a whole body.
+MAX_PROVIDER_MESSAGE_CHARS = 200
+_KEY_LIKE = re.compile(r"(?:sk-[A-Za-z0-9_\-]{8,}|Bearer\s+\S+)")
+
+
+def safe_provider_message(response: httpx.Response, *, secret: str = "") -> str | None:
+    """The provider's own `error.message`, one line, bounded, with anything key-like masked; `None` otherwise.
+
+    Only the documented JSON error shape is read: a non-JSON body (HTML proxy page, stack trace) is never relayed.
+    """
+
+    try:
+        body = response.json()
+    except ValueError:
+        return None
+    error = body.get("error") if isinstance(body, dict) else None
+    message = error.get("message") if isinstance(error, dict) else None
+    if not isinstance(message, str) or not message.strip():
+        return None
+    text = " ".join(message.split())
+    if secret:
+        text = text.replace(secret, "[clé masquée]")
+    text = _KEY_LIKE.sub("[clé masquée]", text)
+    return text[:MAX_PROVIDER_MESSAGE_CHARS]

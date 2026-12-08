@@ -1475,6 +1475,7 @@ async def _run_voice_v2() -> int:
     continuous_brain = voice_arch is VoiceArchitecture.CONTINUOUS_BRAIN and not direct_conversation
     continuous_capture = continuous_brain or direct_conversation
     effective_model = realtime_model
+    live_voices = None  # Duplex seulement (plus bas) : la voix GPT-Live et sa reprise
 
     if stack.id == voice_stack.GEMINI_LIVE.id:
         if continuous_brain:
@@ -1534,16 +1535,29 @@ async def _run_voice_v2() -> int:
             realtime_tools.tools_for(continuous_brain=continuous_brain),
             native_calendar=realtime_tools.edition_offers_native_calendar())
 
+        # Voix de GPT-Live (Duplex seulement, `docs/voice-profiles.md`) : la sélection `live_voice` (intégrée ou
+        # originale), sinon la voix partagée ; reprise de la précédente si le fournisseur la refuse (PM-D4). Les autres
+        # compositions (Realtime) ne lisent que `realtime_voice` : une voix `voice_…` ne leur parvient jamais.
+        if isinstance(composition.selection.config, DuplexVoiceConfig):
+            from jarvis.runtime.live_voice_runtime import LiveVoiceRuntime
+            from jarvis.runtime.voice_profiles import resolve_live_voice
+            live_voices = LiveVoiceRuntime(resolve_live_voice(overrides, realtime_voice),
+                                           runtime_root=settings.runtime_root,
+                                           journal=RuntimeJournal(settings.runtime_root))
+            live_voices.publish()
+
         async def realtime_factory(context: dict[str, object]):
-            if isinstance(composition.selection.config, DuplexVoiceConfig):
-                return await LiveFrontendSession.connect(
-                    api_key=api_key, voice=realtime_voice, context=context,
+            if live_voices is not None:
+                return await live_voices.open(lambda live_voice: LiveFrontendSession.connect(
+                    api_key=api_key, voice=live_voice.voice_id, context=context,
                     architecture_config=composition.selection.config,
                     core=core,
                     prompt_overrides=prompt_overrides,
                     # Mode assistant : règles de Maestro (réflexes, le PA seul Core), `domain/live_prompt.py`.
                     assistant_mode=composition.assistant_mode,
-                )
+                    # Voix originale : sa description devient la note d'interprétation, après les règles (PM-D5).
+                    voice_description=live_voice.description,
+                ))
             session = await RealtimeFrontendSession.connect(
                 api_key=api_key,
                 model=openai_model,
@@ -1907,6 +1921,8 @@ async def _run_voice_v2() -> int:
             "stack": stack.id,
             "model": realtime_model or "(défaut)",
             "voice": realtime_voice,
+            # Duplex : la voix GPT-Live réellement demandée (sélection Live ou voix partagée), `None` ailleurs.
+            "live_voice": live_voices.current.to_payload() if live_voices is not None else None,
             "auto_turn": auto_turn,
             "arch": composition.selection.config.architecture.value if direct_conversation else voice_arch.value,
             # D'où vient `arch` : réglage du Control Center, variable

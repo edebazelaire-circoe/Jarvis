@@ -137,6 +137,8 @@ class LiveFrontendSession:
         self.exchanges = LiveExchangeTrace(lambda: self.journal, lambda: {
             "session_id": str(self.session_id), "conversation_id": self.conversation_id})
         self.prompt_applications = [dict(prompt_evidence)] if isinstance(prompt_evidence, dict) else []
+        #: Preuve sans contenu de la note d'interprétation vocale ajoutée aux instructions (`connect`), ou `None`.
+        self.performance_note: dict[str, object] | None = None
 
     @classmethod
     async def connect(cls, *, api_key: str, voice: str, context: dict[str, object],
@@ -144,7 +146,8 @@ class LiveFrontendSession:
                       connector=None, poll_interval_s: float = .05,
                       start_timeout_s: float = 15.0, ack_timeout_s: float = 15.0,
                       close_timeout_s: float = 5.0, queue_limit: int = 256,
-                      core=None, prompt_overrides=None, assistant_mode: bool = False, **_unused):
+                      core=None, prompt_overrides=None, assistant_mode: bool = False,
+                      voice_description: str | None = None, **_unused):
         mode = architecture_config or DuplexVoiceConfig(VoiceModelRef("openai", DEFAULT_LIVE_MODEL))
         from jarvis.runtime.prompt_runtime import prompt_channel, prompt_evidence, resolve_prompt
         # Mode assistant Symphonia : règles de Maestro (réflexes seulement, le PA seul Core), `live_prompt.py`.
@@ -168,8 +171,13 @@ class LiveFrontendSession:
                       brain_orchestration=mode.brain_orchestration)
         if owner is not None:
             owner.set_fenced_callback(session._on_fenced)
+        # Voix originale (PM-D5) : sa description suit les règles, dans un bloc délimité qui ne règle que le jeu ;
+        # la note est raccourcie pour tenir dans la borne, jamais les règles (`voice_profiles.with_performance_note`).
+        from jarvis.runtime.voice_profiles import with_performance_note
+        instructions, session.performance_note = with_performance_note(
+            prompt_channel(resolution, "session.instructions"), voice_description)
         config = VoiceFrontendConfig(mode, initial_context=selected_voice_context(context),
-                                     instructions=prompt_channel(resolution, "session.instructions"),
+                                     instructions=instructions,
                                      input_format=VoicePcmFormat(24000))
         operation = session._operation()
         # No durable lease and no provider socket exist until the exact bounded
