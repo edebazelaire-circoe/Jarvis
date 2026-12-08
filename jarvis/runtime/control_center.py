@@ -862,6 +862,10 @@ MEMORY_SETTINGS_SCRIPT_MARKER = "/*__CONTROL_CENTER_MEMORY_SETTINGS_JS__*/"
 #: jamais de valeur (`window.JarvisConnectionsSettings`). Contrat : `docs/settings/connections.md`.
 CONNECTIONS_SETTINGS_SCRIPT_FILE = "control_center_connections_settings.js"
 CONNECTIONS_SETTINGS_SCRIPT_MARKER = "/*__CONTROL_CENTER_CONNECTIONS_SETTINGS_JS__*/"
+#: Voix de Maestro (GPT-Live) dans Voix & transcription (maestro-duplex-live11-custom-voices, Slice 04) : voix choisie et
+#: en service, voix originales, création, écoute, retrait (`window.JarvisVoiceProfiles`). Contrat : `docs/voice-profiles.md`.
+VOICE_PROFILES_SCRIPT_FILE = "control_center_voice_profiles.js"
+VOICE_PROFILES_SCRIPT_MARKER = "/*__CONTROL_CENTER_VOICE_PROFILES_JS__*/"
 #: Onglet Réglages « Sous-agents » (jarvis-organic-agent-orchestration, Slice 10) : lit `GET /api/subagent-roles` et
 #: `GET /api/agent/tasks`, n'écrit que par `POST /api/prompts/subagent_role.<id>`. Contrat : `docs/subagent-roles.md` § 8.
 SUBAGENTS_SETTINGS_SCRIPT_FILE = "control_center_subagents_settings.js"
@@ -2940,6 +2944,7 @@ class ControlCenter:
                              (SCENE_ROLES_SCRIPT_MARKER, SCENE_ROLES_SCRIPT_FILE),
                              (MEMORY_SETTINGS_SCRIPT_MARKER, MEMORY_SETTINGS_SCRIPT_FILE),
                              (CONNECTIONS_SETTINGS_SCRIPT_MARKER, CONNECTIONS_SETTINGS_SCRIPT_FILE),
+                             (VOICE_PROFILES_SCRIPT_MARKER, VOICE_PROFILES_SCRIPT_FILE),
                              (SUBAGENT_ROUTING_SCRIPT_MARKER, SUBAGENT_ROUTING_SCRIPT_FILE),
                              (SUBAGENTS_SETTINGS_SCRIPT_MARKER, SUBAGENTS_SETTINGS_SCRIPT_FILE),
                              (ARCHITECTURE_SETTINGS_SCRIPT_MARKER, ARCHITECTURE_SETTINGS_SCRIPT_FILE),

@@ -145,7 +145,9 @@ def test_the_lock_notices_name_the_pa_naturally_even_before_its_name_is_known(tm
                    "unnamed": "votre assistant Symphonia", "local": "votre assistant Symphonia"}
     html = PAGE.read_text(encoding="utf-8")
     assert "votre assistant (" not in html and "JarvisAssistantStatus.name():'l’assistant'" not in html
-    assert "part à ${esc(window.JarvisAssistantStatus?JarvisAssistantStatus.phrase():'votre assistant Symphonia')} par Maestro Core" in html
+    # Avis d'Architecture & compatibilité (Slice 04 de maestro-duplex-live11-custom-voices) : il ne dit plus « chaque
+    # phrase part … en conversation continue », faux depuis que Duplex est le défaut du mode assistant (Slice 02).
+    assert "Mode assistant Symphonia : ${esc(window.JarvisAssistantStatus?JarvisAssistantStatus.phrase():'votre assistant Symphonia')} est seul à répondre sur le fond, par Maestro Core." in html
     assert "Mode assistant Symphonia : ${esc(window.JarvisAssistantStatus?JarvisAssistantStatus.phrase():'votre assistant Symphonia')} répond par Maestro Core." in html
 
 
