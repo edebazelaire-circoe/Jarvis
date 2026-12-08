@@ -1,0 +1,32 @@
+{
+  "_comment": "Frozen client wire for a GPT-Live 1.1 Duplex start (Slice 01, maestro-duplex-live11-custom-voices). Shape from https://developers.openai.com/api/reference/resources/live/methods/create (checked 2026-12-08); not yet proven against the real provider (no key on the VPS). audio.output.voice stays a built-in name string here; a custom voice {id} is Slice 03.",
+  "config": {
+    "model": "gpt-live-1.1",
+    "voice": "cedar",
+    "instructions": "Tu es Maestro.",
+    "sample_rate_hz": 16000,
+    "context": [
+      {"role": "user", "text": "Bonjour"},
+      {"role": "assistant", "text": "Bonjour, je t'écoute."}
+    ],
+    "event_id": "start-live-1-1"
+  },
+  "wire": {
+    "type": "session.start",
+    "event_id": "start-live-1-1",
+    "session": {
+      "model": "gpt-live-1.1",
+      "instructions": "Tu es Maestro.",
+      "delegation": {"type": "client"},
+      "audio": {
+        "format": {"type": "audio/pcm", "rate": 16000},
+        "output": {"voice": "cedar"}
+      },
+      "store": false,
+      "input": [
+        {"role": "user", "content": [{"type": "input_text", "text": "Bonjour"}]},
+        {"role": "assistant", "content": [{"type": "output_text", "text": "Bonjour, je t'écoute."}]}
+      ]
+    }
+  }
+}
