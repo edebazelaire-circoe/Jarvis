@@ -51,6 +51,12 @@ from jarvis.security.v2_policy import POLICIES  # noqa: E402
 #: la famille y est nommée. La consigne du tour (« Mode CALIBRATION ») porte leurs règles.
 GROUP_DOCUMENTED = {"calibration_": "calibration_*"}
 
+#: Outils documentés **à chaque tour** et non dans la consigne système (`docs/tool-brain-contracts.md` §12) : le
+#: bloc Tool Brain (`render_tool_brain_brief`), joint au tour dès que `jarvis-display` est déclaré, dit comment
+#: déclarer une intention ; il change avec la propriété de l'écran, et `BRAIN_DISPLAY_PROMPT` reste figé. Admis
+#: seulement si ce bloc, rendu pour de vrai, nomme l'outil dans **chaque** mode (voir `_turn_briefs`).
+TURN_DOCUMENTED = {"ui_intent_publish"}
+
 
 @pytest.fixture
 async def brain(monkeypatch, tmp_path):
@@ -80,9 +86,23 @@ async def brain(monkeypatch, tmp_path):
     return {"servers": declared, "prompt": _prompt(argv, "--append-system-prompt")}
 
 
+def _turn_briefs() -> list[str]:
+    """Le bloc Tool Brain du tour, rendu dans chaque mode où le cerveau le reçoit (observation, repli, délégué)."""
+
+    from jarvis.runtime.tool_brain_brief import (
+        OWNERSHIP_DIRECT, OWNERSHIPS, render_tool_brain_brief, tool_brain_brief_block,
+    )
+
+    blocks = [tool_brain_brief_block(mode) for mode in OWNERSHIPS]
+    blocks.append(tool_brain_brief_block(OWNERSHIP_DIRECT, fallback=True))
+    return ["\n".join(render_tool_brain_brief(block)) for block in blocks]
+
+
 def _mentioned(prompt: str, tool: str) -> bool:
     if tool in prompt:
         return True
+    if tool in TURN_DOCUMENTED:
+        return all(tool in brief for brief in _turn_briefs())
     return any(tool.startswith(prefix) and group in prompt for prefix, group in GROUP_DOCUMENTED.items())
 
 
