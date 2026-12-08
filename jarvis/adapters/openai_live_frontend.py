@@ -14,6 +14,7 @@ from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Protocol
 import math
+import re
 import time
 import uuid
 
@@ -51,6 +52,23 @@ def _supported_config(config: VoiceFrontendConfig) -> bool:
     return (isinstance(mode, DuplexVoiceConfig) and mode.conversation_model.provider_id == "openai"
             and mode.conversation_model.model_id in LIVE_MODELS
             and config.input_format.sample_rate_hz in {16000, 24000})
+
+
+# Dated snapshot suffix a provider may echo for the requested alias (`gpt-live-1.1-2026-11-20`).
+_SNAPSHOT_SUFFIX = re.compile(r"-[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])", re.ASCII)
+
+
+def _echo_matches(requested: str, echoed: object) -> bool:
+    """True when the session.started model echo is absent, the requested id, or its dated snapshot.
+
+    The snapshot must extend exactly the requested id: `gpt-live-1-2026-11-20` is a snapshot of
+    `gpt-live-1`, never of `gpt-live-1.1`, and `gpt-live-1.1` is never a snapshot of `gpt-live-1`.
+    Tolerated because the real 1.1 echo is not yet observed (proof runs on the Human's PC only).
+    """
+    if echoed is None or echoed == requested:
+        return True
+    return (isinstance(echoed, str) and echoed.startswith(requested)
+            and _SNAPSHOT_SUFFIX.fullmatch(echoed[len(requested):]) is not None)
 
 
 class LiveTransport(Protocol):
@@ -398,10 +416,12 @@ class OpenAILiveFrontend:
             if not isinstance(session, dict):
                 raise ValueError("missing Live session")
             provider_id = self._identity(session.get("id"), "session id")
-            # The provider may omit the echo; when present it must be the model we asked for.
-            assert self._config is not None
+            # The provider may omit the echo; when present it must be the model we asked for
+            # or a dated snapshot of exactly that model.
+            if self._config is None:
+                raise ValueError("session.started before any start request")
             requested, echoed = self._config.mode.conversation_model.model_id, session.get("model")
-            if echoed not in (None, requested):
+            if not _echo_matches(requested, echoed):
                 raise ValueError(f"unexpected Live model {str(echoed)[:64]!r}, requested {requested!r}")
             expires = session.get("expires_at")
             if expires is not None and (type(expires) is not int or expires < 0):

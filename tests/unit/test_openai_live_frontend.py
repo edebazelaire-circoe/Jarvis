@@ -135,21 +135,32 @@ async def test_unknown_live_model_is_refused_before_any_socket(model):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("model", ["gpt-live-1.1", "gpt-live-1"])
-async def test_started_echo_of_the_configured_model_is_accepted(model):
+@pytest.mark.parametrize("model,echoed", [
+    ("gpt-live-1.1", "gpt-live-1.1"), ("gpt-live-1", "gpt-live-1"),
+    # A dated snapshot of exactly the requested model (real 1.1 echo not yet observed).
+    ("gpt-live-1.1", "gpt-live-1.1-2026-11-20"), ("gpt-live-1", "gpt-live-1-2026-09-12"),
+])
+async def test_started_echo_of_the_configured_model_is_accepted(model, echoed):
     transport = FakeLiveTransport()
     frontend = OpenAILiveFrontend(lambda: asyncio.sleep(0, result=transport))
     task = asyncio.create_task(frontend.start(config(model=model), operation=op("start-echo")))
     while not transport.sent:
         await asyncio.sleep(0)
-    transport.push({"type": "session.started", "session": {"id": "provider", "model": model, "status": "active"}})
+    transport.push({"type": "session.started", "session": {"id": "provider", "model": echoed, "status": "active"}})
     assert (await task).status is VoiceOperationStatus.COMPLETED
     assert frontend.state is FrontendState.ACTIVE
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("requested,echoed", [("gpt-live-1.1", "gpt-live-1"), ("gpt-live-1", "gpt-live-1.1"),
-                                              ("gpt-live-1.1", "gpt-live-2")])
+@pytest.mark.parametrize("requested,echoed", [
+    ("gpt-live-1.1", "gpt-live-1"), ("gpt-live-1", "gpt-live-1.1"), ("gpt-live-1.1", "gpt-live-2"),
+    # A snapshot of the other model is not a snapshot of the requested one.
+    ("gpt-live-1.1", "gpt-live-1-2026-11-20"), ("gpt-live-1", "gpt-live-1.1-2026-11-20"),
+    # Only an exact dated suffix counts as a snapshot.
+    ("gpt-live-1.1", "gpt-live-1.1-preview"), ("gpt-live-1", "gpt-live-1.1-preview"),
+    ("gpt-live-1.1", "gpt-live-1.1-2026-13-01"), ("gpt-live-1.1", "gpt-live-1.1-20261120"),
+    ("gpt-live-1.1", "gpt-live-1.1-2026-11-20-extra"),
+])
 async def test_started_echo_of_another_model_is_rejected_with_its_cause(requested, echoed):
     transport = FakeLiveTransport()
     frontend = OpenAILiveFrontend(lambda: asyncio.sleep(0, result=transport), start_timeout_s=.05)
