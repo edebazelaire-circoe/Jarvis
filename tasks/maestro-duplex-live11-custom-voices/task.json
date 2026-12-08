@@ -1,0 +1,70 @@
+{
+  "schema_version": 2,
+  "project": "Jarvis",
+  "product_name": "Maestro",
+  "slug": "maestro-duplex-live11-custom-voices",
+  "title": "Maestro — Duplex GPT-Live 1.1 et voix originales Prompt-to-Voice",
+  "repositories": [
+    {
+      "name": "edebazelaire-circoe/Jarvis",
+      "branch": "main",
+      "branch_note": "Observed reference only; PM must choose integration branch."
+    }
+  ],
+  "task_type": null,
+  "task_type_note": "Resolve actual Workspace Task Type before dispatch.",
+  "slices": [
+    {
+      "id": "00-project-manager",
+      "title": "Readiness et orchestration",
+      "depends_on": [],
+      "task_type": null,
+      "task_type_note": "Resolve valid Workspace Task Type before dispatch; blocked until resolved."
+    },
+    {
+      "id": "01-live11-adapter",
+      "title": "Compatibilité GPT-Live 1.1",
+      "depends_on": [
+        "00-project-manager"
+      ],
+      "task_type": null,
+      "task_type_note": "Resolve valid Workspace Task Type before dispatch; blocked until resolved."
+    },
+    {
+      "id": "02-reflex-symphonia-core",
+      "title": "Duplex assistant et délégation Core",
+      "depends_on": [
+        "01-live11-adapter"
+      ],
+      "task_type": null,
+      "task_type_note": "Resolve valid Workspace Task Type before dispatch; blocked until resolved."
+    },
+    {
+      "id": "03-prompt-voice-profiles",
+      "title": "API et profils de voix originales",
+      "depends_on": [
+        "02-reflex-symphonia-core"
+      ],
+      "task_type": null,
+      "task_type_note": "Resolve valid Workspace Task Type before dispatch; blocked until resolved."
+    },
+    {
+      "id": "04-voice-settings",
+      "title": "Réglages et écoute de voix",
+      "depends_on": [
+        "03-prompt-voice-profiles"
+      ],
+      "task_type": null,
+      "task_type_note": "Resolve valid Workspace Task Type before dispatch; blocked until resolved."
+    },
+    {
+      "id": "05-final-e2e",
+      "title": "Convergence et validation vocale",
+      "depends_on": [
+        "04-voice-settings"
+      ],
+      "task_type": null,
+      "task_type_note": "Resolve valid Workspace Task Type before dispatch; blocked until resolved."
+    }
+  ]
+}

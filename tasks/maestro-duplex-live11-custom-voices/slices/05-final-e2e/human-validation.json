@@ -1,0 +1,14 @@
+{
+  "checks": [
+    {
+      "id": "HV-05-01",
+      "title": "Écoute et choix de la voix originale française",
+      "procedure": "Après QA machine, écouter le profil sur dialogue court puis plusieurs minutes; vérifier naturel, stabilité, intonation et intelligibilité; accepter ou demander ajustement."
+    },
+    {
+      "id": "HV-05-02",
+      "title": "Conversation continue avec PA",
+      "procedure": "Interrompre, corriger, poser une question métier et changer de voix; confirmer que le PA reste Core et que la reprise est naturelle."
+    }
+  ]
+}

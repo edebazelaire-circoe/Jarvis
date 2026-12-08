@@ -1,0 +1,8 @@
+{
+  "slice_id": "02-reflex-symphonia-core",
+  "depends_on": [
+    "01-live11-adapter"
+  ],
+  "task_type": null,
+  "task_type_note": "Workspace Task Type not verified; resolve before dispatch."
+}
