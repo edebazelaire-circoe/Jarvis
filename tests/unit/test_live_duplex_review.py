@@ -402,11 +402,12 @@ async def test_delegation_without_request_text_never_submits_an_empty_turn(tmp_p
         await asyncio.wait_for(session.close(), 3)
         await asyncio.wait_for(reader, 1)
     rows = [row for row in read_jsonl_tail(journal.trace_path) if row["kind"] == "voice.live.delegation"]
-    assert [row["data"]["status"] for row in rows] == ["empty_request"]
-    assert rows[0]["data"]["offset_ms"] == 40
+    # `offered` (Slice 02 maestro-duplex : chaque délégation est datée dès sa réception), puis le refus du tour vide.
+    assert [row["data"]["status"] for row in rows] == ["offered", "empty_request"]
+    assert rows[1]["data"]["offset_ms"] == 40 and rows[1]["data"]["delegation_id"] == "item-c"
     # Le repli spéculatif trace `unavailable` sur ce même flux : la voie doit
     # rester lisible sans confondre les deux échecs.
-    assert rows[0]["data"]["path"] == "brain_turn"
+    assert rows[1]["data"]["path"] == "brain_turn"
 
 
 async def test_disabled_brain_orchestration_keeps_the_speculative_submission():

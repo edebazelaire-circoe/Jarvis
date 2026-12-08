@@ -1,9 +1,19 @@
-"""Bounded GPT-Live client delegation: real brain turn, or legacy speculation."""
+"""Bounded GPT-Live client delegation: real brain turn, or legacy speculation.
+
+Brain-turn path (`brain_orchestration=True`, the only one composed in Symphonia assistant mode): one provider
+delegation → exactly one `submit_brain_turn` on Core's `brain-turns` ingress, correlation
+`live:<conversation_id>:<delegation_id>` (Core deduplicates replays on it). Core's BrainOrchestrator hands the turn to
+its brain backend — the Symphonia PA in assistant mode — and the answer comes back as `brain.speech.requested`, spoken
+by the SpeechScheduler through `LiveFrontendSession.speak` (commentary append on the same delegation). When Core does
+not take the turn, GPT-Live is told so on that delegation (`UNAVAILABLE_NOTICE` / `UNCERTAIN_NOTICE`); nothing is
+simulated. Every step is traced in `voice.live.delegation` with its timing (`docs/symphonia-assistant-mode.md` § 5 bis).
+"""
 from __future__ import annotations
 
 import asyncio
 from collections import OrderedDict
 from dataclasses import dataclass
+import time
 
 from jarvis.domain.voice_events import VoiceDelegationRequested
 from jarvis.domain.voice_frontend import VoiceCorrelation, VoiceOperation, VoiceOperationStatus, VoiceTextUpdate
@@ -13,6 +23,37 @@ from jarvis.domain.voice_frontend import VoiceCorrelation, VoiceOperation, Voice
 # donc la queue de transcription arriver avant de lire la demande, sans jamais
 # filtrer sur cet offset.
 TRAILING_GRACE_S = .4
+
+#: Commentary appended on a delegation Core refused or could not receive (HTTP answer, connection refused): the
+#: request was certainly not handed to the assistant. French, as Maestro speaks it; under the 500-byte append bound.
+#: A fact only: the Maestro prompt tells GPT-Live to say it plainly and never answer in the assistant's place.
+UNAVAILABLE_NOTICE = "L'assistant personnel est indisponible pour le moment : la demande ne lui a pas été transmise."
+#: Same, when the submission outcome is unknown (timeout, connection lost after sending): say so, never guess.
+UNCERTAIN_NOTICE = ("La liaison avec l'assistant personnel a échoué pendant l'envoi : on ne sait pas si la demande "
+                    "lui est parvenue.")
+
+
+def delegation_correlation_id(conversation_id: str, delegation_id: str) -> str:
+    """The Core correlation of a delegated brain turn: deterministic, so a replay stays one turn."""
+
+    return f"live:{conversation_id}:{delegation_id}"
+
+
+def _submission_certainly_failed(failure: BaseException) -> bool:
+    """Core answered (any HTTP status) or the connection was refused: the turn was not taken."""
+
+    if getattr(failure, "status", None) is not None:
+        return True
+    return isinstance(failure, OSError) and not isinstance(failure, TimeoutError)
+
+
+@dataclass(slots=True)
+class _Timing:
+    delegation_id: str
+    offered_ns: int
+    result_ns: int | None = None
+    #: Phase whose first audible output is still awaited: `ack` after the delegation, `result` after the PA answer.
+    awaiting_audio: str | None = "ack"
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,7 +68,8 @@ class LiveDelegationController:
     """One nonblocking task per provider delegation; Core owns the work."""
 
     def __init__(self, session, *, max_pending: int = 4, poll_interval_s: float = .05,
-                 brain_orchestration: bool = True, trailing_grace_s: float = TRAILING_GRACE_S) -> None:
+                 brain_orchestration: bool = True, trailing_grace_s: float = TRAILING_GRACE_S,
+                 clock_ns=time.monotonic_ns) -> None:
         if (type(max_pending) is not int or not 1 <= max_pending <= 16
                 or poll_interval_s <= 0 or trailing_grace_s < 0):
             raise ValueError("invalid Live delegation bounds")
@@ -41,19 +83,60 @@ class LiveDelegationController:
         self._seen: OrderedDict[tuple[str, str], None] = OrderedDict()
         self._tasks: set[asyncio.Task] = set()
         self._closed = False
+        self._clock_ns = clock_ns
+        #: Timing per Core correlation of this session's delegations (bounded like `_seen`).
+        self._timings: OrderedDict[str, _Timing] = OrderedDict()
 
-    def _trace(self, status: str, *, job_id: str | None = None, offset_ms: int | None = None) -> None:
+    def _trace(self, status: str, *, job_id: str | None = None, offset_ms: int | None = None,
+               level: str = "info", **extra) -> None:
         journal = getattr(self.session, "journal", None)
         if journal is None:
             return
         try:
-            journal.emit("voice.live.delegation", "Live client delegation", data={
+            journal.emit("voice.live.delegation", "Live client delegation", level=level, data={
                 "status": status, "path": self._path, "job_id": job_id, "offset_ms": offset_ms,
                 "session_id": self.session.session_id,
-                "conversation_id": getattr(self.session, "conversation_id", None),
+                "conversation_id": getattr(self.session, "conversation_id", None), **extra,
             })
         except Exception:
             pass
+
+    def _elapsed_ms(self, since_ns: int) -> int:
+        return max(0, (self._clock_ns() - since_ns) // 1_000_000)
+
+    def _correlation(self, delegation_id: str) -> str:
+        return delegation_correlation_id(str(self.session.conversation_id), delegation_id)
+
+    def note_result(self, correlation_id: str | None, *, kind: str | None = None, scoped: bool = False) -> None:
+        """A Core speech for this correlation reaches the voice: the PA's answer (or its error) for that delegation.
+
+        Traced once per delegation (`pa_result`, with `pa_result_ms` since the delegation); later chunks of the same
+        turn are not re-timed. Speech of any other correlation (welcome, announcements) is not a delegation result.
+        """
+
+        timing = self._timings.get(correlation_id or "")
+        if timing is None or timing.result_ns is not None:
+            return
+        timing.result_ns = self._clock_ns()
+        timing.awaiting_audio = "result"
+        self._trace("pa_result", delegation_id=timing.delegation_id, correlation_id=correlation_id,
+                    pa_result_ms=(timing.result_ns - timing.offered_ns) // 1_000_000, speech_kind=kind,
+                    delegation_scoped=scoped)
+
+    def note_audio(self) -> None:
+        """First audible model output after a delegation (`ack`) or after its PA answer (`result`).
+
+        Inferred: GPT-Live gives no link between an audio chunk and a delegation, so the first audible chunk after
+        the event is attributed to it (`inferred: true`).
+        """
+
+        for correlation_id, timing in self._timings.items():
+            if timing.awaiting_audio is None:
+                continue
+            phase, timing.awaiting_audio = timing.awaiting_audio, None
+            start = timing.offered_ns if phase == "ack" else (timing.result_ns or timing.offered_ns)
+            self._trace("first_audio", delegation_id=timing.delegation_id, correlation_id=correlation_id,
+                        phase=phase, first_audio_ms=self._elapsed_ms(start), inferred=True)
 
     def offer(self, event) -> bool:
         if self._closed or not isinstance(event.payload, VoiceDelegationRequested):
@@ -63,12 +146,21 @@ class LiveDelegationController:
             return False
         key = (str(event.correlation.session_id), str(delegation))
         if key in self._seen:
+            # Same provider delegation seen again: still one Core turn (and Core would deduplicate the replay).
+            self._trace("duplicate", delegation_id=str(delegation), offset_ms=event.payload.offset_ms)
             return True
         if len(self._tasks) >= self.max_pending or len(self._seen) >= 128:
             self._trace("capacity")
             return False
         self._seen[key] = None
         trigger = _Trigger(*key, event.payload.context_revision, event.payload.offset_ms)
+        if self.brain_orchestration:
+            correlation_id = self._correlation(trigger.delegation_id)
+            self._timings[correlation_id] = _Timing(trigger.delegation_id, self._clock_ns())
+            while len(self._timings) > 128:
+                self._timings.popitem(last=False)
+            self._trace("offered", delegation_id=trigger.delegation_id, correlation_id=correlation_id,
+                        offset_ms=trigger.offset_ms)
         if self.brain_orchestration:
             # La demande accumulée doit survivre à la réponse réflexe du modèle,
             # qui arrive dans la même poignée de millisecondes.
@@ -113,9 +205,10 @@ class LiveDelegationController:
             if not text:
                 # Aucun tour vide ne part : mieux vaut perdre une délégation
                 # qu'inventer une demande que l'utilisateur n'a pas faite.
-                self._trace("empty_request", offset_ms=trigger.offset_ms)
+                self._trace("empty_request", offset_ms=trigger.offset_ms, delegation_id=trigger.delegation_id,
+                            level="warning")
                 return
-            correlation_id = f"live:{self.session.conversation_id}:{trigger.delegation_id}"
+            correlation_id = self._correlation(trigger.delegation_id)
             try:
                 await self.session.core.submit_brain_turn(
                     self.session.conversation_id, content=text, correlation_id=correlation_id,
@@ -126,14 +219,25 @@ class LiveDelegationController:
             except Exception as failure:
                 # 503 : Core s'arrête. La corrélation est déterministe, donc un
                 # rejeu du même identifiant de délégation resterait unique.
+                certain = _submission_certainly_failed(failure)
                 self._trace("core_stopping" if getattr(failure, "status", None) == 503 else "rejected",
-                            offset_ms=trigger.offset_ms)
+                            offset_ms=trigger.offset_ms, level="warning", delegation_id=trigger.delegation_id,
+                            correlation_id=correlation_id, http_status=getattr(failure, "status", None),
+                            code=getattr(failure, "code", None), exception_type=type(failure).__name__,
+                            certain=certain)
+                await self._tell_unavailable(trigger, UNAVAILABLE_NOTICE if certain else UNCERTAIN_NOTICE)
                 return
-            self._trace("brain_turn_submitted", offset_ms=trigger.offset_ms)
+            timing = self._timings.get(correlation_id)
+            self._trace("brain_turn_submitted", offset_ms=trigger.offset_ms, delegation_id=trigger.delegation_id,
+                        correlation_id=correlation_id, request_chars=len(text),
+                        submit_ms=self._elapsed_ms(timing.offered_ns) if timing is not None else None)
         except asyncio.CancelledError:
             raise
-        except Exception:
-            self._trace("submission_unknown", offset_ms=trigger.offset_ms)
+        except Exception as failure:
+            # Avant l'envoi (journal durable, lecture de la demande) : le tour n'est pas parti.
+            self._trace("submission_unknown", offset_ms=trigger.offset_ms, level="warning",
+                        delegation_id=trigger.delegation_id, exception_type=type(failure).__name__)
+            await self._tell_unavailable(trigger, UNAVAILABLE_NOTICE)
         finally:
             # Ce que l'utilisateur a dit pendant l'envoi reste pour la demande
             # suivante : seul le verrou tombe.
@@ -141,6 +245,20 @@ class LiveDelegationController:
                        or getattr(self.session, "reset_pending_request", None))
             if callable(release):
                 release()
+
+    async def _tell_unavailable(self, trigger: _Trigger, notice: str) -> None:
+        """Dire à GPT-Live, sur CETTE délégation, que le PA n'a pas reçu la demande : il le dit, rien n'est simulé."""
+
+        try:
+            acknowledged = await self._append("commentary", notice, trigger)
+        except asyncio.CancelledError:
+            raise
+        except Exception as failure:  # noqa: BLE001 - captured: traced here, the session goes on
+            self._trace("unavailable_notice_failed", level="warning", delegation_id=trigger.delegation_id,
+                        exception_type=type(failure).__name__)
+            return
+        self._trace("unavailable_notice_appended" if acknowledged else "unavailable_notice_unconfirmed",
+                    level="warning", delegation_id=trigger.delegation_id)
 
     async def _append(self, channel: str, text: str, trigger: _Trigger) -> bool:
         if self._stale(trigger):

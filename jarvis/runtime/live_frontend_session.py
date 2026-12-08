@@ -4,10 +4,11 @@ from __future__ import annotations
 import asyncio
 import base64
 from collections import OrderedDict, deque
+from dataclasses import replace
 import uuid
 
 from jarvis.adapters.openai_live_frontend import OpenAILiveFrontend, aiohttp_live_connector
-from jarvis.domain.live_prompt import LIVE_OPERATING_RULES
+from jarvis.domain.live_prompt import ASSISTANT_PROMPT_COMPATIBILITY
 from jarvis.domain.prompt_registry import PromptTarget
 from jarvis.domain.v2 import PlaybackCursor, ProtocolEnvelope, SpeechRequest
 from jarvis.domain.voice_architecture import DuplexVoiceConfig, VoiceModelRef
@@ -18,11 +19,12 @@ from jarvis.domain.voice_events import (
 )
 from jarvis.domain.voice_frontend import (
     FrontendState, VoiceAudioChunk, VoiceCorrelation, VoiceFrontendConfig,
-    VoiceOperation, VoiceOperationResult, VoiceOperationStatus, VoicePcmFormat, VoiceStopReason,
-    VoiceTextUpdate,
+    ProviderDelegationId, VoiceOperation, VoiceOperationResult, VoiceOperationStatus, VoicePcmFormat,
+    VoiceStopReason, VoiceTextUpdate,
 )
 from jarvis.runtime.conversation_context import selected_voice_context
-from jarvis.runtime.live_delegation import LiveDelegationController
+from jarvis.runtime.live_delegation import LiveDelegationController, delegation_correlation_id
+from jarvis.runtime.live_exchange_trace import LiveExchangeTrace
 from jarvis.runtime.live_primary_owner import DurableLiveSessionOwner
 from jarvis.runtime.voice_observations import VoiceObservationDispatcher
 from jarvis.v2_config import DEFAULT_LIVE_MODEL
@@ -129,6 +131,11 @@ class LiveFrontendSession:
         self.request_stale_gap_s = REQUEST_STALE_GAP_S
         self._brain_orchestration = brain_orchestration
         self._lifecycle_owner = lifecycle_owner
+        #: Délégations client créées par CE fournisseur (même borne que l'adaptateur) : seules celles-là peuvent porter
+        #: le `delegation_id` d'un append ; après une reconnexion, une réponse d'avant part en contexte de session.
+        self._session_delegations: OrderedDict[str, None] = OrderedDict()
+        self.exchanges = LiveExchangeTrace(lambda: self.journal, lambda: {
+            "session_id": str(self.session_id), "conversation_id": self.conversation_id})
         self.prompt_applications = [dict(prompt_evidence)] if isinstance(prompt_evidence, dict) else []
 
     @classmethod
@@ -137,11 +144,13 @@ class LiveFrontendSession:
                       connector=None, poll_interval_s: float = .05,
                       start_timeout_s: float = 15.0, ack_timeout_s: float = 15.0,
                       close_timeout_s: float = 5.0, queue_limit: int = 256,
-                      core=None, prompt_overrides=None, **_unused):
+                      core=None, prompt_overrides=None, assistant_mode: bool = False, **_unused):
         mode = architecture_config or DuplexVoiceConfig(VoiceModelRef("openai", DEFAULT_LIVE_MODEL))
         from jarvis.runtime.prompt_runtime import prompt_channel, prompt_evidence, resolve_prompt
+        # Mode assistant Symphonia : règles de Maestro (réflexes seulement, le PA seul Core), `live_prompt.py`.
+        compatibility = ASSISTANT_PROMPT_COMPATIBILITY if assistant_mode else "explicit"
         resolution = resolve_prompt(
-            PromptTarget("conversation", "duplex", "openai", mode.conversation_model.model_id, "explicit", "session"),
+            PromptTarget("conversation", "duplex", "openai", mode.conversation_model.model_id, compatibility, "session"),
             overrides=prompt_overrides,
             variables={"context": context},
         )
@@ -383,8 +392,33 @@ class LiveFrontendSession:
                                        source_correlation_id=request.correlation_id, backend_work_id=request.work_id)
         if self._dispatcher is not None:
             await self._dispatcher.register_speech(correlation, request.text)
-        await self._append_chunked("commentary", request.text, correlation)
+        delegation = self._delegation_of(request.correlation_id)
+        if self._delegations is not None:
+            self._delegations.note_result(request.correlation_id, kind=getattr(request.kind, "value", None),
+                                          scoped=delegation is not None)
+        self.exchanges.commentary()
+        # La réponse d'une délégation de CETTE séance part sur son `delegation_id` (contrat fournisseur : « include it
+        # unchanged in updates about this task ») ; l'accueil, les annonces du PA et une réponse d'avant une
+        # reconnexion partent en contexte de session (`null`), comme avant.
+        await self._append_chunked("commentary", request.text, correlation if delegation is None else
+                                   replace(correlation, provider_delegation_id=ProviderDelegationId(delegation)))
         return output_id or str(uuid.uuid4())
+
+    def _delegation_of(self, correlation_id: str | None) -> str | None:
+        """Le `delegation_id` d'une parole qui répond à une délégation de cette séance, sinon `None`."""
+
+        if not correlation_id or self.conversation_id is None:
+            return None
+        prefix = delegation_correlation_id(self.conversation_id, "")
+        if not correlation_id.startswith(prefix):
+            return None
+        delegation = correlation_id[len(prefix):]
+        return delegation if delegation in self._session_delegations else None
+
+    def note_delegation(self, delegation_id: str) -> None:
+        self._session_delegations[delegation_id] = None
+        while len(self._session_delegations) > 64:
+            self._session_delegations.popitem(last=False)
 
     async def _append_chunked(self, channel: str, text: str, correlation: VoiceCorrelation) -> None:
         """Append one bounded segment at a time; the first one keeps the old contract.
@@ -525,6 +559,7 @@ class LiveFrontendSession:
                 VoicePlaybackStatus.UNKNOWN, self._played_ms.get(key), confirmed_text=None), correlation)
 
     def _observe(self, event) -> None:
+        self._observe_exchange(event)
         if isinstance(event.payload, UserTranscriptDelta):
             self.input_observation_revision += 1
             self._continue_request(event.observation.monotonic_ns)
@@ -563,6 +598,27 @@ class LiveFrontendSession:
             self._dispatcher.observe(event)
         if isinstance(event.payload, VoiceDelegationRequested) and self._delegations is not None:
             self._delegations.offer(event)
+
+    def _observe_exchange(self, event) -> None:
+        """Q3 : nourrir la trace locale de l'échange (réflexe ou délégué) ; jamais une cause de panne."""
+
+        payload = event.payload
+        try:
+            if isinstance(payload, UserTranscriptDelta):
+                self.exchanges.user_delta(payload.delta)
+            elif isinstance(payload, AssistantTranscriptDelta):
+                self.exchanges.model_delta(payload.delta)
+            elif isinstance(payload, AssistantAudioChunk) and not is_silent_pcm16(payload.audio.pcm):
+                self.exchanges.model_audio()
+                if self._delegations is not None:
+                    self._delegations.note_audio()
+            elif isinstance(payload, VoiceDelegationRequested):
+                delegation = event.correlation.provider_delegation_id
+                if delegation is not None and event.correlation.session_id == self.session_id:
+                    self.note_delegation(str(delegation))
+                    self.exchanges.delegation(str(delegation))
+        except Exception:  # noqa: BLE001 - argued: evidence only, the provider reader must go on
+            pass
 
     def _legacy_events(self, event):
         payload, correlation = event.payload, event.correlation
@@ -660,6 +716,7 @@ class LiveFrontendSession:
             # Drain canonical lifecycle/failure evidence without playing audio.
             async for event in self.frontend.events():
                 self._observe(event)
+        self.exchanges.close("session_closed")
         if self._dispatcher is not None:
             await self._dispatcher.close()
         if self._lifecycle_owner is not None:
