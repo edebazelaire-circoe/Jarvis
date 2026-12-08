@@ -3073,7 +3073,7 @@ class ControlCenter:
             # Mode assistant Symphonia (`docs/symphonia-assistant-mode.md` § 8) : l'état de connexion au PA tel que Core
             # le publie (`{"mode": "local"}` en mode local ou Core injoignable), et ce que CE processus verrouille.
             "assistant": assistant,
-            "assistant_containment": assistant_containment.containment_payload(self.assistant),
+            "assistant_containment": assistant_containment.containment_payload(self.assistant, settings),
         })
 
     async def _interaction_mode_status(self, active: _ActiveBoardRead | None = None) -> dict[str, Any]:
@@ -4329,8 +4329,9 @@ class ControlCenter:
             "claude_permission_modes": list(PERMISSION_MODES),
             # Manifeste de capacités des agents de l'édition (Slice 04) : l'interface affiche le verrou, n'élargit rien.
             "agent_capabilities": edition_capabilities().to_payload(),
-            # Mode assistant Symphonia (§ 3) : la page verrouille le CLI du cerveau et l'architecture vocale.
-            "assistant_containment": assistant_containment.containment_payload(self.assistant),
+            # Mode assistant Symphonia (§ 3) : la page verrouille le CLI du cerveau et l'architecture vocale, et offre
+            # le seul choix de voix de ce mode (`voice_composition` : Duplex par défaut, `continuous_brain` en retour).
+            "assistant_containment": assistant_containment.containment_payload(self.assistant, settings),
         }
 
     async def get_settings(self, request: web.Request) -> web.Response:
@@ -5681,9 +5682,10 @@ class ControlCenter:
                      {"text": ""}),
                 ))
         elif isinstance(config, DuplexVoiceConfig):
+            from jarvis.domain.live_prompt import ASSISTANT_PROMPT_COMPATIBILITY
             targets.append(("Conversation Duplex / GPT-Live", PromptTarget(
                 "conversation", "duplex", "openai", config.conversation_model.model_id,
-                "explicit", "session",
+                ASSISTANT_PROMPT_COMPATIBILITY if composition.assistant_mode else "explicit", "session",
             ), {"context": {}}))
         else:
             conversation_model = config.reflex_model if isinstance(config, FrontBrainVoiceConfig) else config.conversation_model
@@ -5929,6 +5931,12 @@ class ControlCenter:
         try:
             self._validate_delegation_aliases(payload)
             self._apply_voice(current, payload)
+            # Composition vocale du mode assistant (D04 révisée, Q2) : écrite dans les deux modes, sans effet en mode
+            # local ; une valeur inconnue est refusée (`VoiceConfigError` → 400 codé), jamais corrigée.
+            if assistant_containment.ASSISTANT_VOICE_COMPOSITION_SETTING in payload:
+                current[assistant_containment.ASSISTANT_VOICE_COMPOSITION_SETTING] = (
+                    assistant_containment.parse_assistant_voice_composition(
+                        payload[assistant_containment.ASSISTANT_VOICE_COMPOSITION_SETTING]))
             # Champ plat, pendant de `voice_turn_mode` ; vide = revenir au défaut.
             if payload.get("voice_arch") is not None:
                 self._store_voice_arch(current, payload["voice_arch"])
