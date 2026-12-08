@@ -1056,6 +1056,9 @@ ${H} .bd-sr,${P} .bd-sr{position:absolute;width:1px;height:1px;padding:0;margin:
   ${H} .bd-wait::after,${P} .bd-wait::after{animation:none;width:100%;opacity:.6}
   ${P},${P} .bd-stage,${P} .bd-swap{animation:none}
   ${H} .bd-btn,${H} .bd-chev,${P} .bd-orb,${P} .bd-tools,${P} .bd-filter button{transition:none}
+  /* Chaque règle du panneau qui pose une \`transition\` a sa ligne ici (test_reduced_motion relève toute durée non nulle) :
+     retour, fermeture, actions, choix de type et de Board, grand champ du nom. */
+  ${P} .bd-back,${P} .bd-x,${P} .bd-act,${P} .bd-kindpick,${P} .bd-pick,${P} .bd-still,${P} .bd-newpick,${P} .bd-bigfield{transition:none}
   /* Même spécificité que la règle qui anime, sinon elle perdrait la cascade. */
   ${H} .bd-pres[${DOM.presenceAttribute}=listening] .bd-pres-dot{animation:none}
 }`;
