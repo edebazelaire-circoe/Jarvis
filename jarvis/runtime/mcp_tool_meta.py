@@ -793,3 +793,23 @@ def tool_annotations(server: str, name: str) -> Any:
     from mcp.types import ToolAnnotations
 
     return ToolAnnotations(**annotation_hints(server, name))
+
+
+def model_visible_description(description: str | None) -> str | None:
+    """La description d'un outil natif telle que Python >= 3.13 la compile, quel que soit l'interprète (contrat §5.3).
+
+    FastMCP prend la docstring de la fonction. Depuis Python 3.13, le compilateur retire l'indentation commune des
+    lignes qui suivent la première ; Python 3.11/3.12 (installations de développement, `requires-python >= 3.11`)
+    la gardent, et le modèle recevait alors plusieurs centaines d'octets d'espaces par serveur (~970 o sur la
+    surface déclarée), hors des budgets mesurés sous Windows (Python 3.14). Même algorithme que CPython 3.13
+    (`_PyCompile_CleanDoc`) : sans effet sur une docstring déjà nettoyée, donc rien ne change sous 3.13+.
+    """
+
+    if not description:
+        return description
+    lines = description.expandtabs().split("\n")
+    margins = [len(line) - len(line.lstrip(" ")) for line in lines[1:] if line.lstrip(" ")]
+    margin = min(margins, default=0)
+    cleaned = [lines[0].lstrip(" ")]
+    cleaned.extend(line[margin:] for line in lines[1:])  # une ligne blanche plus courte que la marge devient vide
+    return "\n".join(cleaned)
