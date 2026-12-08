@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import math
 import os
 import threading
 import time
@@ -46,11 +47,15 @@ from jarvis.protocol.client import CoreProtocolError, LocalCoreClient
 from jarvis.runtime.conversation_event_forwarder import PRODUCER_REALTIME_AUDIO, optional_id
 from jarvis.runtime.journal import RuntimeJournal
 from jarvis.runtime.output_admission import OutputAdmission, OutputAdmissionState
-from jarvis.runtime.turn_filters import EchoGuard, looks_like_request, noise_reason, without_leading_fillers, words
+from jarvis.runtime.turn_filters import (
+    SHORT_TURN_PLAYBACK_WINDOW_S, EchoGuard, is_stop_request, looks_like_request, mean_logprob, noise_reason,
+    short_turn_reason, without_leading_fillers, words,
+)
 
 if TYPE_CHECKING:
     from jarvis.audio.duplex import CaptureProcessor
     from jarvis.ports.speaker import OwnerStateSource
+    from jarvis.runtime.voice_evidence import VoiceEvidenceStore
 
 # Signal de la capture duplex : l'utilisateur parle par-dessus JARVIS. Même
 # valeur que `jarvis.audio.duplex.NEAR_END`, recopiée pour que ce module
@@ -439,6 +444,12 @@ class SoundDeviceRealtimeAudio:
         self.captured_bytes = 0
         self.sent_bytes = 0
         self.primed_bytes = 0
+        # Ce qui est parti (ou part) vers le fournisseur, les dernières
+        # secondes seulement, en mémoire : l'audio d'un tour envoyé au cerveau
+        # en est extrait pour la preuve locale (`voice_evidence`). Jamais
+        # écrit ailleurs, jamais transmis.
+        self._recent_input: deque[tuple[float, bytes]] = deque()
+        self._recent_input_bytes = 0
         self._last_capture_at: float | None = None
         self._last_near_end_at: float | None = None
         # (instant, trames proches cumulées) des derniers blocs, pour mesurer
@@ -815,6 +826,24 @@ class SoundDeviceRealtimeAudio:
             and not self._output_unavailable and not self.cleanup_pending
         )
 
+    #: Mémoire de l'entrée récente (preuve d'un tour envoyé) : au plus tant de secondes.
+    RECENT_INPUT_S = 40.0
+
+    def _remember_input(self, raw: bytes) -> None:
+        if not raw:
+            return
+        self._recent_input.append((time.monotonic(), bytes(raw)))
+        self._recent_input_bytes += len(raw)
+        limit = int(self.RECENT_INPUT_S * self.sample_rate) * 2
+        while self._recent_input and self._recent_input_bytes > limit:
+            self._recent_input_bytes -= len(self._recent_input.popleft()[1])
+
+    def recent_input(self, since: float, until: float | None = None) -> bytes:
+        """L'entrée (PCM 16 bits mono, `sample_rate`) reçue entre deux instants `time.monotonic()`."""
+
+        return b"".join(block for at, block in self._recent_input
+                        if at >= since and (until is None or at <= until))
+
     def _put_input(self, raw: bytes, *, replay: bool = False) -> bool:
         """Mettre un bloc capté en file d'envoi ; rend True si un rejeu a été perdu.
 
@@ -824,6 +853,8 @@ class SoundDeviceRealtimeAudio:
         vaut perdre la fin d'une phrase que son début (tâche 06).
         """
 
+        if raw is not None:
+            self._remember_input(raw)
         if self._queue.full():
             if self._queued_replay and self._queued_replay[0] and not replay:
                 return False
@@ -1556,6 +1587,7 @@ class RealtimeConversationBridge:
         barge_in_min_margin_db: float = BARGE_IN_MIN_MARGIN_DB,
         clock: Callable[[], float] | None = None,
         barge_in_authority: BargeInAuthority = BargeInAuthority.ACOUSTIC,
+        evidence_store: "VoiceEvidenceStore | None" = None,
         owner_source: "OwnerStateSource | None" = None,
         on_authorization_refused: Callable[[str, str], object] | None = None,
         conversation_events: ConversationEventRecorder | None = None,
@@ -1721,6 +1753,24 @@ class RealtimeConversationBridge:
         # Une voix est captée depuis la dernière transcription finale : la
         # phrase en cours n'est pas encore jugée (`user_voice_holds_session`).
         self._voice_segment_open = False
+        # Voix confirmée par la capture locale (signal `user_voice` : au moins
+        # 350 ms de trames proches en 0,5 s, au-dessus de l'écho prédit) depuis
+        # la dernière transcription finale : première et dernière occurrence.
+        # C'est la preuve que le segment en cours vient d'une vraie voix dans
+        # la pièce, pas de l'écho de JARVIS ni d'une hallucination sur silence.
+        self._segment_local_voice: tuple[float, float] | None = None
+        self._closing_segment_local_voice: tuple[float, float] | None = None
+        # Voix locale mesurée du segment que le transcript en cours clôt (ms de
+        # trames proches), `None` sans capture duplex (pas de mesure).
+        self._closing_segment_voice_ms: float | None = None
+        self._segment_counters: tuple[int, int] | None = None
+        # Bornes du segment en `time.monotonic()` (l'horloge de la mémoire
+        # d'entrée de l'audio), pour en extraire le WAV de preuve.
+        self._segment_mono: tuple[float, float | None] | None = None
+        self._closing_segment_mono: tuple[float, float | None] | None = None
+        # Preuve du tour en cours d'envoi, écrite une fois Core l'a accepté.
+        self._turn_evidence: dict[str, object] | None = None
+        self.evidence_store = evidence_store
         self._echo = EchoGuard(clock=self._clock)
         self._recent_reflexes: deque[str] = deque(maxlen=4)
         self._user_speaking = False
@@ -2759,6 +2809,7 @@ class RealtimeConversationBridge:
         self._last_submit_context_delivered = presentation_context is not None
         self._admit_canonical_transcript(provider_item_id, source_correlation_id=correlation_id)
         self._last_correlation_id = correlation_id
+        self._record_turn_evidence(correlation_id=correlation_id, text=text, addressing=addressing.value)
         # Core a pris le tour : à partir d'ici et jusqu'à la parole de ce
         # tour-là, JARVIS tient la main sans un mot. C'est la fenêtre pendant
         # laquelle l'interruption n'existait pas (19/09/2026).
@@ -3282,7 +3333,7 @@ class RealtimeConversationBridge:
                     if kind == "near_end":
                         await self._on_near_end()
                     elif kind == "user_voice":
-                        await self._note_user_voice()
+                        await self._note_user_voice(local=True)
                     elif kind == "user_voice_check":
                         await self._check_user_voice()
                     elif kind == "barge_timeout":
@@ -4315,11 +4366,106 @@ class RealtimeConversationBridge:
 
         if self.engagement_window_s <= 0:
             return True
+        if self.continuous and self._output_live():
+            # JARVIS / Maestro parle : le minuteur est suspendu, et la fin de
+            # sa parole le remet à zéro (`realtime.response_done`). Une réponse
+            # arrivée après un long calcul rend donc l'écoute active, au lieu
+            # de laisser la personne redire « Maestro » (cartes du 7 décembre
+            # 2026). Ce qui est capté pendant ce temps passe toujours les
+            # filtres d'écho et de bruit avant tout adressage.
+            return True
         now = self._clock()
         if now - self._last_engaged <= self.engagement_window_s:
             return True
         voice = self._voice_engaged_at
         return voice is not None and voice >= self._last_engaged and now - voice <= self.engagement_window_s
+
+    def _measure_segment_voice_ms(self) -> float | None:
+        """Millisecondes de voix locale du segment qui se clôt, ou None (pas de capture duplex : pas de mesure).
+
+        Zéro sans voix confirmée (`user_voice`) pendant le segment ; sinon les
+        trames proches comptées par le détecteur depuis le segment précédent,
+        ou, sans compteurs, la durée confirmée estimée. Solo Owner : None (le
+        segment a déjà passé la porte du propriétaire, `_segment_from_owner`).
+        """
+
+        if not getattr(self.audio, "has_echo_guard", False) or self.barge_in_authority is BargeInAuthority.OWNER:
+            return None
+        span = self._segment_local_voice
+        if span is None:
+            return 0.0
+        counters, before = self._frame_counters(), self._segment_counters
+        if counters is not None and before is not None:
+            return float(max(0, counters[1] - before[1]) * NEAR_END_FRAME_MS)
+        return round((span[1] - span[0]) * 1000.0 + SoundDeviceRealtimeAudio.USER_VOICE_MIN_FRAMES * NEAR_END_FRAME_MS, 1)
+
+    def _short_turn_near_playback(self, near_playback: bool) -> bool:
+        """Pendant la parole de JARVIS, ou moins de `SHORT_TURN_PLAYBACK_WINDOW_S` après (segments courts)."""
+
+        return (near_playback or self._output_live()
+                or self._clock() - self._last_playback_end < SHORT_TURN_PLAYBACK_WINDOW_S)
+
+    def _record_turn_evidence(self, *, correlation_id: str | None, text: str, addressing: str) -> None:
+        """Trace `voice.turn_evidence` et WAV local d'un tour que Core vient d'accepter (`voice_evidence`)."""
+
+        evidence, self._turn_evidence = self._turn_evidence, None
+        if evidence is None:
+            return
+        wav = None
+        store = self.evidence_store
+        recent = getattr(self.audio, "recent_input", None)
+        bounds = evidence.pop("_mono", None)
+        if store is not None and callable(recent) and isinstance(bounds, tuple):
+            start, stop = bounds
+            try:
+                path = store.write(recent(start - 0.6, None if stop is None else stop + 0.3),
+                                   correlation_id=correlation_id)
+            except Exception:  # noqa: BLE001 - la preuve ne coûte jamais le tour
+                path = None
+            wav = path.name if path is not None else None
+        self._trace("voice.turn_evidence", "Tour vocal envoyé au cerveau : preuves de la voix", data={
+            "conversation_id": self.conversation_id, "correlation_id": correlation_id,
+            "text": text[:300], "addressing": addressing, "wav": wav, **evidence})
+
+    def _transcript_barge_in_evidence(self, text: str, *, near_playback: bool) -> str | None:
+        """Ce transcript doit-il couper la parole en cours ? La preuve (`address_name`, `local_voice`), ou None.
+
+        Appelé après les filtres de bruit et d'écho (`noise_reason`,
+        `EchoGuard`) : ce qui arrive ici n'est déjà ni une formule
+        d'hallucination ni une phrase que JARVIS est en train de dire. Il faut
+        en plus, pour couper :
+
+        - que JARVIS parle encore ici (rien à couper sinon) et que le segment
+          ait commencé pendant sa parole ou juste après (`near_playback`) ;
+        - la salle ouverte (`ACOUSTIC`) sur la voie cerveau : Solo Owner garde
+          son autorité propre, la conversation directe la sienne ;
+        - une preuve que c'est une personne : le nom de l'assistant prononcé
+          (« Maestro, attends »), ou une voix confirmée par la capture locale
+          pendant ce segment (`user_voice` : voix proche soutenue au-dessus de
+          l'écho prédit). Sans capture duplex il n'y a pas de cette preuve-là,
+          et la coupure acoustique d'avant (`speech_started`) fait foi seule.
+        """
+
+        if (not self.continuous or self.direct_conversation or not near_playback or not text
+                or self.barge_in_authority is not BargeInAuthority.ACOUSTIC or not self._output_live()):
+            return None
+        if mentions_address_name(text):
+            return "address_name"
+        if getattr(self.audio, "has_echo_guard", False) and self._closing_segment_local_voice is not None:
+            return "local_voice"
+        return None
+
+    @property
+    def engaged(self) -> bool:
+        """La personne est écoutée sans redire le nom de l'assistant (lu par le runtime pour l'orbe)."""
+
+        return self._engaged()
+
+    @property
+    def output_live(self) -> bool:
+        """JARVIS parle ici (lecture en cours ou audio reçu pas encore joué) : le minuteur de veille est suspendu."""
+
+        return self._output_live()
 
     @property
     def user_voice_holds_session(self) -> bool:
@@ -4401,12 +4547,28 @@ class RealtimeConversationBridge:
             return True
         return self._local_speech and self._owner_state_value() == OwnerState.OWNER_CONFIRMED.value
 
-    async def _note_user_voice(self) -> None:
-        """La voix de l'utilisateur est captée : l'orbe passe au vert, aussitôt."""
+    async def _note_user_voice(self, *, local: bool = False) -> None:
+        """La voix de l'utilisateur est captée : l'orbe passe au vert, aussitôt.
+
+        `local` : la preuve vient de la capture duplex (voix proche soutenue,
+        au-dessus de l'écho prédit), pas du VAD ou de la transcription du
+        fournisseur. Elle seule date la voix du segment en cours.
+        """
 
         self._user_voice_at = self._clock()
         self._voice_segment_open = True
-        if self._engaged() and self._user_voice_at - self._last_engaged <= self.VOICE_ENGAGEMENT_MAX_S:
+        if local:
+            first = self._segment_local_voice[0] if self._segment_local_voice is not None else self._user_voice_at
+            self._segment_local_voice = (first, self._user_voice_at)
+        # Phrases fantômes (7 décembre 2026) : seule une vraie voix prolonge la
+        # conversation — confirmée par la capture locale (ou le propriétaire
+        # en Solo Owner) ; le VAD ou la transcription du fournisseur seuls
+        # répondent aussi au bruit et à l'écho. Sans capture duplex, pas de
+        # preuve locale possible : le fournisseur fait foi, comme avant.
+        real_voice = (local or not getattr(self.audio, "has_echo_guard", False)
+                      or (self.barge_in_authority is BargeInAuthority.OWNER and self._local_speech))
+        if (real_voice and self._engaged()
+                and self._user_voice_at - self._last_engaged <= self.VOICE_ENGAGEMENT_MAX_S):
             # Parler à JARVIS, c'est être en conversation avec lui : la fenêtre
             # d'engagement court depuis le dernier mot, pas depuis le dernier
             # tour adressé. Sans ce réarmement, une explication de plus de
@@ -4643,6 +4805,7 @@ class RealtimeConversationBridge:
             # ouvre un tour, le délai jusqu'au premier son rendu est le
             # même chiffre pour l'utilisateur.
             self._open_speech_segment()
+            self._segment_mono = (time.monotonic(), None)
             near_playback = (
                 self._output_live()
                 or bool(getattr(self.audio, "far_end_recent", False))
@@ -4726,6 +4889,8 @@ class RealtimeConversationBridge:
                     data={"conversation_id": self.conversation_id},
                 )
         elif event.message_type == "realtime.speech_stopped":
+            if self._segment_mono is not None and self._segment_mono[1] is None:
+                self._segment_mono = (self._segment_mono[0], time.monotonic())
             if self.continuous:
                 await self._note_user_speech(False)
             if self._barge_confirming:
@@ -4875,6 +5040,13 @@ class RealtimeConversationBridge:
 
     async def _handle_transcript(self, event: ProtocolEnvelope) -> bool:
         self._voice_segment_open = False
+        # La preuve locale appartient au segment que ce transcript clôt ; le
+        # suivant repart de zéro.
+        self._turn_evidence = None
+        self._closing_segment_voice_ms = self._measure_segment_voice_ms()
+        self._closing_segment_local_voice, self._segment_local_voice = self._segment_local_voice, None
+        self._segment_counters = self._frame_counters()
+        self._closing_segment_mono, self._segment_mono = self._segment_mono, None
         try:
             return await self._handle_admitted_transcript(event)
         finally:
@@ -5159,6 +5331,63 @@ class RealtimeConversationBridge:
                 await self._call(self.on_ambient)
                 await self._rest_surface()
                 return False
+        logprob = mean_logprob(event.payload.get("logprobs"))
+        voice_ms = self._closing_segment_voice_ms
+        since_playback = self._clock() - self._last_playback_end
+        since_playback_ms = round(since_playback * 1000) if math.isfinite(since_playback) else None
+        if self.continuous and text and not self.direct_conversation:
+            short = short_turn_reason(text, near_playback=self._short_turn_near_playback(near_playback),
+                                      mean_logprob=logprob, local_voice_ms=voice_ms)
+            if short is not None:
+                # Phrase fantôme possible : un ou deux mots sans preuve d'une
+                # vraie voix loin de la lecture ne partent jamais au cerveau —
+                # un « OK. » d'écho ou de bruit pourrait valider une action à
+                # la place de la personne (carte urgente du 7 décembre 2026).
+                # Exception : un ordre d'arrêt dit par-dessus JARVIS avec une
+                # vraie voix coupe sa parole (c'est tout son sens), sans tour.
+                stopped = (short == "short_near_playback" and is_stop_request(text) and self._output_live()
+                           and self.barge_in_authority is BargeInAuthority.ACOUSTIC
+                           and voice_ms is not None and voice_ms > 0)
+                if stopped:
+                    self._trace("voice.barge_in_by_transcript",
+                                "Ordre d'arrêt dit pendant la parole de JARVIS : lecture coupée",
+                                data={"conversation_id": self.conversation_id, "code": "barge_in_by_transcript",
+                                      "evidence": "stop_word", "chars": len(text)})
+                    await self._barge_in()
+                self._latency.forget(LATENCY_BRAIN_TURN_ACCEPTED, self.conversation_id)
+                self._trace("voice.transcript_dropped", _DROPPED_TRANSCRIPT_MESSAGE, data={
+                    "conversation_id": self.conversation_id, "reason": short, "code": f"transcript_{short}",
+                    "chars": len(text), "near_playback": near_playback, "since_playback_ms": since_playback_ms,
+                    "voice_ms": voice_ms, "mean_logprob": None if logprob is None else round(logprob, 3)})
+                await self._decide_floor("noise")
+                await self._call(self.on_ambient)
+                await self._rest_surface()
+                return False
+        raw_logprobs = event.payload.get("logprobs")
+        self._turn_evidence = {
+            "item_id": item_id, "near_playback": near_playback, "since_playback_ms": since_playback_ms,
+            "voice_ms": voice_ms, "mean_logprob": None if logprob is None else round(logprob, 3),
+            "logprobs": list(raw_logprobs)[:64] if isinstance(raw_logprobs, list) and raw_logprobs else None,
+            "_mono": self._closing_segment_mono,
+        }
+        cut_by = self._transcript_barge_in_evidence(text, near_playback=near_playback)
+        if cut_by is not None:
+            # La personne a parlé par-dessus JARVIS et la preuve acoustique n'a
+            # pas coupé (ou pas encore) : sa phrase, transcrite, passée par les
+            # filtres d'écho et de bruit, et portée par une vraie voix locale ou
+            # par le nom de l'assistant, coupe la lecture ici, avant de partir
+            # au cerveau comme un tour normal. Le reste de la réponse coupée est
+            # abandonné (`SpeechScheduler.note_interruption` bloque sa chaîne) ;
+            # rien ne reprend tout seul (carte du 7 décembre 2026).
+            self._trace(
+                "voice.barge_in_by_transcript",
+                "Phrase de la personne captée pendant la parole de JARVIS : lecture coupée",
+                data={"conversation_id": self.conversation_id,
+                      "session_id": str(getattr(self.session, "session_id", "")) or None,
+                      "code": "barge_in_by_transcript", "evidence": cut_by, "chars": len(text)},
+            )
+            await self._barge_in()
+            decision = self.classifier.classify(text, active=True, engaged=self._engaged())
         if self.continuous and not self.direct_conversation and decision is AddressingDecision.UNCERTAIN:
             # Décision 44 : décider qu'une demande n'en est pas une
             # est une décision d'intention, et l'intention

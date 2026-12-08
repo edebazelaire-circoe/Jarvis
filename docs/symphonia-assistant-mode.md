@@ -311,7 +311,7 @@ de Symphonia (même PA, même fil).
 | Capacité sondée par Core | Backend Symphonia V1 | Conséquence |
 | --- | --- | --- |
 | `board_host` (`v2_app.py`) | **absente** | pas de cerveaux de Board côté agent local ; Core garde ses Boards |
-| `next_notices` | **absente** | pas de relais spontanés (fin de sous-agent local) ; les messages autonomes du PA restent dans Symphonia en V1 |
+| `next_notices` | **fournie** (annonces du PA, § 7 bis) | les annonces que le long-poll remet sont dites par la voie des relais de Core (`announce_notice`) |
 | `attach_diagnostics` | fournie | journal de Core |
 | `attach_core_tools` (Slice 04, sondée après `attach_diagnostics`) | fournie | le `CoreToolRouter` de Core : manifeste et exécuteur des capacités locales (§ 10) |
 | `observe_interaction_mode` | **absente** | le mode d'interaction n'est pas transmis au PA en V1 |
@@ -321,10 +321,36 @@ de Symphonia (même PA, même fil).
 
 **[construit]** La Slice 02 prouve que Core démarre et sert sans les capacités absentes
 (`test_a_real_core_serves_a_text_turn_through_the_pa_without_the_local_capabilities` : vrai `JarvisCoreApplication`,
-`board_host` et la boucle des relais absents, tour écrit par la vraie route `brain-turns`). Aucun changement de Core
+`board_host` absent — la boucle des relais existe depuis les annonces du § 7 bis —, tour écrit par la vraie route `brain-turns`). Aucun changement de Core
 n'a été nécessaire : chaque capacité était déjà sondée par `getattr`. Deux capacités propres au mode assistant
 s'ajoutent, sondées de même par le composition root (`_run_core_v2`) : `start_connection()` (après `core.start()`) et
 `assistant_status()` (lu par `/v1/health`).
+
+## 7 bis. Annonces du PA : ce qu'il dit sans qu'on le lui demande — [construit] (tâche maestro-barge-in-and-sleep-timer)
+
+Le PA confie une action longue à un sous-agent, répond tout de suite, puis, la mission rendue, Symphonia le réveille et
+son compte rendu arrive par le long-poll que Core tient déjà : clé optionnelle `announcements` de
+`GET …/actions?wait=` (contrat Symphonia `docs/concepts/maestro-interface.md` § 6.5 ; fixture copiée à l'octet
+`tests/fixtures/symphonia_assistant/actions_poll_response_announcement.json`, épinglée par l'aller-retour de
+`test_symphonia_assistant_contract.py`). Protocole 1 inchangé : sans annonce la clé est absente.
+
+| Étape | Où | Règle |
+| --- | --- | --- |
+| Lecture | `ActionsPoll.from_payload` (`Announcement`, objet fermé) | clé absente tolérée ; une annonce hors forme est écartée **seule** (`announcement.rejected`), jamais le long-poll ni la connexion ; un `kind` inconnu se dit comme `delegated_mission_report` |
+| Dédoublonnage | `SymphoniaConnection._receive_announcements` | par `announcement_id` (256 derniers) : une remise répétée n'est pas redite (`announcement.duplicate`) |
+| Attente d'un tour | `SymphoniaPersonalAssistantBrainBackend.next_notices` | tant qu'un tour de la personne est en vol chez le PA (`run_turn`), l'annonce attend (`announcement.held`), puis passe juste après sa réponse |
+| Parole | boucle des relais de Core (`v2_app._brain_notice_loop` → `BrainService.announce_notice`) | une parole `result` du cerveau, la même voie qu'une réponse de tour : l'ordonnanceur de la Voix ne parle pas par-dessus la personne, la garde et la dit dès qu'elle se tait ; la voix de la personne la coupe comme une réponse (le reste est abandonné) ; un tour écrit au Chat reste muet (porte `text_channel`) |
+| Voix au repos | `CompletionWatcher` (`is_task_completion_speech`) | une annonce rouvre la séance comme une fin de tâche (`activate(trigger="completion")`) ; sa parole remet Maestro en écoute active, minuteur de veille réarmé à la fin ([voice-lifecycle.md](voice-lifecycle.md)) |
+| Jamais un tour | — | rien n'est renvoyé au PA (le tour Core n'envoie que `turn.text` ; une parole non dite remise au cerveau ne part pas en V1), rien n'est compté comme les mots de la personne |
+
+Journal (`core.brain.symphonia.announcement.*`, jamais le texte) : `received` (`announcement_id`, `kind`, `turn_id`,
+`chars`, `unknown_kind`), `duplicate`, `rejected` (`count`), `held`, `relayed` ; puis la ligne de Core
+`core.brain.notice_relayed` (ou `notice_dropped` avec sa raison, p. ex. `no_current_source` si aucun tour n'a encore
+eu lieu depuis le démarrage de Core). Une réponse de poll perdue perd la parole, jamais la ligne de conversation
+(Symphonia la garde). Tests : `test_symphonia_brain_backend.py` (`…announcement…` : relais unique, doublon, genre
+inconnu, sans clé, attente du tour en vol, vrai Core qui publie une parole `result` qui réveille la voix, gardée tant
+que la personne parle puis dite une fois, aucun tour envoyé), `test_symphonia_assistant_contract.py`. **Non vérifié
+ici** : l'audio réel (poste sans micro ni haut-parleur).
 
 ## 8. Où l'état se lit
 
@@ -641,8 +667,14 @@ fois à sa boucle (`request_open("reopen")`, sans attendre le fournisseur dans l
 **10 s** (`voice_wake_expired`, journalisé). Un Voice d'avant cette Slice ignore le champ : la demande expire et le
 dit.
 
-**Inchangé** : la mise en veille après `active_timeout_s` d'inactivité ; le Chat verrouillé pendant que la Voix est
-active (« Passer au chat »).
+**Mise en veille (cartes du 7 décembre 2026)** : un seul minuteur, le réglage « Mise en veille après inactivité »
+(`active_timeout_s`), **5 minutes par défaut** en mode assistant (`assistant_containment.maestro_sleep_timeout` ; un 90
+enregistré est le défaut local recopié par le Control Center, lu comme 300 s). Il ferme la séance et borne la fenêtre
+où la personne n'a pas à redire « Maestro » ; il court depuis le dernier mot (de la personne ou de Maestro), est
+suspendu pendant que Maestro parle et repart à la fin de sa parole ; la veille se voit (boule grise `sleep`, jamais le
+bleu de l'écoute). La voix de la personne coupe Maestro, y compris quand seule sa phrase transcrite le prouve. Détail :
+[voice-lifecycle.md](voice-lifecycle.md) § *Maestro: one sleep timer from the last word* et § *Cutting Maestro off*.
+**Inchangé** : le Chat verrouillé pendant que la Voix est active (« Passer au chat »).
 
 **Preuve** : `tests/unit/test_assistant_opening.py` — la chaîne entière en mémoire (faux Symphonia → vrai backend →
 vrai Core avec sa garde → vrai client → vrai `PersistentVoiceRuntime` `continuous_brain` et son ordonnanceur, seuls la

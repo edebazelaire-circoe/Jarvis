@@ -40,6 +40,7 @@ CLOSED_ROUND_TRIPS = [
     ("session_register_response.json", sa.RegistrationResponse),
     ("actions_poll_response_empty.json", sa.ActionsPoll),
     ("actions_poll_response.json", sa.ActionsPoll),
+    ("actions_poll_response_announcement.json", sa.ActionsPoll),
     ("action_result_ok.json", sa.ActionResult),
     ("action_result_denied.json", sa.ActionResult),
     ("turn_dispatch_request.json", sa.TurnDispatch),
@@ -114,6 +115,24 @@ def test_server_responses_tolerate_added_keys() -> None:
     poll = load("actions_poll_response.json")
     poll["actions"][0]["future"] = 4
     assert sa.ActionsPoll.from_payload(poll).actions[0].capability == "calendar_list"
+
+
+def test_announcements_are_optional_tolerant_and_rejected_one_by_one() -> None:
+    """§ 6.5 : clé absente sans annonce (jamais `[]`), genre inconnu gardé, annonce hors forme écartée seule."""
+
+    empty = sa.ActionsPoll.from_payload(load("actions_poll_response.json"))
+    assert empty.announcements == () and "announcements" not in empty.to_payload()
+    poll = load("actions_poll_response_announcement.json")
+    [item] = sa.ActionsPoll.from_payload(poll).announcements
+    assert item.kind == sa.ANNOUNCEMENT_KIND_MISSION_REPORT and item.content.startswith("C'est bon")
+    future = copy.deepcopy(poll)
+    future["announcements"][0]["kind"] = "future_kind"
+    assert sa.ActionsPoll.from_payload(future).announcements[0].kind == "future_kind"
+    broken = copy.deepcopy(poll)
+    broken["announcements"].insert(0, {**poll["announcements"][0], "announcement_id": "nope", "extra": 1})
+    parsed = sa.ActionsPoll.from_payload(broken)
+    assert [a.announcement_id for a in parsed.announcements] == [poll["announcements"][0]["announcement_id"]]
+    assert parsed.rejected_announcements == 1
 
 
 def test_action_request_deadline_is_honoured() -> None:

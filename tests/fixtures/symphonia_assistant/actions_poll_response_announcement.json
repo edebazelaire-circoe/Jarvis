@@ -1,0 +1,17 @@
+{
+  "ok": true,
+  "session_id": "mae_4b1f0c9e2d7a4e8b9c3f5a6d7e8f9a0b",
+  "state": "live",
+  "lease_expires_at": "2026-12-07T18:01:25Z",
+  "actions": [],
+  "announcements": [
+    {
+      "announcement_id": "mann_5c2e9a0b1d3f4e6a8b7c9d0e1f2a3b4c",
+      "kind": "delegated_mission_report",
+      "content": "C'est bon, le Chief me confirme que la tâche est créée sur le tableau.",
+      "created_at": "2026-12-07T18:00:31.412Z",
+      "turn_id": "7f3a9c2e5b1d4f6a8e0c2b4d6f8a0c1e",
+      "agent_run_id": "assistant-7f3a9c2e5b1d4f6a8e0c2b4d6f8a0c1e"
+    }
+  ]
+}

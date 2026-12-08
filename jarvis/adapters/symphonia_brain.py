@@ -31,6 +31,7 @@ Secrets : le jeton d'un lien, le cookie et le texte d'un tour n'entrent dans auc
 from __future__ import annotations
 
 import asyncio
+from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -51,6 +52,7 @@ import jarvis
 from jarvis.adapters.control_center_brain import public_answer_kind
 from jarvis.adapters.symphonia_capabilities import BarehandsControl, CoreTools, LocalCapabilityExecutor
 from jarvis.domain.symphonia_assistant import (
+    ANNOUNCEMENT_KIND_MISSION_REPORT,
     CLIENT_NAME,
     CREDENTIAL_CHECK_S,
     DEFAULT_LEASE_S,
@@ -74,6 +76,7 @@ from jarvis.domain.symphonia_assistant import (
     ActionResult,
     ActionStatus,
     ActionsPoll,
+    Announcement,
     AssistantConnectionStatus,
     AssistantIdentity,
     AssistantMode,
@@ -308,6 +311,10 @@ class SymphoniaConnection:
         self._identity_dirty = False
         #: Une tâche par action en cours (jamais dans la tâche du long-poll) ; annulées à la déconnexion.
         self._action_tasks: set[asyncio.Task[None]] = set()
+        #: Annonces du PA remises par le long-poll (§ 6.5), pas encore confiées à Core (`next_announcement`).
+        self._announcements: asyncio.Queue[Announcement] = asyncio.Queue()
+        #: `announcement_id` déjà reçus (borné) : une annonce n'est jamais dite deux fois, même remise deux fois.
+        self._seen_announcements: OrderedDict[str, None] = OrderedDict()
         self.identity = ClientIdentity(CLIENT_NAME, _client_version(), INSTANCE_PREFIX + secrets.token_hex(8),
                                        _client_platform())
         self._diagnostics: Any = _NullSink()
@@ -762,8 +769,51 @@ class SymphoniaConnection:
             raise SymphoniaCallError.from_wire("poll", exc, 200) from None
         for action in poll.actions:
             self._start_action(session, action)
-        if not poll.actions and loop.time() - started < self._timings.min_poll_interval_s:
+        self._receive_announcements(poll)
+        if not poll.actions and not poll.announcements and loop.time() - started < self._timings.min_poll_interval_s:
             self._hold(self._timings.min_poll_interval_s)
+
+    # -- annonces du PA (contrat Symphonia § 6.5) --------------------------------------------------------------
+
+    #: Mémoire des `announcement_id` reçus (le serveur en garde au plus 20 par session).
+    SEEN_ANNOUNCEMENTS_MAX = 256
+
+    def _receive_announcements(self, poll: ActionsPoll) -> None:
+        """Ranger chaque annonce neuve pour Core ; ignorer (en le disant) un doublon ou une annonce hors forme.
+
+        Le texte n'entre jamais au journal (secrets, § 11) : seulement l'identifiant, le genre et la longueur.
+        """
+
+        if poll.rejected_announcements:
+            self._emit("announcement.rejected", "annonce du PA hors forme : écartée, rien n'est dit", level="warning",
+                       data={"count": poll.rejected_announcements})
+        for item in poll.announcements:
+            data = {"announcement_id": item.announcement_id, "kind": item.kind, "turn_id": item.turn_id,
+                    "chars": len(item.content)}
+            if item.announcement_id in self._seen_announcements:
+                self._emit("announcement.duplicate", "annonce du PA déjà reçue : pas redite", data=data)
+                continue
+            self._seen_announcements[item.announcement_id] = None
+            while len(self._seen_announcements) > self.SEEN_ANNOUNCEMENTS_MAX:
+                self._seen_announcements.popitem(last=False)
+            if item.kind != ANNOUNCEMENT_KIND_MISSION_REPORT:
+                # Contrat § 6.5 : un genre inconnu se dit de la même façon.
+                data["unknown_kind"] = True
+            self._emit("announcement.received", "annonce du PA reçue : elle sera dite", data=data)
+            self._announcements.put_nowait(item)
+
+    async def next_announcement(self) -> Announcement:
+        """Attendre la prochaine annonce reçue (lue par `SymphoniaPersonalAssistantBrainBackend.next_notices`)."""
+
+        return await self._announcements.get()
+
+    def pending_announcements(self) -> list[Announcement]:
+        """Les annonces déjà reçues et pas encore prises, sans attendre."""
+
+        items: list[Announcement] = []
+        while not self._announcements.empty():
+            items.append(self._announcements.get_nowait())
+        return items
 
     # -- actions du PA (§ 10 ; contrat Symphonia § 8) ---------------------------------------------------------
 
@@ -931,9 +981,11 @@ class _TurnFailed(Exception):
 class SymphoniaPersonalAssistantBrainBackend:
     """`BrainBackend` qui confie le tour au PA de la personne dans Symphonia (§ 5).
 
-    Capacités optionnelles de Core (§ 7) : fournit `attach_diagnostics`, `base_url`, `close`, et celles du mode
-    assistant (`start_connection`, `assistant_status`, `attach_core_tools` — § 10) ; n'a ni `board_host`, ni
-    `next_notices`, ni `observe_interaction_mode`, ni `run_turn_with_context` — Core les sonde et s'en passe.
+    Capacités optionnelles de Core (§ 7) : fournit `attach_diagnostics`, `base_url`, `close`, celles du mode
+    assistant (`start_connection`, `assistant_status`, `attach_core_tools` — § 10), et `next_notices` : les annonces
+    spontanées du PA (contrat Symphonia § 6.5) dites par la voie des relais de Core (`announce_notice`), la même
+    parole qu'une réponse de tour. N'a ni `board_host`, ni `observe_interaction_mode`, ni `run_turn_with_context` —
+    Core les sonde et s'en passe.
     """
 
     #: Délai d'un tour (`JARVIS_BRAIN_TIMEOUT_S`, comme aujourd'hui).
@@ -951,6 +1003,10 @@ class SymphoniaPersonalAssistantBrainBackend:
         self._diagnostics: Any = _NullSink()
         #: Demandes d'arrêt lancées par une annulation, attendues (bornées) à la fermeture.
         self._stoppers: set[asyncio.Task[None]] = set()
+        #: Tours de la personne en vol chez le PA : une annonce attend qu'ils soient rendus (`next_notices`).
+        self._turns_in_flight = 0
+        self._no_turn_in_flight = asyncio.Event()
+        self._no_turn_in_flight.set()
 
     # -- capacités optionnelles de Core -------------------------------------------------------------------
 
@@ -964,6 +1020,28 @@ class SymphoniaPersonalAssistantBrainBackend:
         """Recevoir le routeur d'outils de Core (capacité optionnelle sondée par `v2_app`) : capacités locales (§ 10)."""
 
         self.connection.attach_core_tools(tools)
+
+    async def next_notices(self) -> tuple[dict[str, object], ...]:
+        """Les annonces du PA (§ 6.5), rendues à la boucle des relais de Core (`v2_app._brain_notice_loop`).
+
+        Core les fait dire par `announce_notice` : une parole `result` du cerveau, comme la réponse d'un tour —
+        même ordonnanceur (jamais par-dessus la personne qui parle), même coupure par la voix, et une voix au repos
+        se rouvre pour la dire (`CompletionWatcher`). Ce n'est jamais un tour : rien n'est renvoyé au PA, rien
+        n'est compté comme les mots de la personne. Tant qu'un tour de la personne est en vol chez le PA,
+        l'annonce attend, puis passe juste après sa réponse. Attend longuement ; ne lève que `CancelledError`.
+        """
+
+        first = await self.connection.next_announcement()
+        if self._turns_in_flight:
+            self._emit("announcement.held", "annonce du PA gardée : un tour de la personne est en vol",
+                       data={"announcement_id": first.announcement_id})
+        await self._no_turn_in_flight.wait()
+        items = [first, *self.connection.pending_announcements()]
+        for item in items:
+            self._emit("announcement.relayed", "annonce du PA confiée à la parole de Core",
+                       data={"announcement_id": item.announcement_id, "kind": item.kind, "chars": len(item.content)})
+        return tuple({"text": item.content, "kind": SpeechKind.RESULT.value, "supersedes_key": None, "ttl_s": None,
+                      "work_id": None} for item in items)
 
     async def start_connection(self) -> None:
         """Établir la connexion au démarrage de Core, avant le premier tour (§ 4). Rend la main aussitôt."""
@@ -995,8 +1073,21 @@ class SymphoniaPersonalAssistantBrainBackend:
     # -- le tour ------------------------------------------------------------------------------------------
 
     async def run_turn(self, turn: BrainTurnInput, state: BrainWorkingState, emit: BrainEventSink) -> BrainTurnResult:
-        """Un tour complet chez le PA (§ 5) ; l'état de travail de Core ne part pas en V1 (§ 7)."""
+        """Un tour complet chez le PA (§ 5) ; l'état de travail de Core ne part pas en V1 (§ 7).
 
+        Compté « en vol » jusqu'à son issue (réponse émise comprise) : une annonce du PA attend derrière (§ 6.5).
+        """
+
+        self._turns_in_flight += 1
+        self._no_turn_in_flight.clear()
+        try:
+            return await self._run_turn(turn, state, emit)
+        finally:
+            self._turns_in_flight -= 1
+            if not self._turns_in_flight:
+                self._no_turn_in_flight.set()
+
+    async def _run_turn(self, turn: BrainTurnInput, state: BrainWorkingState, emit: BrainEventSink) -> BrainTurnResult:
         del state
         work_id = f"brain-turn:{turn.correlation_id}"
         ids = {"conversation_id": turn.conversation_id, "correlation_id": turn.correlation_id}
