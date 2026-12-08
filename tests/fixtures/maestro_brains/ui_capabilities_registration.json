@@ -1,0 +1,665 @@
+{
+  "interface": "maestro",
+  "client": {
+    "name": "jarvis",
+    "version": "0.3.0",
+    "instance_id": "jvi_5b1e7c2a9d0f4e38",
+    "platform": "windows"
+  },
+  "lease_seconds": 60,
+  "capabilities": [
+    {
+      "name": "memory_search",
+      "title": "Chercher dans la mémoire de Maestro",
+      "description": "Cherche dans la mémoire long terme locale de Maestro.",
+      "side_effect": "read",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false
+      },
+      "output_example": {
+        "items": [],
+        "degraded": false,
+        "calls_left": 2
+      },
+      "timeout_seconds": 20
+    },
+    {
+      "name": "ui_perceive",
+      "title": "Voir l'écran de Maestro",
+      "description": "Bounded snapshot of what Maestro shows now: state reference, active Board, visible scene objects with their stable ids, open browser surfaces. Call it first; every id you act on comes from it.",
+      "side_effect": "read",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "focus_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "include": {
+            "type": "array",
+            "maxItems": 3,
+            "items": {
+              "type": "string",
+              "enum": [
+                "scene",
+                "board",
+                "browser"
+              ]
+            }
+          },
+          "max_bytes": {
+            "type": "integer",
+            "minimum": 1024,
+            "maximum": 8192
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "output_example": {
+        "schema": "tool_brain.perception/1",
+        "state": {
+          "scene_id": "scene-main",
+          "epoch": "e-7f3a",
+          "revision": 42,
+          "active_board_id": "default"
+        },
+        "board": {
+          "active": "default",
+          "items": [
+            {
+              "id": "default",
+              "title": "Accueil"
+            }
+          ]
+        },
+        "scene": {
+          "counts": {
+            "objects": 2
+          },
+          "objects": [
+            {
+              "id": "brain-window-1a2b3c4d5e6f",
+              "kind": "window",
+              "label": "Météo",
+              "shape": "window"
+            }
+          ]
+        },
+        "surfaces": {
+          "status": "available",
+          "total": 0,
+          "items": []
+        },
+        "truncated": false
+      },
+      "timeout_seconds": 10
+    },
+    {
+      "name": "ui_inspect",
+      "title": "Examiner un élément de l'écran",
+      "description": "Targeted read of one id from ui_perceive: its details, what it is linked to, or the UI actions legal on it now.",
+      "side_effect": "read",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "view": {
+            "type": "string",
+            "enum": [
+              "information",
+              "related",
+              "actions"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "view"
+        ],
+        "additionalProperties": false
+      },
+      "output_example": {
+        "schema": "tool_brain.inspection/1",
+        "ok": true,
+        "id": "brain-window-1a2b3c4d5e6f",
+        "kind": "window",
+        "title": "Météo",
+        "summary": "Prévisions de demain"
+      },
+      "timeout_seconds": 10
+    },
+    {
+      "name": "ui_prefabs",
+      "title": "Formes de présentation disponibles",
+      "description": "Prefabs (window templates: chart, table, checklist, browser…) Maestro can present, with their data shape. Read before presenting a chart, a table or another prefab.",
+      "side_effect": "read",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "output_example": {
+        "items": [
+          {
+            "prefab_id": "jarvis.chart",
+            "version": 1,
+            "title": "Graphique",
+            "data_keys": [
+              "kind",
+              "labels",
+              "series"
+            ]
+          }
+        ],
+        "total": 1
+      },
+      "timeout_seconds": 10
+    },
+    {
+      "name": "ui_present",
+      "title": "Présenter à l'écran",
+      "description": "Put something new on Maestro's screen in the chosen form: a text card, a chart or table prefab, an image, a file or a folder (client-local path), or a browser surface (public http/https).",
+      "side_effect": "ui_presentation",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "observed": {
+            "type": "object",
+            "description": "The state reference ui_perceive returned (state). Maestro refuses a stale one before any change.",
+            "properties": {
+              "scene_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 128
+              },
+              "epoch": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 128
+              },
+              "revision": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "active_board_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 128
+              }
+            },
+            "required": [
+              "scene_id",
+              "epoch",
+              "revision",
+              "active_board_id"
+            ],
+            "additionalProperties": false
+          },
+          "form": {
+            "type": "string",
+            "enum": [
+              "text",
+              "chart",
+              "table",
+              "prefab",
+              "image",
+              "file",
+              "folder",
+              "browser"
+            ]
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "prefab": {
+            "type": "object",
+            "properties": {
+              "prefab_id": {
+                "type": "string",
+                "maxLength": 96
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "data": {
+                "type": "object"
+              }
+            },
+            "required": [
+              "prefab_id"
+            ],
+            "additionalProperties": false
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "url": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 2048
+          },
+          "near_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "geometry": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "w": {
+                "type": "number"
+              },
+              "h": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "w",
+              "h"
+            ],
+            "additionalProperties": false
+          },
+          "replaces_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "observed",
+          "form",
+          "title"
+        ],
+        "additionalProperties": false
+      },
+      "output_example": {
+        "outcome": "done",
+        "object_id": "brain-window-9f8e7d6c5b4a",
+        "surface_id": null,
+        "state": {
+          "scene_id": "scene-main",
+          "epoch": "e-7f3a",
+          "revision": 43,
+          "active_board_id": "default"
+        }
+      },
+      "timeout_seconds": 20
+    },
+    {
+      "name": "ui_arrange",
+      "title": "Arranger l'écran",
+      "description": "Show, hide, move, resize, pin, fold or raise objects already on screen (ids from ui_perceive). Reversible; never deletes anything.",
+      "side_effect": "ui_presentation",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "observed": {
+            "type": "object",
+            "description": "The state reference ui_perceive returned (state). Maestro refuses a stale one before any change.",
+            "properties": {
+              "scene_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 128
+              },
+              "epoch": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 128
+              },
+              "revision": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "active_board_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 128
+              }
+            },
+            "required": [
+              "scene_id",
+              "epoch",
+              "revision",
+              "active_board_id"
+            ],
+            "additionalProperties": false
+          },
+          "object_ids": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 12,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "op": {
+            "type": "string",
+            "enum": [
+              "show",
+              "hide",
+              "move",
+              "resize",
+              "pin",
+              "unpin",
+              "fold",
+              "unfold",
+              "raise"
+            ]
+          },
+          "geometry": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "w": {
+                "type": "number"
+              },
+              "h": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "w",
+              "h"
+            ],
+            "additionalProperties": false
+          },
+          "near_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "observed",
+          "object_ids",
+          "op"
+        ],
+        "additionalProperties": false
+      },
+      "output_example": {
+        "outcome": "done",
+        "object_ids": [
+          "brain-window-1a2b3c4d5e6f"
+        ],
+        "state": {
+          "scene_id": "scene-main",
+          "epoch": "e-7f3a",
+          "revision": 43,
+          "active_board_id": "default"
+        }
+      },
+      "timeout_seconds": 15
+    },
+    {
+      "name": "ui_focus",
+      "title": "Attirer l'attention",
+      "description": "Bring one thing forward: focus a scene object or a browser surface, switch to a Board, or signal attention on an object (ids from ui_perceive).",
+      "side_effect": "ui_presentation",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "observed": {
+            "type": "object",
+            "description": "The state reference ui_perceive returned (state). Maestro refuses a stale one before any change.",
+            "properties": {
+              "scene_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 128
+              },
+              "epoch": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 128
+              },
+              "revision": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "active_board_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 128
+              }
+            },
+            "required": [
+              "scene_id",
+              "epoch",
+              "revision",
+              "active_board_id"
+            ],
+            "additionalProperties": false
+          },
+          "target_kind": {
+            "type": "string",
+            "enum": [
+              "scene_object",
+              "surface",
+              "board"
+            ]
+          },
+          "target_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "focus",
+              "attention",
+              "reveal"
+            ]
+          }
+        },
+        "required": [
+          "observed",
+          "target_kind",
+          "target_id",
+          "mode"
+        ],
+        "additionalProperties": false
+      },
+      "output_example": {
+        "outcome": "done",
+        "target_id": "brain-window-1a2b3c4d5e6f",
+        "state": {
+          "scene_id": "scene-main",
+          "epoch": "e-7f3a",
+          "revision": 43,
+          "active_board_id": "default"
+        }
+      },
+      "timeout_seconds": 15
+    },
+    {
+      "name": "ui_surface",
+      "title": "Naviguer dans une surface web",
+      "description": "Navigate an open browser surface (surface_id from ui_perceive): open another public address in it, scroll, go back or forward, zoom.",
+      "side_effect": "ui_presentation",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "observed": {
+            "type": "object",
+            "description": "The state reference ui_perceive returned (state). Maestro refuses a stale one before any change.",
+            "properties": {
+              "scene_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 128
+              },
+              "epoch": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 128
+              },
+              "revision": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "active_board_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 128
+              }
+            },
+            "required": [
+              "scene_id",
+              "epoch",
+              "revision",
+              "active_board_id"
+            ],
+            "additionalProperties": false
+          },
+          "surface_id": {
+            "type": "string",
+            "minLength": 5,
+            "maxLength": 64
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "open",
+              "scroll",
+              "history",
+              "zoom"
+            ]
+          },
+          "url": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 2048
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "top",
+              "bottom",
+              "up",
+              "down",
+              "back",
+              "forward",
+              "in",
+              "out",
+              "reset"
+            ]
+          }
+        },
+        "required": [
+          "observed",
+          "surface_id",
+          "action"
+        ],
+        "additionalProperties": false
+      },
+      "output_example": {
+        "outcome": "done",
+        "surface_id": "surf_0a1b2c3d4e5f",
+        "state": {
+          "scene_id": "scene-main",
+          "epoch": "e-7f3a",
+          "revision": 43,
+          "active_board_id": "default"
+        }
+      },
+      "timeout_seconds": 15
+    }
+  ]
+}

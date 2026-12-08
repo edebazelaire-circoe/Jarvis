@@ -761,6 +761,12 @@ class JarvisCoreApplication:
         attach_core_tools = getattr(brain_backend, "attach_core_tools", None)
         if callable(attach_core_tools):
             attach_core_tools(self.tools)
+        # UI Brain de Symphonia (tâche maestro-brains-v1, Slice 05) : le backend reçoit la scène, les Boards et les
+        # prefabs de CE Core pour exécuter les capacités d'interface (`ui_*`) que l'agent lié au rôle UI demande, par les
+        # mêmes propriétaires que le Tool Brain. Capacité optionnelle : le backend du Control Center ne l'a pas.
+        attach_ui_scene = getattr(brain_backend, "attach_ui_scene", None)
+        if callable(attach_ui_scene):
+            attach_ui_scene(self.scene, self.boards, self.prefabs)
         observe_mode = getattr(brain_backend, "observe_interaction_mode", None)
         if callable(observe_mode):
             self.interaction_mode.add_listener(observe_mode)

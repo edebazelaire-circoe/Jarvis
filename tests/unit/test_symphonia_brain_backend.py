@@ -950,8 +950,11 @@ async def test_a_real_core_hands_its_tool_router_to_the_backend_and_executes_mem
         await core.stop()
         await backend.close()
 
-    assert [c["name"] for c in symphonia.registrations[0]["capabilities"]] == ["memory_search"]
-    assert journal.of("action.manifest") == [{"capabilities": ["memory_search"]}]  # probed after the journal exists
+    # maestro-brains-v1 S05 : Core branche aussi sa scène (`attach_ui_scene`) -> les sept capacités d'interface suivent.
+    ui = ["ui_perceive", "ui_inspect", "ui_prefabs", "ui_present", "ui_arrange", "ui_focus", "ui_surface"]
+    assert [c["name"] for c in symphonia.registrations[0]["capabilities"]] == ["memory_search", *ui]
+    assert journal.of("action.manifest") == [{"capabilities": ["memory_search"]},  # probed after the journal exists
+                                             {"capabilities": ["memory_search", *ui]}]
     body = symphonia.results[0]["body"]
     assert body["status"] == "ok" and body["result"]["items"][0]["title"] == "Budget Atlas"
     assert body["result"]["calls_left"] == 2 and body["result"]["degraded"] == []

@@ -24,6 +24,12 @@ Propriété : comme `ControlCenterBrainBackend`, l'adaptateur ne possède rien d
 il décrit par `BrainEventSink` et rend un `BrainTurnResult`. Il ne possède que sa session HTTP et sa connexion,
 fermées par le composition root (`close`).
 
+UI Brain (tâche maestro-brains-v1, Slice 05, `docs/maestro-brains.md` § UI Brain) : quand Core branche sa scène
+(`attach_ui_scene`), la connexion annonce aussi les sept capacités d'interface (`maestro_ui_capabilities`) et les
+exécute ; elle relit le rôle `ui` (`GET /api/maestro/brains`) à chaque enregistrement puis toutes les
+`BRAINS_REFRESH_S`, et en publie l'état (`runtime/maestro-ui-brain.json`, `tool_brain_ownership.write_ui_brain`) :
+lié, les outils d'écran de Jarvis sont refusés `ui_delegated` et le Tool Brain local s'efface (un seul propriétaire).
+
 Secrets : le jeton d'un lien, le cookie et le texte d'un tour n'entrent dans aucun journal ni message d'erreur ;
 `details` d'un refus n'est jamais lu en entier (seulement `details.reason`, par `refusal_from_payload`).
 """
@@ -51,6 +57,8 @@ import aiohttp
 import jarvis
 from jarvis.adapters.control_center_brain import public_answer_kind
 from jarvis.adapters.symphonia_capabilities import BarehandsControl, CoreTools, LocalCapabilityExecutor
+from jarvis.domain.maestro_brains import BRAINS_PATH, BrainsSnapshot
+from jarvis.runtime.tool_brain_ownership import UiBrainView, write_ui_brain
 from jarvis.domain.symphonia_assistant import (
     ANNOUNCEMENT_KIND_MISSION_REPORT,
     CLIENT_NAME,
@@ -149,6 +157,9 @@ DISTRIBUTION = "jarvis-local-v1"
 ACTION_UNAVAILABLE_CODE = "maestro_capability_unavailable"
 #: Marge prise sur l'échéance d'une action : Jarvis abandonne assez tôt pour que son `timeout` arrive avant celui du serveur.
 ACTION_RESULT_MARGIN_S = 1.0
+#: Relecture des rôles de Symphonia (`GET /api/maestro/brains`) : au plus tous les ceci, entre deux long-polls, et
+#: aussitôt après chaque enregistrement. La publication du rôle UI vaut `UI_BRAIN_TTL_S` (120 s) : quatre relectures.
+BRAINS_REFRESH_S = 30.0
 
 _REDACTIONS = (
     (re.compile(r"(token=)[^&\s'\"]+"), r"\1<redacted>"),
@@ -291,6 +302,14 @@ class SymphoniaConnection:
             raise ValueError("SymphoniaConnection needs the Symphonia assistant mode")
         #: Le pilote de la capacité `barehands` (contrat C3, `barehands_capability.py`) ; absent : pas annoncée.
         self._barehands = barehands
+        self._runtime_root = runtime_root
+        #: Les deux exécuteurs de capacités : locales (§ 10) et d'interface (UI Brain, Slice 05) ; `None` : non branché.
+        self._local_executor: LocalCapabilityExecutor | None = None
+        self._ui_capabilities: Any = None
+        #: Dernière lecture des rôles (horloge de la boucle) ; `None` : à relire au prochain pas.
+        self._brains_read_at: float | None = None
+        #: Ce que Maestro croit du rôle UI (publié pour les outils d'écran et le Tool Brain local).
+        self._ui_brain_bound: bool | None = None
         self.config = config
         env = os.environ if environ is None else environ
         # Sources du lien (§ 2) : la variable n'est lue qu'au démarrage ; le fichier et la boîte à chaque besoin.
@@ -355,8 +374,34 @@ class SymphoniaConnection:
         attach = getattr(self._barehands, "attach_emit", None)
         if callable(attach):
             attach(self._emit)
-        executor = LocalCapabilityExecutor(tools, emit=self._emit, barehands=self._barehands)
-        self.set_capabilities(executor.manifest(), executor.execute)
+        self._local_executor = LocalCapabilityExecutor(tools, emit=self._emit, barehands=self._barehands)
+        self._compose_capabilities()
+
+    def attach_ui_scene(self, scene: Any, boards: Any, prefabs: Any = None) -> None:
+        """Brancher la scène, les Boards et les prefabs de Core : les capacités d'interface de l'UI Brain (Slice 05).
+
+        Annoncées seulement quand une scène est là (`MaestroUiCapabilities.manifest`) ; une scène branchée mais pas
+        servie au moment d'une action répond `unavailable` `scene_unavailable`, jamais un succès."""
+
+        from jarvis.runtime.maestro_ui_capabilities import MaestroUiCapabilities
+
+        self._ui_capabilities = MaestroUiCapabilities(scene, boards, prefabs, emit=self._emit)
+        self._compose_capabilities()
+
+    def _compose_capabilities(self) -> None:
+        """Un seul manifeste (locales puis interface) et un seul aiguillage par nom de capacité."""
+
+        local = self._local_executor.manifest() if self._local_executor is not None else ()
+        ui = self._ui_capabilities.manifest() if self._ui_capabilities is not None else ()
+        self.set_capabilities(tuple(local) + tuple(ui), self._dispatch_action)
+
+    async def _dispatch_action(self, action: ActionRequest) -> ActionResult:
+        ui = self._ui_capabilities
+        if ui is not None and ui.handles(action.capability):
+            return await ui.execute(action)
+        if self._local_executor is not None:
+            return await self._local_executor.execute(action)
+        return await self._answer_unavailable(action)
 
     def set_capabilities(self, manifest: tuple[CapabilityDescriptor, ...], handler: ActionHandler) -> None:
         """Annoncer `manifest` et exécuter par `handler`. Un manifeste qui change sur une session vivante la remplace
@@ -472,6 +517,8 @@ class SymphoniaConnection:
         """Arrêt de Core : supervision arrêtée, session fermée (bornée, `…/close`), session HTTP fermée."""
 
         self._closing = True
+        if self._ui_brain_bound:
+            self._publish_ui_brain(UiBrainView(False, "shutdown"))  # un Core arrêté ne laisse pas l'écran délégué
         task, self._task = self._task, None
         if task is not None:
             task.cancel()
@@ -576,6 +623,7 @@ class SymphoniaConnection:
             await self._redeem(*found)
         if self._session is None or self._manifest_dirty or self._identity_dirty:
             await self._register()
+        await self._refresh_brains_if_due()
         await self._poll()
 
     async def _pause(self, seconds: float) -> None:
@@ -725,6 +773,7 @@ class SymphoniaConnection:
         self._session, self._assistant = response.session, response.assistant
         self._manifest_dirty = manifest != self._manifest  # changé pendant l'enregistrement : encore une fois
         self._identity_dirty = False
+        self._brains_read_at = None  # une session neuve change la disponibilité du rôle UI : relire aussitôt
         refused = response.session.refused_capabilities
         self._emit("session_registered", "Maestro Session enregistrée",
                    data={"session_id": response.session.session_id,
@@ -772,6 +821,58 @@ class SymphoniaConnection:
         self._receive_announcements(poll)
         if not poll.actions and not poll.announcements and loop.time() - started < self._timings.min_poll_interval_s:
             self._hold(self._timings.min_poll_interval_s)
+
+    # -- rôles des cerveaux (contrat Symphonia `maestro-brains.md` § 3.1 ; Slice 05 : le rôle UI) ---------------
+
+    async def _refresh_brains_if_due(self) -> None:
+        loop_now = asyncio.get_running_loop().time()
+        if self._brains_read_at is not None and loop_now - self._brains_read_at < BRAINS_REFRESH_S:
+            return
+        self._brains_read_at = loop_now
+        await self.refresh_brains()
+
+    async def refresh_brains(self) -> BrainsSnapshot | None:
+        """Relire les rôles et publier l'état du rôle UI. Un échec est journalisé et n'atteint jamais la connexion (le
+        long-poll reste seul juge) ; la publication précédente vieillit alors jusqu'à ne plus valoir (fail-safe)."""
+
+        try:
+            payload = await self.call("GET", BRAINS_PATH, operation="brains_read")
+            snapshot = BrainsSnapshot.from_payload(payload)
+        except asyncio.CancelledError:
+            raise
+        except SymphoniaCallError as error:
+            self._emit("brains.read_failed", "lecture des rôles de Symphonia impossible : rôle UI inchangé",
+                       level="warning", data=error.log_data())
+            return None
+        except WireError as exc:
+            self._emit("brains.read_invalid", "lecture des rôles de Symphonia hors contrat : rôle UI inchangé",
+                       level="error", data={"code": exc.code, "error": str(exc)[:300]})
+            return None
+        ui = snapshot.by_graph_id("tool_brain")
+        view = UiBrainView(ui.runs, f"ui_role_{ui.state}" + (f":{ui.degraded_reason}" if ui.degraded_reason else ""),
+                           ui.agent_key or "", ui.display_name)
+        if view.bound != self._ui_brain_bound:
+            self._emit("brains.ui_role", "UI Brain de Symphonia lié : il possède l'écran de Maestro" if view.bound
+                       else "UI Brain de Symphonia non lié : l'écran reste à Maestro",
+                       data={"bound": view.bound, "state": ui.state, "degraded_reason": ui.degraded_reason,
+                             "agent_key": ui.agent_key, "fallback": ui.fallback})
+        self._ui_brain_bound = view.bound
+        self._publish_ui_brain(view)
+        return snapshot
+
+    def _publish_ui_brain(self, view: UiBrainView) -> None:
+        try:
+            write_ui_brain(self._runtime_root, view)
+        except OSError as exc:
+            # Les lecteurs verront la publication vieillir puis ne plus valoir : l'écran revient à Jarvis (fail-safe).
+            self._emit("brains.ui_publish_failed", "état du rôle UI non publiable : il expirera", level="error",
+                       data={"exception_type": type(exc).__name__, "error": str(exc)[:200]})
+
+    @property
+    def ui_brain_bound(self) -> bool | None:
+        """Le rôle UI lu au dernier rafraîchissement ; `None` avant toute lecture réussie."""
+
+        return self._ui_brain_bound
 
     # -- annonces du PA (contrat Symphonia § 6.5) --------------------------------------------------------------
 
@@ -982,7 +1083,8 @@ class SymphoniaPersonalAssistantBrainBackend:
     """`BrainBackend` qui confie le tour au PA de la personne dans Symphonia (§ 5).
 
     Capacités optionnelles de Core (§ 7) : fournit `attach_diagnostics`, `base_url`, `close`, celles du mode
-    assistant (`start_connection`, `assistant_status`, `attach_core_tools` — § 10), et `next_notices` : les annonces
+    assistant (`start_connection`, `assistant_status`, `attach_core_tools` — § 10, `attach_ui_scene` — UI Brain, Slice 05
+    de maestro-brains-v1), et `next_notices` : les annonces
     spontanées du PA (contrat Symphonia § 6.5) dites par la voie des relais de Core (`announce_notice`), la même
     parole qu'une réponse de tour. N'a ni `board_host`, ni `observe_interaction_mode`, ni `run_turn_with_context` —
     Core les sonde et s'en passe.
@@ -1020,6 +1122,12 @@ class SymphoniaPersonalAssistantBrainBackend:
         """Recevoir le routeur d'outils de Core (capacité optionnelle sondée par `v2_app`) : capacités locales (§ 10)."""
 
         self.connection.attach_core_tools(tools)
+
+    def attach_ui_scene(self, scene: Any, boards: Any, prefabs: Any = None) -> None:
+        """Recevoir la scène, les Boards et les prefabs de Core (capacité optionnelle sondée par `v2_app`) : les
+        capacités d'interface de l'UI Brain de Symphonia (tâche maestro-brains-v1, Slice 05)."""
+
+        self.connection.attach_ui_scene(scene, boards, prefabs)
 
     async def next_notices(self) -> tuple[dict[str, object], ...]:
         """Les annonces du PA (§ 6.5), rendues à la boucle des relais de Core (`v2_app._brain_notice_loop`).

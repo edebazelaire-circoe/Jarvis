@@ -34,8 +34,18 @@ ROLE_KEYS = {"voice": None, "speech": "maestro_speech", "task": "personal_assist
 BRAIN_STATES = frozenset({"bound", "unbound", "disabled", "unavailable", "client_owned"})
 FALLBACKS = {"speech": "legacy_announcements", "ui": "no_ui_brain", "task": "pa_unavailable",
              "voice": "maestro_voice_config"}
-DEGRADED_REASONS = frozenset({"agent_not_found", "agent_disabled", "agent_identity_changed", "role_unreadable",
-                              "subscriptions_unmaterialized"})
+#: Raisons de `degraded_reason` (contrat § 3.1) : celles du titulaire, puis celles de la disponibilité (§ 3.6, Slices
+#: 02 et 05) -- un titulaire qui existe et est actif, mais ne peut pas tenir le rôle maintenant.
+HOLDER_REASONS = frozenset({"agent_not_found", "agent_disabled", "agent_identity_changed", "role_unreadable",
+                            "subscriptions_unmaterialized"})
+READINESS_REASONS = frozenset({"events_module_missing", "speech_module_missing", "task_reports_not_subscribed",
+                               "ui_requests_not_subscribed", "maestro_session_absent",
+                               "maestro_ui_capabilities_missing"})
+DEGRADED_REASONS = HOLDER_REASONS | READINESS_REASONS
+#: Clés des réglages propres à un rôle (contrat § 3.3) : Speech (Slice 02), UI (Slice 05). Symphonia les valide ;
+#: Maestro les lit telles quelles (aucun second schéma ici), ce tableau ne fait que les nommer.
+ROLE_SETTING_KEYS = {"speech": frozenset({"rebrief_max_items"}),
+                     "ui": frozenset({"max_mutations_per_run", "preferred_forms"})}
 SOURCES = frozenset({"assignment", "default", "none", "client"})
 SUBSCRIPTION_STATUSES = frozenset({"active", "suspended", "pending"})
 ACTIVITY_PHASES = ("woken", "started", "noop", "completed", "failed")
@@ -438,7 +448,7 @@ def observations_request(observations: tuple[VoiceObservation, ...]) -> dict[str
 
 
 __all__ = [
-    "BRAINS_PATH", "BRAIN_ROLES", "MAESTRO_GRAPH_IDS", "SPEECH_ANNOUNCEMENT_KIND", "BrainActivity", "BrainBinding",
+    "BRAINS_PATH", "BRAIN_ROLES", "DEGRADED_REASONS", "MAESTRO_GRAPH_IDS", "READINESS_REASONS", "ROLE_SETTING_KEYS", "SPEECH_ANNOUNCEMENT_KIND", "BrainActivity", "BrainBinding",
     "BrainSubscription", "BrainsSnapshot", "EligibleAgent", "SourceRef", "SpeechAnnouncement", "SpeechPublication",
     "VoiceObservation", "is_speech_announcement", "observations_request",
 ]

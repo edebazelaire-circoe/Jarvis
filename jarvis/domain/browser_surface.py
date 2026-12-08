@@ -346,7 +346,14 @@ def plan_focus(snapshot: SceneSnapshot, surface_id: str) -> SceneCommand:
     """
 
     surface = find_surface(snapshot, surface_id)
-    item = _object(snapshot, surface)
+    return plan_bring_forward(snapshot, _object(snapshot, surface), unfold=True)
+
+
+def plan_bring_forward(snapshot: SceneSnapshot, item: SceneObject, *, unfold: bool) -> SceneCommand:
+    """Mettre un objet de scène au premier plan : visible, au-dessus de tout autre objet visible (couche puis ordre), et
+    déplié en fenêtre quand `unfold`. Une seule commande `patch_object` ; partagé par `plan_focus` et le focus d'objet
+    des capacités d'interface (`maestro_ui_capabilities`, tâche maestro-brains-v1 S05)."""
+
     others = [(other.layer, other.order) for other in snapshot.objects if other.object_id != item.object_id
               and other.visibility is Visibility.VISIBLE]
     layer, order = item.layer, item.order
@@ -357,14 +364,14 @@ def plan_focus(snapshot: SceneSnapshot, surface_id: str) -> SceneCommand:
         else:
             layer, order = MAX_LAYER, min(MAX_ORDER, top_order + 1)
     return SceneCommand(op=SceneOp.PATCH_OBJECT, actor=SceneActor.BRAIN, object_id=item.object_id,
-                        fields=SceneObjectFields(representation=Representation.WINDOW, visibility=Visibility.VISIBLE,
-                                                 layer=layer, order=order))
+                        fields=SceneObjectFields(representation=Representation.WINDOW if unfold else None,
+                                                 visibility=Visibility.VISIBLE, layer=layer, order=order))
 
 
 __all__ = [
     "HISTORY_DIRECTIONS", "INVALID_ARGUMENT", "MAX_HISTORY", "NO_HISTORY", "SCROLL_DIRECTIONS", "SURFACE_CATEGORY",
     "SURFACE_PREFAB_ID", "SURFACE_PREFAB_VERSION", "Surface", "SurfaceError", "SurfacePage", "UNKNOWN_SURFACE",
     "UNSAFE_URL", "ZOOM_ACTIONS", "ZOOM_STEPS", "check_surface_url", "find_surface", "host_of", "is_surface",
-    "new_surface_object_id", "plan_focus", "plan_history", "plan_open", "plan_scroll", "plan_zoom", "surface_id_of",
+    "new_surface_object_id", "plan_bring_forward", "plan_focus", "plan_history", "plan_open", "plan_scroll", "plan_zoom", "surface_id_of",
     "surfaces_of",
 ]

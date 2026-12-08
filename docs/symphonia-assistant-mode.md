@@ -780,6 +780,13 @@ Le PA peut demander à Jarvis d'exécuter une capacité locale (`maestro.<nom>`,
   `unavailable` (`maestro_session_expired`) à l'expiration du bail, et l'outil `maestro.memory_search` disparaît de
   l'étape suivante du PA. Détail : contrat Symphonia § 8.6.
 
+- **Capacités d'interface de l'UI Brain** (tâche maestro-brains-v1, Slice 05) — **[construit]**. Quand Core a branché
+  sa scène (`attach_ui_scene`, sondée après `attach_core_tools`), le manifeste ajoute les sept capacités `ui_*`
+  (classes `read` / `ui_presentation`), exécutées par `jarvis/runtime/maestro_ui_capabilities.py` sur les pièces du Tool
+  Brain ; seul le run de l'agent lié au rôle UI de Symphonia les reçoit. La connexion relit aussi les rôles
+  (`GET /api/maestro/brains`) et publie l'état du rôle UI : lié, l'écran n'a qu'un propriétaire. Détail :
+  `docs/maestro-brains.md` § UI Brain ; correspondance : `docs/tool-brain-contracts.md` § 20.
+
 ## 11. Journal
 
 `RuntimeJournal` de Core, événements `core.brain.symphonia.*` : changement d'état (`connection`, `reason`, `attempts`),

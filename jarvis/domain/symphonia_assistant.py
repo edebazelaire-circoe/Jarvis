@@ -609,6 +609,24 @@ class SideEffect(StrEnum):
     #: n'agit que sur l'ordinateur où tourne Maestro. Symphonia ne l'accepte que pour une table fermée de noms
     #: (`barehands`) ; Jarvis ne l'annonce que pour la capacité `barehands` (`symphonia_capabilities.py`).
     LOCAL_CONTROL = "local_control"
+    #: Tâche maestro-brains-v1, Slice 05 (contrat Symphonia `maestro-interface.md` § 8.4/§ 8.7) : un changement réversible
+    #: de ce que l'écran de Maestro présente (scène, Boards, surfaces), validé par Maestro contre son état frais. Admis par
+    #: Symphonia pour les seuls noms de `UI_CAPABILITIES`, sous cette classe-là exactement.
+    UI_PRESENTATION = "ui_presentation"
+
+
+#: La table fermée des capacités d'interface (contrat Symphonia `contracts.UI_CAPABILITIES`) : nom -> SA classe d'effet.
+#: Seul le run de l'UI Brain de Symphonia les appelle ; Jarvis les annonce quand sa scène est branchée
+#: (`jarvis/runtime/maestro_ui_capabilities.py`).
+UI_CAPABILITIES: Mapping[str, SideEffect] = {
+    "ui_perceive": SideEffect.READ,
+    "ui_inspect": SideEffect.READ,
+    "ui_prefabs": SideEffect.READ,
+    "ui_present": SideEffect.UI_PRESENTATION,
+    "ui_arrange": SideEffect.UI_PRESENTATION,
+    "ui_focus": SideEffect.UI_PRESENTATION,
+    "ui_surface": SideEffect.UI_PRESENTATION,
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -685,7 +703,8 @@ class CapabilityDescriptor:
         try:
             side_effect = SideEffect(data["side_effect"])
         except ValueError as exc:
-            raise WireError("capability.side_effect must be read, write, destructive or local_control") from exc
+            raise WireError("capability.side_effect must be read, write, destructive, local_control or "
+                            "ui_presentation") from exc
         return cls(data["name"], data["title"], data["description"], side_effect, data["input_schema"],
                    data["output_example"], data.get("timeout_seconds", DEFAULT_CAPABILITY_TIMEOUT_S))
 
@@ -1417,7 +1436,7 @@ __all__ = [
     "RETRY_POLICY", "Refusal", "RefusalReaction", "RefusedCapability", "RegistrationResponse", "RetryPolicy",
     "SYMPHONIA_URL_ENV", "SessionCookie", "SessionRegistration", "SideEffect", "TURN_FAILURE_SPEECH",
     "TURN_KINDS", "TURN_KIND_GREETING", "TURN_KIND_MESSAGE",
-    "TurnDispatch", "TurnDispatched", "TurnFailure", "TurnOutcome", "TurnStatus", "TurnStop", "WireError",
+    "TurnDispatch", "TurnDispatched", "TurnFailure", "TurnOutcome", "TurnStatus", "TurnStop", "UI_CAPABILITIES", "WireError",
     "backoff_delay", "classify_refusal", "client_request_id", "failure_speech", "format_instant",
     "greeting_correlation_id", "greeting_launch_id", "login_link_inbox", "login_link_token", "new_launch_id",
     "normalize_symphonia_origin", "parse_instant", "parse_launch_id", "parse_session_cookie", "redemption_url",

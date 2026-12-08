@@ -1,0 +1,132 @@
+{
+  "events": [
+    {
+      "type": "maestro.ui.requested.v1",
+      "entity_type": "maestro_ui_request",
+      "entity_id": "muir_4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c",
+      "actor_type": "system",
+      "actor_id": "task_brain",
+      "correlation_id": "turn-7",
+      "causation_id": "assistant-turn-7",
+      "payload": {
+        "schema": 1,
+        "request_id": "muir_4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c",
+        "kind": "present",
+        "subject": "la carte de Lyon",
+        "facts": [
+          "Gare Part-Dieu",
+          "Vieux Lyon"
+        ],
+        "refs": [
+          {
+            "kind": "url",
+            "id": "https://www.openstreetmap.org/#map=13/45.76/4.84"
+          }
+        ],
+        "form_hints": [
+          "browser"
+        ],
+        "origin": "task",
+        "origin_agent_key": "alfred_2",
+        "origin_run_id": "assistant-turn-7",
+        "correlation_id": "turn-7",
+        "maestro_session_id": "mae_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "source_refs": [
+          {
+            "kind": "home_turn",
+            "ref": "turn-7"
+          },
+          {
+            "kind": "agent_run",
+            "ref": "assistant-turn-7"
+          },
+          {
+            "kind": "maestro_session",
+            "ref": "mae_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        ],
+        "audience": {
+          "user_id": "u_1",
+          "organization_id": "org_1"
+        }
+      }
+    },
+    {
+      "type": "maestro.ui.completed.v1",
+      "entity_type": "maestro_ui_request",
+      "entity_id": "muir_4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c",
+      "actor_type": "system",
+      "actor_id": "ui_brain",
+      "correlation_id": "turn-7",
+      "causation_id": "event-ui_brain-20261208210000",
+      "payload": {
+        "schema": 1,
+        "request_id": "muir_4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c",
+        "ui_agent_key": "ui_brain",
+        "outcome": "presented",
+        "forms": [
+          "browser"
+        ],
+        "result_refs": [
+          {
+            "kind": "surface",
+            "id": "surf_0a1b2c3d4e5f"
+          }
+        ],
+        "run_id": "event-ui_brain-20261208210000",
+        "correlation_id": "turn-7",
+        "maestro_session_id": "mae_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "source_refs": [
+          {
+            "kind": "maestro_ui_request",
+            "ref": "muir_4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c"
+          },
+          {
+            "kind": "agent_run",
+            "ref": "event-ui_brain-20261208210000"
+          },
+          {
+            "kind": "maestro_session",
+            "ref": "mae_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        ],
+        "audience": {
+          "user_id": "u_1",
+          "organization_id": "org_1"
+        }
+      }
+    },
+    {
+      "type": "maestro.ui.failed.v1",
+      "entity_type": "maestro_ui_request",
+      "entity_id": "muir_4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c",
+      "actor_type": "system",
+      "actor_id": "ui_brain",
+      "correlation_id": "turn-7",
+      "causation_id": "event-ui_brain-20261208210000",
+      "payload": {
+        "schema": 1,
+        "request_id": "muir_4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c",
+        "ui_agent_key": "ui_brain",
+        "error_code": "maestro_session_unavailable",
+        "stage": "session",
+        "run_id": "event-ui_brain-20261208210000",
+        "correlation_id": "turn-7",
+        "source_refs": [
+          {
+            "kind": "maestro_ui_request",
+            "ref": "muir_4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c"
+          },
+          {
+            "kind": "agent_run",
+            "ref": "event-ui_brain-20261208210000"
+          }
+        ],
+        "audience": {
+          "user_id": "u_1",
+          "organization_id": "org_1"
+        }
+      }
+    }
+  ]
+}

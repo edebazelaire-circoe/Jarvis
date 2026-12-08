@@ -1,0 +1,278 @@
+{
+  "registration": [
+    {
+      "descriptor": {
+        "name": "ui_present",
+        "title": "Présenter à l'écran",
+        "description": "Put something new on Maestro's screen in the chosen form: a text card, a chart or table prefab, an image, a file or a folder (client-local path), or a browser surface (public http/https).",
+        "side_effect": "read",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "observed": {
+              "type": "object",
+              "description": "The state reference ui_perceive returned (state). Maestro refuses a stale one before any change.",
+              "properties": {
+                "scene_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 128
+                },
+                "epoch": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 128
+                },
+                "revision": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0
+                },
+                "active_board_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 128
+                }
+              },
+              "required": [
+                "scene_id",
+                "epoch",
+                "revision",
+                "active_board_id"
+              ],
+              "additionalProperties": false
+            },
+            "form": {
+              "type": "string",
+              "enum": [
+                "text",
+                "chart",
+                "table",
+                "prefab",
+                "image",
+                "file",
+                "folder",
+                "browser"
+              ]
+            },
+            "title": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            },
+            "text": {
+              "type": "string",
+              "maxLength": 4000
+            },
+            "prefab": {
+              "type": "object",
+              "properties": {
+                "prefab_id": {
+                  "type": "string",
+                  "maxLength": 96
+                },
+                "version": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "data": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "prefab_id"
+              ],
+              "additionalProperties": false
+            },
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "url": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 2048
+            },
+            "near_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "geometry": {
+              "type": "object",
+              "properties": {
+                "x": {
+                  "type": "number"
+                },
+                "y": {
+                  "type": "number"
+                },
+                "w": {
+                  "type": "number"
+                },
+                "h": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "x",
+                "y",
+                "w",
+                "h"
+              ],
+              "additionalProperties": false
+            },
+            "replaces_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "required": [
+            "observed",
+            "form",
+            "title"
+          ],
+          "additionalProperties": false
+        },
+        "output_example": {
+          "outcome": "done",
+          "object_id": "brain-window-9f8e7d6c5b4a",
+          "surface_id": null,
+          "state": {
+            "scene_id": "scene-main",
+            "epoch": "e-7f3a",
+            "revision": 43,
+            "active_board_id": "default"
+          }
+        },
+        "timeout_seconds": 20
+      },
+      "code": "maestro_capability_side_effect_refused",
+      "why": "a UI mutator declared as a read"
+    },
+    {
+      "descriptor": {
+        "name": "ui_zoom_everything",
+        "title": "Zoom",
+        "description": "Not in the closed UI table.",
+        "side_effect": "ui_presentation",
+        "input_schema": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "output_example": {},
+        "timeout_seconds": 10
+      },
+      "code": "maestro_capability_side_effect_refused",
+      "why": "ui_presentation outside the closed table"
+    },
+    {
+      "descriptor": {
+        "name": "ui_archive",
+        "title": "Archiver",
+        "description": "Destructive: never admitted.",
+        "side_effect": "destructive",
+        "input_schema": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "output_example": {},
+        "timeout_seconds": 10
+      },
+      "code": "maestro_capability_side_effect_refused",
+      "why": "destructive stays refused"
+    }
+  ],
+  "action_results": [
+    {
+      "capability": "ui_present",
+      "why": "the observed state is stale (Maestro revalidated before mutating)",
+      "result": {
+        "status": "error",
+        "error": {
+          "code": "stale_scene_epoch",
+          "message": "La scène a changé depuis ta perception : perçois à nouveau."
+        }
+      }
+    },
+    {
+      "capability": "ui_arrange",
+      "why": "an id that is not a legal value of the fresh state",
+      "result": {
+        "status": "error",
+        "error": {
+          "code": "unknown_object",
+          "message": "Cet objet n'existe pas à l'écran."
+        }
+      }
+    },
+    {
+      "capability": "ui_surface",
+      "why": "an unsafe address",
+      "result": {
+        "status": "error",
+        "error": {
+          "code": "unsafe_url",
+          "message": "Adresse refusée (http/https publique uniquement)."
+        }
+      }
+    },
+    {
+      "capability": "ui_present",
+      "why": "a form Maestro cannot render",
+      "result": {
+        "status": "unavailable",
+        "error": {
+          "code": "ui_form_unsupported",
+          "message": "Cette forme n'est pas disponible."
+        }
+      }
+    },
+    {
+      "capability": "ui_focus",
+      "why": "the scene is not served",
+      "result": {
+        "status": "unavailable",
+        "error": {
+          "code": "scene_unavailable",
+          "message": "L'écran de Maestro n'est pas disponible."
+        }
+      }
+    }
+  ],
+  "tool_refusals": [
+    {
+      "run": "personal_assistant",
+      "tool": "maestro.ui_present",
+      "code": "maestro_action_denied",
+      "client_code": "maestro_ui_capability_not_for_this_run",
+      "why": "only the UI Brain's run may call a UI capability"
+    },
+    {
+      "run": "ui_brain",
+      "tool": "maestro.memory_search",
+      "code": "maestro_action_denied",
+      "client_code": "maestro_ui_capability_not_for_this_run",
+      "why": "the UI Brain's run calls UI capabilities only"
+    },
+    {
+      "run": "ui_brain",
+      "tool": "maestro.ui_arrange",
+      "code": "maestro_action_denied",
+      "client_code": "maestro_ui_mutation_budget_exhausted",
+      "why": "max_mutations_per_run spent"
+    }
+  ]
+}

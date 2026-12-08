@@ -34,6 +34,7 @@ from aiohttp import web
 
 from jarvis.domain.symphonia_assistant import (
     PROTOCOL_HEADER,
+    UI_CAPABILITIES,
     PROTOCOL_VERSION,
     TURN_KIND_GREETING,
     TURN_KINDS,
@@ -108,6 +109,14 @@ def _service_refusal(status: int, code: str, message: str, **details: object) ->
                              status=status)
 
 
+def _admitted(capability: Any) -> bool:
+    if capability.name in UI_CAPABILITIES:
+        return capability.side_effect is UI_CAPABILITIES[capability.name]
+    if capability.side_effect is SideEffect.LOCAL_CONTROL:
+        return capability.name == "barehands"
+    return capability.side_effect is SideEffect.READ
+
+
 class FakeSymphonia:
     """Un Displayer Symphonia minimal, conforme au fil Maestro ; démarrer avec `start()`, arrêter avec `stop()`."""
 
@@ -141,6 +150,8 @@ class FakeSymphonia:
         self.drop_dispatch_responses = 0
         #: Refus forcé sur le résultat d'une action : (statut, code) pour les N prochains résultats.
         self.result_refusals: list[tuple[int, str]] = []
+        #: Réponse de `GET /api/maestro/brains` (contrat `maestro-brains.md` § 3.1) ; `None` : route absente (404).
+        self.brains_payload: dict[str, Any] | None = None
         self._runner: web.AppRunner | None = None
 
     # -- cycle de vie ------------------------------------------------------------------------------------
@@ -160,6 +171,7 @@ class FakeSymphonia:
             web.post("/api/assistant/threads/main/messages", self.dispatch),
             web.get("/api/assistant/threads/main/messages/{turn_id}", self.turn),
             web.post("/api/assistant/threads/main/stop", self.stop_turn),
+            web.get("/api/maestro/brains", self.brains),
         ])
         self._runner = web.AppRunner(app, access_log=None, shutdown_timeout=0.5)
         await self._runner.setup()
@@ -290,6 +302,14 @@ class FakeSymphonia:
                                           f"SameSite=Strict; Max-Age={SESSION_MAX_AGE_S}")
         return response
 
+    async def brains(self, request: web.Request) -> web.Response:
+        refused = self._authenticate(request)
+        if refused is not None:
+            return refused
+        if self.brains_payload is None:
+            return _refusal(404, "not_found", "Route inconnue.")
+        return web.json_response(self.brains_payload)
+
     async def register(self, request: web.Request) -> web.Response:
         refused = self._authenticate(request) or self._protocol(request)
         if refused is not None:
@@ -299,11 +319,12 @@ class FakeSymphonia:
         except (WireError, ValueError) as exc:
             return _refusal(400, "maestro_session_invalid", str(exc))
         self.registrations.append(registration.to_payload())
-        # Plafond V1 du serveur (contrat § 8.4) : `read` accepté, le reste refusé et nommé.
-        accepted = tuple(c.name for c in registration.capabilities if c.side_effect is SideEffect.READ)
+        # Plafond V1 du serveur (contrat § 8.4, amendé D4 et maestro-brains-v1 S05) : `read` accepté ; `local_control`
+        # pour `barehands` seulement ; un nom de la table UI seulement sous SA classe ; le reste refusé et nommé.
+        accepted = tuple(c.name for c in registration.capabilities if _admitted(c))
         refused = tuple(RefusedCapability(c.name, "maestro_capability_side_effect_refused",
                                           "Seules les capacités en lecture sont acceptées dans cette version.")
-                        for c in registration.capabilities if c.side_effect is not SideEffect.READ)
+                        for c in registration.capabilities if not _admitted(c))
         replaced = None
         for session_id, session in list(self.sessions.items()):
             if session.instance_id == registration.client.instance_id and session.state == "live":
