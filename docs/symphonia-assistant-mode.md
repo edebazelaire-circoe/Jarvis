@@ -434,6 +434,13 @@ du PA en Duplex, voie spéculative `409`, réponse d'un tour abandonné jamais d
 **Non prouvé ici** : le comportement du vrai GPT-Live 1.1 (taux de délégation, respect de la liste des réflexes,
 paraphrase des commentary, append portant un `delegation_id` sur le vrai fil) — recette Windows (L1), Slice 05.
 
+**Voix de Maestro en Duplex.** La session GPT-Live prend la sélection Live (`live_voice` : voix intégrée ou voix
+originale créée par Prompt-to-Voice) ; sa description entre dans les instructions comme note d'interprétation, après
+les règles de Maestro et sans autorité sur elles. Changer de voix rouvre la session (bascule de Voice, même Core,
+même fil PA) ; une voix refusée par le fournisseur rend la main à la précédente. Le retour arrière `continuous_brain`
+garde la voix partagée intégrée : une voix originale ne lui parvient jamais. Contrat complet, API et recette :
+[voice-profiles.md](voice-profiles.md).
+
 ## 6. Conversations (PM-D1)
 
 Correspondance d'identité : contrat Symphonia § 6.4. Côté Jarvis : chaque `conversation_id` (voix, Chat, Boards)

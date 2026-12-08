@@ -146,6 +146,14 @@ Maestro rules (`maestro.live.assistant.v1`, `domain/live_prompt.py`) and every d
 the Symphonia PA; reflex exchanges are traced locally (`runtime/live_exchange_trace.py`). Contract:
 [symphonia-assistant-mode.md](../symphonia-assistant-mode.md) §§ 3 and 5 bis.
 
+Original voices (Prompt-to-Voice, 2026-12-08, same task, Slice 03). Duplex reads its own voice selection
+(`live_voice`: a built-in name or a `voice_…` id of the local inventory `custom_voices`), separate from the shared
+Realtime voice that every other composition keeps; `VoiceComposition.configuration_id` carries it only when it is
+set, so a voice change requests one switch and unchanged settings keep their identity. The adapter sends
+`audio.output.voice` as `{"id"}` for a custom voice; the voice description follows the session rules as a delimited
+performance note. Modules: `runtime/voice_profiles.py`, `adapters/openai_voices.py`, `runtime/live_voice_runtime.py`,
+`runtime/voice_preview.py`, `runtime/voice_profile_routes.py`. Contract: [voice-profiles.md](../voice-profiles.md).
+
 Supported GPT-Live models (2026-12-08, task `maestro-duplex-live11-custom-voices`
 Slice 01). `LIVE_MODELS` in `jarvis/v2_config.py` is the single list the adapter,
 the capability registry, the provider catalog (`model_catalog._openai_roles`) and
