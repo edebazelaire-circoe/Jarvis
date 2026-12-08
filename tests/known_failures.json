@@ -5,7 +5,6 @@
   "measured_on": "2026-10-27",
   "measured_with": "Windows 11, Python 3.14 (.venv of the main checkout), branch task/jarvis-presentation-edition-v1 @ 79d1c7c5",
   "failures": [
-    {"nodeid": "tests/unit/test_surface_reflex_policy.py::test_no_provider_model_id_reaches_core_or_domain", "kind": "failing", "since": "2026-10-26", "origin": "main 2d6ca879", "issue": "I-002 point 8", "reason": "a provider model id reaches core/domain (older debt)", "review_by": "2026-12-31"},
     {"nodeid": "tests/unit/test_connections_settings_browser.py::test_add_bind_replace_delete_post_frozen_payloads_and_never_show_a_value", "kind": "failing", "since": "2026-10-26", "origin": "main 2d6ca879", "issue": "LOG S05 decision (known failures of main)", "reason": "Connections settings page changed by the settings redesign; test not updated", "review_by": "2026-12-31"},
     {"nodeid": "tests/unit/test_connections_settings_browser.py::test_a_late_response_redraws_nothing_once_the_section_is_left[section]", "kind": "failing", "since": "2026-10-26", "origin": "main 2d6ca879", "issue": "LOG S05 decision (known failures of main)", "reason": "same cause", "review_by": "2026-12-31"},
     {"nodeid": "tests/unit/test_connections_settings_browser.py::test_a_late_response_redraws_nothing_once_the_section_is_left[close]", "kind": "failing", "since": "2026-10-26", "origin": "main 2d6ca879", "issue": "LOG S05 decision (known failures of main)", "reason": "same cause", "review_by": "2026-12-31"},
