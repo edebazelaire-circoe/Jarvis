@@ -18,7 +18,8 @@ from jarvis.runtime.voice_capabilities import VoiceCapabilityRegistry, default_v
 
 REALTIME = VoiceModelRef("openai", "gpt-realtime-2.1-mini")
 LUNA = VoiceModelRef("openai", "gpt-5.6-luna")
-LIVE = VoiceModelRef("openai", "gpt-live-1")
+LIVE = VoiceModelRef("openai", "gpt-live-1.1")  # Duplex default (DEFAULT_LIVE_MODEL)
+LIVE_1 = VoiceModelRef("openai", "gpt-live-1")  # still supported; a stored choice is respected
 
 
 @pytest.mark.parametrize("config", [SimpleVoiceConfig(REALTIME), FrontBrainVoiceConfig(REALTIME, LUNA), DuplexVoiceConfig(LIVE)])
@@ -159,8 +160,8 @@ def test_query_distinguishes_documented_capability_from_ready_adapter():
     registry = default_voice_registry()
     assert {model.ref.model_id for model in registry.query("simple")} == {"gpt-realtime-2.1", "gpt-realtime-2.1-mini"}
     assert [model.ref for model in registry.query("front_brain", role="analysis")] == [LUNA]
-    assert [model.ref for model in registry.query("duplex")] == [LIVE]
-    assert [model.ref for model in registry.query("duplex", ready_only=True)] == [LIVE]
+    assert [model.ref for model in registry.query("duplex")] == [LIVE, LIVE_1]
+    assert [model.ref for model in registry.query("duplex", ready_only=True)] == [LIVE, LIVE_1]
     assert {model.ref.model_id for model in registry.query("simple", ready_only=True)} == {"gpt-realtime-2.1", "gpt-realtime-2.1-mini"}
     assert [model.ref for model in registry.query("front_brain", role="analysis", ready_only=True)] == [LUNA]
     assert registry.require(LIVE).availability is ModelAvailability.UNKNOWN
@@ -171,7 +172,29 @@ def test_query_distinguishes_documented_capability_from_ready_adapter():
     assert not registry.require(REALTIME).capabilities.supports_quiet_context_injection
     assert not registry.require(REALTIME).capabilities.supports_usage_events
     assert registry.require(LIVE).adapter_status is VoiceAdapterStatus.READY
+    assert registry.require(LIVE_1).adapter_status is VoiceAdapterStatus.READY
     registry.validate(DuplexVoiceConfig(LIVE), require_ready=True)
+    registry.validate(DuplexVoiceConfig(LIVE_1), require_ready=True)
+    with pytest.raises(VoiceConfigError, match="Unsupported voice selection"):
+        registry.validate(DuplexVoiceConfig(VoiceModelRef("openai", "gpt-live-9")))
+
+
+def test_duplex_settings_default_is_live_1_1_and_both_live_models_are_selectable():
+    duplex = next(item for item in default_voice_registry().settings_architectures() if item["id"] == "duplex")
+    assert duplex["defaults"]["conversation_model"] == {"provider_id": "openai", "model_id": "gpt-live-1.1"}
+    assert [(option["model_id"], option["selectable"]) for option in duplex["conversation_models"]] == [
+        ("gpt-live-1.1", True), ("gpt-live-1", True)]
+
+
+def test_stored_gpt_live_1_is_read_back_unchanged_and_never_rewritten_to_the_default():
+    stored = {"schema_version": 1, "config": {"architecture": "duplex",
+                                             "conversation_model": {"provider_id": "openai", "model_id": "gpt-live-1"}},
+              "compatibility": None}
+    before = deepcopy(stored)
+    selection = decode_voice_architecture(stored)
+    assert selection.config.conversation_model == LIVE_1
+    assert selection.to_dict()["config"]["conversation_model"] == {"provider_id": "openai", "model_id": "gpt-live-1"}
+    assert stored == before
 
 
 def test_gemini_discovery_requires_declared_method_not_name_or_realtime_role():
@@ -220,6 +243,11 @@ def test_capabilities_reject_truthy_nonbools():
 
 def test_catalog_live_is_not_a_text_or_realtime_adapter_model():
     assert _openai_roles("gpt-live-1") == ("duplex",)
+    assert _openai_roles("gpt-live-1.1") == ("duplex",)
+    assert _openai_roles("GPT-Live-1.1") == ("duplex",)
+    # Exact ids only: an unknown Live model is not offered as Duplex before the adapter speaks it.
+    for unknown in ("gpt-live-2", "gpt-live-9", "gpt-live-1.1-preview"):
+        assert _openai_roles(unknown) != ("duplex",)
     assert _openai_roles("gpt-5.6-luna") == ("text",)
     models = [{"id": "gpt-live-1", "roles": ("duplex",)}, {"id": "gpt-realtime-2.1", "roles": ("realtime",)}]
     assert filter_by_role(models, "duplex") == models[:1]

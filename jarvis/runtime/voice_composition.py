@@ -4,11 +4,12 @@ import hashlib
 import json
 import os
 
-from jarvis.domain.voice_architecture import DuplexVoiceConfig, FrontBrainVoiceConfig, VoiceConfigError, VoiceModelRef
+from jarvis.domain.voice_architecture import DuplexVoiceConfig, FrontBrainVoiceConfig, VoiceConfigError
 from jarvis.runtime.back_brain_delegation import delegation_enabled
 from jarvis.runtime.voice_architecture_config import VoiceArchitectureSettings, load_voice_architecture
 from jarvis.runtime.voice_stack import OPENAI_REALTIME
 from jarvis.runtime.voice_capabilities import default_voice_registry
+from jarvis.v2_config import LIVE_MODELS
 from jarvis.domain.conversation_prompt import CONVERSATION_PROMPT_ID
 from jarvis.domain.front_brain_prompt import FRONT_BRAIN_PROMPT_ID
 from jarvis.domain.live_prompt import LIVE_PROMPT_ID
@@ -61,8 +62,9 @@ def resolve_voice_composition(settings, *, environ=None) -> VoiceComposition:
                                 back_brain_delegation=not contained)
     config = selection.config
     if isinstance(config, DuplexVoiceConfig):
-        if config.conversation_model != VoiceModelRef("openai", "gpt-live-1"):
-            raise VoiceConfigError("voice_adapter_not_ready", "Duplex requires openai/gpt-live-1")
+        if config.conversation_model.provider_id != "openai" or config.conversation_model.model_id not in LIVE_MODELS:
+            raise VoiceConfigError("voice_adapter_not_ready",
+                                   "Duplex requires one of " + ", ".join(f"openai/{model}" for model in LIVE_MODELS))
         default_voice_registry().validate(config, require_ready=True)
         return VoiceComposition(selection, OPENAI_REALTIME.id)
     model = config.reflex_model if isinstance(config, FrontBrainVoiceConfig) else config.conversation_model

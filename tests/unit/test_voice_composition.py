@@ -23,11 +23,20 @@ def test_explicit_config_selects_exact_provider_instead_of_inactive_stack(mode):
     assert result.selection.config == mode and len(result.configuration_id) == 64
 
 
-def test_duplex_selects_the_ready_gpt_live_adapter():
-    config = DuplexVoiceConfig(VoiceModelRef("openai", "gpt-live-1"))
+@pytest.mark.parametrize("model", ["gpt-live-1.1", "gpt-live-1"])
+def test_duplex_selects_the_ready_gpt_live_adapter(model):
+    config = DuplexVoiceConfig(VoiceModelRef("openai", model))
     result = resolve_voice_composition({"voice_architecture": VoiceArchitectureSettings(config).to_dict()}, environ={})
     assert result.direct_conversation and result.stack_id == "openai_realtime"
     assert result.selection.config == config
+
+
+@pytest.mark.parametrize("ref", [VoiceModelRef("openai", "gpt-live-9"), VoiceModelRef("google", "gpt-live-1.1")])
+def test_duplex_refuses_a_live_model_the_adapter_does_not_speak(ref):
+    settings = {"voice_architecture": {"schema_version": 1, "compatibility": None, "config": {
+        "architecture": "duplex", "conversation_model": {"provider_id": ref.provider_id, "model_id": ref.model_id}}}}
+    with pytest.raises(VoiceConfigError):
+        resolve_voice_composition(settings, environ={})
 
 
 @pytest.mark.parametrize("mode", ["legacy", "continuous_brain"])

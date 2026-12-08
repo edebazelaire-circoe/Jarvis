@@ -153,7 +153,13 @@ def test_metadata_has_valid_defaults_bounds_and_detached_model_options(control):
         ({
             "voice_stack": "gemini_live",
             "voice_architecture": VoiceArchitectureSettings(
-                DuplexVoiceConfig(VoiceModelRef("openai", "gpt-live-1"))
+                DuplexVoiceConfig(VoiceModelRef("openai", "gpt-live-1.1"))
+            ).to_dict(),
+        }, "openai_realtime"),
+        ({
+            "voice_stack": "gemini_live",
+            "voice_architecture": VoiceArchitectureSettings(
+                DuplexVoiceConfig(VoiceModelRef("openai", "gpt-live-1"))  # stored 1.0 stays supported
             ).to_dict(),
         }, "openai_realtime"),
     ],
@@ -169,7 +175,7 @@ def test_echo_cancellation_uses_the_explicit_architecture_derived_stack(control,
     settings = {
         "voice_stack": "gemini_live",
         "voice_architecture": VoiceArchitectureSettings(
-            DuplexVoiceConfig(VoiceModelRef("openai", "gpt-live-1"))
+            DuplexVoiceConfig(VoiceModelRef("openai", "gpt-live-1.1"))
         ).to_dict(),
         "voice_stack_settings": {"openai_realtime": {"echo_cancellation": True}},
     }
@@ -189,7 +195,7 @@ def test_explicit_architecture_accepts_only_its_correlated_legacy_arch_aec_repor
     settings = {
         "voice_stack": "gemini_live",
         "voice_architecture": VoiceArchitectureSettings(
-            DuplexVoiceConfig(VoiceModelRef("openai", "gpt-live-1"))
+            DuplexVoiceConfig(VoiceModelRef("openai", "gpt-live-1.1"))
         ).to_dict(),
         "voice_stack_settings": {"openai_realtime": {"echo_cancellation": True}},
     }

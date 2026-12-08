@@ -42,7 +42,7 @@ def _selection(config: dict) -> dict:
     return {"voice_architecture": {"schema_version": 1, "config": config, "compatibility": None}}
 
 
-DUPLEX = _selection({"architecture": "duplex", "conversation_model": {"provider_id": "openai", "model_id": "gpt-live-1"}})
+DUPLEX = _selection({"architecture": "duplex", "conversation_model": {"provider_id": "openai", "model_id": "gpt-live-1.1"}})
 SIMPLE = _selection({"architecture": "simple", "conversation_model": {"provider_id": "openai", "model_id": "gpt-realtime-2.1"}})
 FRONT = _selection({"architecture": "front_brain", "reflex_model": {"provider_id": "openai", "model_id": "gpt-realtime-2.1"},
                     "analysis_model": {"provider_id": "openai", "model_id": "gpt-5.6-luna"}})

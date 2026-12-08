@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "revision": "t-2dad261d3cf2ae34",
+  "revision": "t-a2206cfd781364b0",
   "voice_architecture": {
     "id": "duplex",
     "label": "Duplex",
@@ -74,7 +74,7 @@
       "details": {
         "surface": "live",
         "surface_label": "GPT-Live",
-        "model": "gpt-live-1",
+        "model": "gpt-live-1.1",
         "stack": "openai_realtime"
       }
     },

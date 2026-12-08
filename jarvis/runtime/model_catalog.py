@@ -23,6 +23,7 @@ from typing import Any
 import aiohttp
 
 from jarvis.runtime.credentials import provider_spec
+from jarvis.v2_config import LIVE_MODELS
 
 # Un catalogue bouge à l'échelle de la semaine ; dix minutes suffisent à éviter
 # un aller-retour réseau à chaque ouverture des réglages.
@@ -43,7 +44,7 @@ class CatalogError(RuntimeError):
 
 def _openai_roles(model_id: str) -> tuple[str, ...]:
     name = model_id.lower()
-    if name == "gpt-live-1":
+    if name in LIVE_MODELS:  # exact ids only: an unknown gpt-live-* is not Duplex until the adapter speaks it
         return ("duplex",)
     if "realtime" in name:
         return ("realtime",)

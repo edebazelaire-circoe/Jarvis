@@ -87,10 +87,11 @@ def test_continuous_gemini_is_not_a_registered_prompt_program():
     assert failure.value.code == "prompt_target_unsupported"
 
 
-def test_duplex_has_live_rules_and_structured_initial_context_without_realtime_persona():
+@pytest.mark.parametrize("model", ["gpt-live-1.1", "gpt-live-1"])
+def test_duplex_has_live_rules_and_structured_initial_context_without_realtime_persona(model):
     context = {"recent_turns": [{"kind": "user", "content": "hello"}]}
     result = default_prompt_registry().resolve(
-        PromptTarget("conversation", "duplex", "openai", "gpt-live-1", "explicit", "session"),
+        PromptTarget("conversation", "duplex", "openai", model, "explicit", "session"),
         variables={"context": context},
     )
     assert channel(result, "session.instructions")["text"] == LIVE_OPERATING_RULES

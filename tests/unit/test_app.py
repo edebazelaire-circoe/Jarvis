@@ -356,12 +356,13 @@ async def test_explicit_duplex_reaches_credential_gate_before_session(tmp_path, 
     assert "connect" not in captured
 
 
-async def test_explicit_duplex_factory_selects_live_session(tmp_path, monkeypatch):
+@pytest.mark.parametrize("model", ["gpt-live-1.1", "gpt-live-1"])  # a stored gpt-live-1 reaches the session as is
+async def test_explicit_duplex_factory_selects_live_session(tmp_path, monkeypatch, model):
     from jarvis.domain.voice_architecture import DuplexVoiceConfig, VoiceModelRef
     from jarvis.runtime.live_frontend_session import LiveFrontendSession
     from jarvis.runtime.voice_architecture_config import VoiceArchitectureSettings
 
-    config = DuplexVoiceConfig(VoiceModelRef("openai", "gpt-live-1"))
+    config = DuplexVoiceConfig(VoiceModelRef("openai", model))
     captured = _voice_startup(tmp_path, monkeypatch, env_arch=None, overrides={
         "voice_architecture": VoiceArchitectureSettings(config).to_dict(),
     })

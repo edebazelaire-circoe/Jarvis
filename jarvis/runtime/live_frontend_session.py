@@ -25,6 +25,7 @@ from jarvis.runtime.conversation_context import selected_voice_context
 from jarvis.runtime.live_delegation import LiveDelegationController
 from jarvis.runtime.live_primary_owner import DurableLiveSessionOwner
 from jarvis.runtime.voice_observations import VoiceObservationDispatcher
+from jarvis.v2_config import DEFAULT_LIVE_MODEL
 
 
 MAX_REQUEST_UTF8 = 8192
@@ -137,7 +138,7 @@ class LiveFrontendSession:
                       start_timeout_s: float = 15.0, ack_timeout_s: float = 15.0,
                       close_timeout_s: float = 5.0, queue_limit: int = 256,
                       core=None, prompt_overrides=None, **_unused):
-        mode = architecture_config or DuplexVoiceConfig(VoiceModelRef("openai", "gpt-live-1"))
+        mode = architecture_config or DuplexVoiceConfig(VoiceModelRef("openai", DEFAULT_LIVE_MODEL))
         from jarvis.runtime.prompt_runtime import prompt_channel, prompt_evidence, resolve_prompt
         resolution = resolve_prompt(
             PromptTarget("conversation", "duplex", "openai", mode.conversation_model.model_id, "explicit", "session"),

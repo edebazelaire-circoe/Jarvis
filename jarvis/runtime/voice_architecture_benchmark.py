@@ -43,6 +43,7 @@ from jarvis.runtime.voice_architecture_config import VoiceArchitectureSettings
 from jarvis.runtime.voice_capabilities import default_voice_registry
 from jarvis.runtime.voice_composition import VoiceComposition, resolve_voice_composition
 from jarvis.runtime.voice_metrics import COUNT_KEYS, LATENCY_KEYS, VoiceSessionMetricRecorder
+from jarvis.v2_config import DEFAULT_LIVE_MODEL
 
 
 SUITE_SCHEMA = "jarvis.voice_benchmark.cross_architecture_suite"
@@ -376,7 +377,7 @@ def _configurations() -> tuple[VoiceModeConfig, ...]:
     return (
         SimpleVoiceConfig(realtime_mini),
         FrontBrainVoiceConfig(realtime_mini, VoiceModelRef("openai", "gpt-5.6-luna"), True, "low"),
-        DuplexVoiceConfig(VoiceModelRef("openai", "gpt-live-1"), True, 60.0),
+        DuplexVoiceConfig(VoiceModelRef("openai", DEFAULT_LIVE_MODEL), True, 60.0),
     )
 
 
