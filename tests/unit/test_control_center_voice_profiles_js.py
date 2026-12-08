@@ -277,3 +277,50 @@ def test_no_key_reaches_the_payload_or_the_page_and_no_text_is_truncated(tmp_pat
     for forbidden in ("text-overflow", "line-clamp", "-webkit-box-orient"):
         assert forbidden not in module and forbidden not in styles
     assert "…" not in text_of(html)
+
+
+# ------------------------------------------------- composition du mode assistant (un seul contrôle, deux endroits)
+
+
+def composition_setting(stored: object) -> dict:
+    from jarvis.runtime.assistant_containment import voice_composition_payload
+    return voice_composition_payload({} if stored is None else {"assistant_voice_composition": stored})
+
+
+def composition_html(tmp_path: Path, setting: dict, view: dict | None = None) -> str:
+    return node_eval(tmp_path, f"M.compositionHtml({json.dumps(setting)},{json.dumps(view or {})})")
+
+
+def test_composition_is_a_compact_two_option_control_built_from_the_server_choices(tmp_path):
+    setting = composition_setting(None)
+    html = composition_html(tmp_path, setting, {"idPrefix": "vpComposition"})
+    buttons = re.findall(r'<button type="button" class="vc-opt" data-composition-choice="([^"]+)" aria-pressed="(true|false)">([^<]+)</button>', html)
+    assert buttons == [(c["id"], "true" if c["id"] == setting["value"] else "false", c["label"]) for c in setting["choices"]]
+    assert 'role="group" aria-label="Composition de la voix"' in html and "<legend>Composition de la voix</legend>" in html
+    # Seule la phrase de l'option choisie est montrée, avec son modèle.
+    duplex = setting["choices"][0]
+    assert text_of(re.search(r'<p class="vc-desc"[^>]*>(.*?)</p>', html, re.S).group(1)) == f"{duplex['description']} {duplex['live_model']}"
+    assert setting["choices"][1]["description"] not in unescape(html)
+    assert "Enregistré dès que vous choisissez" in html and "Simple et Front Brain restent verrouillés" in html
+    assert "data-composition-problem" not in html and "data-composition-restart" not in html
+
+
+def test_composition_states_problem_pending_switch_and_error(tmp_path):
+    invalid = composition_setting("turbo")
+    problem = composition_html(tmp_path, invalid)
+    assert 'aria-pressed="true"' not in problem and "vc-desc" not in problem
+    assert "Composition enregistrée illisible" in problem and "turbo" in problem
+    busy = composition_html(tmp_path, composition_setting(None), {"busy": "continuous_brain",
+                                                                   "pending": "Enregistrement de « Continu (retour arrière) » en cours"})
+    assert busy.count("disabled") == 2 and "data-composition-elapsed" in busy and "Enregistrement de" in busy
+    switching = composition_html(tmp_path, composition_setting("continuous_brain"), {"switchPending": True})
+    assert "Bascule demandée : la voix de Maestro redémarre" in switching
+    failed = composition_html(tmp_path, composition_setting(None), {"error": node_eval(
+        tmp_path, "M.describeError({code:'assistant_voice_composition_invalid',message:'Composition refusée.',status:400},'composition')")})
+    region = failed.split("data-composition-error>")[1].split("</div>")[0]
+    assert "Composition refusée." in region and "Code assistant_voice_composition_invalid" in text_of(failed)
+
+
+def test_the_voice_block_has_a_composition_slot_above_the_current_voice(tmp_path, control):
+    html = render(tmp_path, payload(control))
+    assert html.index("data-vp-composition-slot") < html.index('<dl class="vp-current">')

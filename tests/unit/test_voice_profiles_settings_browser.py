@@ -15,9 +15,10 @@ Ce que ce fichier prouve, par de vrais clics et de vraies frappes :
 - choisir : `POST /api/settings {"live_voice"}`, le fichier suit, la page le relit et le dit ;
 - écouter : « Maestro parle » se dit (409), puis l'extrait WAV se lit dans la page avec sa durée ;
 - retirer : confirmation sur place (Annuler rend le focus), retrait local, refus 409 pour la voix choisie ;
-- mode assistant : la composition enregistrée illisible se dit sans choix coché ; Continu se choisit au clavier,
-  s'enregistre par le pied, la bascule se dit ; Simple et Front Brain restent verrouillés ; Voix & transcription dit
-  alors pourquoi les voix originales sont inactives ;
+- mode assistant : la composition est en tête du bloc « Voix de Maestro » (et la même dans Avancé) ; la valeur
+  enregistrée illisible se dit sans choix pressé ; Continu se choisit au clavier et s'enregistre tout de suite (seul
+  `assistant_voice_composition` part, rien au brouillon du pied), le bloc dit alors pourquoi les voix originales sont
+  inactives ; revenir à Duplex annonce « Bascule demandée » ; Simple et Front Brain restent verrouillés ;
 - jamais la clé dans le DOM ni dans les réponses de lecture.
 
 Se saute si Chrome ou node manque. `JARVIS_BROWSER_SHOTS=<dossier>` garde les captures.
@@ -153,8 +154,22 @@ STATE = """(()=>{const a=document.activeElement;return {status:document.getEleme
   focus:a?(a.id||[...a.attributes].filter(x=>x.name.startsWith('data-vp')).map(x=>x.name+'='+x.value).join(' ')||a.tagName):null}})()"""
 STATUS = "document.getElementById('voiceProfilesStatus').textContent"
 ERROR = "document.getElementById('voiceProfilesError').textContent"
-SAVED = """(()=>({restart:(document.querySelector('[data-composition-restart]')||{}).textContent||null,
-  checked:(document.querySelector('[data-assistant-composition]:checked')||{}).value}))()"""
+#: L'état du contrôle de composition monté dans `slot` (bloc voix ou Avancé).
+COMPOSITION = """(slot=>{const h=document.querySelector(slot);if(!h)return null;
+  return {pressed:[...h.querySelectorAll('[data-composition-choice][aria-pressed=true]')].map(b=>b.dataset.compositionChoice),
+    labels:[...h.querySelectorAll('[data-composition-choice]')].map(b=>b.textContent),
+    desc:(h.querySelector('.vc-desc')||{}).textContent||null,problem:(h.querySelector('[data-composition-problem]')||{}).innerText||null,
+    status:(h.querySelector('[data-composition-status]')||{}).textContent||'',
+    restart:(h.querySelector('[data-composition-restart]')||{}).textContent||null,
+    focus:document.activeElement&&document.activeElement.dataset?document.activeElement.dataset.compositionChoice||null:null}})(%s)"""
+VOICE_SLOT = "[data-vp-composition-slot]"
+ARCH_SLOT = "[data-assistant-composition-slot]"
+
+
+def composition(slot: str) -> str:
+    return COMPOSITION % json.dumps(slot)
+
+
 LEAK = f"document.documentElement.outerHTML.includes({json.dumps(KEY)})"
 
 
@@ -169,6 +184,7 @@ async def test_list_create_select_listen_and_remove_against_the_real_routes(loca
         eval_("""(()=>({rows:[...document.querySelectorAll('[data-vp-voice]')].map(e=>e.dataset.vpVoice),
           chosen:document.querySelector('.vp-voice[aria-current=true]').dataset.vpVoice,
           builtinOpen:document.querySelector('[data-vp-builtin]').open,
+          composition:document.querySelector('[data-vp-composition-slot]').childElementCount,
           current:document.querySelector('.vp-current').innerText.replace(/\\s+/g,' ')}))()""", "initial"),
         # --- créer : garde locale, attente visible, double clic sans effet, voix NON choisie
         click("[data-vp-create-open]"), wait("document.activeElement&&document.activeElement.id==='vp_name'"),
@@ -216,6 +232,7 @@ async def test_list_create_select_listen_and_remove_against_the_real_routes(loca
     step = out["steps"][0]
     initial = got(step, "initial")
     assert initial["rows"][:2] == [CUSTOM, OTHER] and initial["chosen"] == CUSTOM and initial["builtinOpen"] is False
+    assert initial["composition"] == 0  # mode local : la composition du mode assistant n'apparaît pas
     assert "Voix choisie Comédie animée" in initial["current"] and "Voix en service" in initial["current"]
 
     assert got(step, "local_guard")["focus"] == "vp_name" and got(step, "name_invalid") == "true"
@@ -260,51 +277,60 @@ async def test_list_create_select_listen_and_remove_against_the_real_routes(loca
     assert out["console"] == [], out["console"]
 
 
-async def test_assistant_mode_composition_problem_keyboard_choice_save_and_restart(assistant, tmp_path):
+async def test_assistant_mode_composition_in_the_voice_block_and_in_advanced_saves_at_once(assistant, tmp_path):
     shots = _shots(tmp_path)
+    saved = f"/enregistrée/.test(document.querySelector('{VOICE_SLOT} [data-composition-status]').textContent)"
     out = await drive(assistant.url, [{"width": 1440, "height": 900, "actions": [
-        wait("!!document.getElementById('openSettings')"), eval_("(openSettingsTab('architecture_compat'),0)"),
-        wait("!!document.querySelector('[data-assistant-composition-group]')", 10000),
-        eval_("""(()=>({problem:(document.querySelector('[data-composition-problem]')||{}).innerText,
-          checked:document.querySelectorAll('[data-assistant-composition]:checked').length,
-          labels:[...document.querySelectorAll('.vc-choice label')].map(l=>l.innerText.replace(/\\s+/g,' ')),
-          locked:document.querySelector('fieldset.assistant-locked').disabled}))()""", "initial"),
-        {"a": "shot", "path": str(shots / "assistant-problem.png")},
-        # Au clavier : le premier choix reçoit le focus, Espace le coche, flèche bas passe au retour arrière.
-        eval_("document.getElementById('assistantComposition_duplex').focus()"), key(" "),
-        wait("document.querySelector('[data-assistant-composition]:checked')"), key("ArrowDown"),
-        wait("(document.querySelector('[data-assistant-composition]:checked')||{}).value==='continuous_brain'"),
-        eval_("""(()=>({focus:document.activeElement.id,restart:(document.querySelector('[data-composition-restart]')||{}).textContent,
-          problem:!!document.querySelector('[data-composition-problem]')}))()""", "chosen"),
-        click("#modalSave"), wait("/Enregistré/.test(document.body.innerText)", 10000),
-        wait("!!document.querySelector('[data-assistant-composition-group]')", 10000),
-        eval_(SAVED, "saved"),
-        # Depuis une valeur illisible, Voice ne démarrait pas : rien à basculer (`plan_voice_switch`), rien n'est
-        # annoncé. Revenir à Duplex depuis le retour arrière, lui, demande une bascule, et la section la dit.
-        click("#assistantComposition_duplex"), click("#modalSave"),
-        wait("/Bascule demandée/.test((document.querySelector('[data-composition-restart]')||{}).textContent||'')", 10000),
-        eval_(SAVED, "switched"),
-        {"a": "shot", "path": str(shots / "assistant-saved.png")},
-        eval_("(openSettingsTab('architecture_compat'),0)"), click("#assistantComposition_continuous_brain"), click("#modalSave"),
-        wait("/Bascule demandée/.test((document.querySelector('[data-composition-restart]')||{}).textContent||'')", 10000),
-        *OPEN_VOICES, eval_("(document.querySelector('[data-vp-unusable]')||{}).textContent", "unusable"),
+        *OPEN_VOICES, wait(f"!!document.querySelector('{VOICE_SLOT} .vc-seg')"),
+        eval_(composition(VOICE_SLOT), "initial"),
+        eval_(f"document.querySelector('{VOICE_SLOT}').compareDocumentPosition(document.querySelector('.vp-current'))&4", "on_top"),
+        {"a": "shot", "path": str(shots / "voice-block-problem.png")},
+        # Au clavier : le bouton « Continu » reçoit le focus, Entrée l'enregistre tout de suite (sans le pied).
+        eval_(f"document.querySelector('{VOICE_SLOT} [data-composition-choice=continuous_brain]').focus()"), key("Enter"),
+        wait(saved, 10000), wait("!!document.querySelector('[data-vp-unusable]')", 10000),
+        eval_(composition(VOICE_SLOT), "continu"), eval_("(document.querySelector('[data-vp-unusable]')||{}).textContent", "unusable"),
+        eval_("SET.dirty", "dirty"),
+        # Depuis le retour arrière, revenir à Duplex demande une bascule ; les voix originales redeviennent actives.
+        click(f"{VOICE_SLOT} [data-composition-choice=duplex]"),
+        wait(f"/Bascule demandée/.test((document.querySelector('{VOICE_SLOT} [data-composition-restart]')||{{}}).textContent||'')", 10000),
+        wait("!document.querySelector('[data-vp-unusable]')", 10000),
+        eval_(composition(VOICE_SLOT), "duplex"),
+        {"a": "shot", "path": str(shots / "voice-block-switch.png")},
+        # Le même contrôle dans Avancé › Architecture & compatibilité : même valeur, même enregistrement immédiat.
+        eval_("(openSettingsTab('architecture_compat'),0)"), wait(f"!!document.querySelector('{ARCH_SLOT} .vc-seg')", 10000),
+        eval_(composition(ARCH_SLOT), "advanced"),
+        eval_("document.querySelector('fieldset.assistant-locked').disabled", "locked"),
+        click(f"{ARCH_SLOT} [data-composition-choice=continuous_brain]"),
+        wait(f"/enregistrée/.test(document.querySelector('{ARCH_SLOT} [data-composition-status]').textContent)", 10000),
+        eval_(composition(ARCH_SLOT), "advanced_saved"),
         eval_(LEAK, "leak"),
+    ]}, {"width": 390, "height": 844, "actions": [
+        *OPEN_VOICES, wait(f"!!document.querySelector('{VOICE_SLOT} .vc-seg')"),
+        eval_(f"""(()=>{{const h=document.querySelector('{VOICE_SLOT}');return {{wide:[...h.querySelectorAll('*')].filter(e=>e.getBoundingClientRect().right>innerWidth+1).length}}}})()""", "narrow"),
     ]}])
     step = out["steps"][0]
     initial = got(step, "initial")
-    assert "Composition enregistrée illisible" in initial["problem"] and "turbo" in initial["problem"]
-    assert initial["checked"] == 0 and initial["locked"] is True
-    assert initial["labels"][0].startswith("Duplex GPT-Live (par défaut)") and initial["labels"][1] == "Continu (retour arrière)"
-    chosen = got(step, "chosen")
-    assert chosen["focus"] == "assistantComposition_continuous_brain" and "redémarre avec cette composition" in chosen["restart"]
-    assert chosen["problem"] is False
-    assert got(step, "saved") == {"checked": "continuous_brain", "restart": None}
-    switched = got(step, "switched")
-    assert switched["checked"] == "duplex" and "Bascule demandée" in switched["restart"]
-    assert assistant.stored()["assistant_voice_composition"] == "continuous_brain"
-    sent = [json.loads(r["body"]) for r in posts(out, "/api/settings")]
-    assert [b["assistant_voice_composition"] for b in sent] == ["continuous_brain", "duplex", "continuous_brain"]
-    assert all("architecture" not in b.get("voice", {}) for b in sent)
+    assert initial["pressed"] == [] and "Composition enregistrée illisible" in initial["problem"] and "turbo" in initial["problem"]
+    assert initial["labels"] == ["Duplex GPT-Live (par défaut)", "Continu (retour arrière)"] and initial["desc"] is None
+    assert got(step, "on_top") == 4  # avant la voix choisie : en tête du bloc
+    continu = got(step, "continu")
+    assert continu["pressed"] == ["continuous_brain"] and continu["focus"] == "continuous_brain" and continu["problem"] is None
+    assert "ne répond jamais seule" in continu["desc"] and "« Continu (retour arrière) » enregistrée" in continu["status"]
+    # Depuis une valeur illisible la Voix ne démarrait pas : aucune bascule à annoncer (`plan_voice_switch`).
+    assert continu["restart"] is None and "prochain démarrage" in continu["status"]
     assert "Voix originales inactives" in got(step, "unusable")
+    assert got(step, "dirty") is False  # rien au brouillon du pied
+    duplex = got(step, "duplex")
+    assert duplex["pressed"] == ["duplex"] and "Bascule demandée" in duplex["restart"] and "gpt-live-1.1" in duplex["desc"]
+    advanced = got(step, "advanced")
+    assert advanced["pressed"] == ["duplex"] and advanced["labels"] == initial["labels"] and "Bascule demandée" in advanced["restart"]
+    assert got(step, "locked") is True
+    assert got(step, "advanced_saved")["pressed"] == ["continuous_brain"]
+    assert assistant.stored()["assistant_voice_composition"] == "continuous_brain"
+    # Chaque choix envoie ce seul champ, tout de suite ; jamais l'architecture locale.
+    sent = [json.loads(r["body"]) for r in posts(out, "/api/settings")]
+    assert sent == [{"assistant_voice_composition": "continuous_brain"}, {"assistant_voice_composition": "duplex"},
+                    {"assistant_voice_composition": "continuous_brain"}]
     assert got(step, "leak") is False
+    assert got(out["steps"][1], "narrow") == {"wide": 0}
     assert out["console"] == [], out["console"]

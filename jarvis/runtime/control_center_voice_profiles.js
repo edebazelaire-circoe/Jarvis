@@ -27,7 +27,7 @@
     remove:voice=>`/api/voices/${encodeURIComponent(voice)}`,
   });
   /* Échéances côté page, au-delà de celles du serveur (création : 30 s chez OpenAI ; écoute : 45 s par la route). */
-  const WAIT_MS=Object.freeze({read:15000,select:20000,remove:15000,create:45000,preview:60000});
+  const WAIT_MS=Object.freeze({read:15000,select:20000,remove:15000,create:45000,preview:60000,composition:20000});
 
   /* Phrase de repli par code, quand le serveur n'en donne pas (corps vide, page sans réponse). Le serveur écrit déjà
      en français la cause réelle (`docs/voice-profiles.md` § 7) : c'est elle qui est montrée d'abord, jamais remplacée
@@ -237,6 +237,7 @@
   function html(state,view){
     const v=view||{};
     return `<div class="vp" data-voice-profiles-view>
+      <div class="vp-composition" data-vp-composition-slot></div>
       <div class="vp-live" id="voiceProfilesStatus" role="status" aria-live="polite">${pendingHtml(v)}${v.pending?'':esc(v.status||'')}</div>
       <div class="vp-live vp-error" id="voiceProfilesError" role="alert">${errorHtml(v.error)}</div>
       <div class="vp-body">${bodyHtml(state,v)}</div></div>`;
@@ -246,6 +247,103 @@
     if(!v.pending)return '';
     return `<span class="vp-spin" aria-hidden="true"></span><span>${esc(v.pending)}</span> <span class="vp-elapsed" aria-hidden="true" data-vp-elapsed>${esc(v.elapsed||0)} s</span>`
       +(v.pendingNote?` <span class="hint">${esc(v.pendingNote)}</span>`:'');
+  }
+
+  /* Une requête bornée : `{ok, status, code, body, headers, blob?}` ; jamais d'exception pour un refus du serveur.
+     Le corps d'une erreur de route est `{ok:false, error:{…}}` ; celui de `/api/settings` est une phrase, son code
+     voyage dans l'en-tête `X-Jarvis-Error-Code`. */
+  async function request(doFetch,waits,path,init,kind,opt){
+    const controller=typeof AbortController==='function'?new AbortController():null;
+    const timer=setTimeout(()=>{if(controller)controller.abort()},waits[kind]);
+    try{
+      const response=await doFetch(path,{...(init||{}),...(controller?{signal:controller.signal}:{})});
+      const headerCode=response.headers&&response.headers.get?response.headers.get('X-Jarvis-Error-Code'):null;
+      if(response.ok&&opt&&opt.blob){const blob=await response.blob();return {ok:true,status:response.status,blob,headers:response.headers}}
+      const text=await response.text();let body=null;
+      try{body=text?JSON.parse(text):null}catch(_e){body=null /* `/api/settings` répond en texte : gardé ci-dessous */}
+      if(response.ok&&!(body&&body.ok===false))return {ok:true,status:response.status,body,headers:response.headers};
+      const err=body&&typeof body.error==='object'&&body.error?body.error:{};
+      return {ok:false,status:response.status,error:{code:err.code||headerCode||'',message:err.message||(body?'':text.trim()),
+        detail:err.detail??null,provider_status:err.provider_status??null,provider_message:err.provider_message??null,status:response.status}};
+    }catch(e){
+      const timedOut=e&&e.name==='AbortError';
+      return {ok:false,status:0,error:{code:timedOut?'page_timeout':'page_network',
+        message:timedOut?`Aucune réponse après ${Math.round(waits[kind]/1000)} s : l’action n’est peut-être pas terminée. L’état a été relu.`:String(e&&e.message||e),status:0}};
+    }finally{clearTimeout(timer)}
+  }
+
+
+  /* --- Composition de la voix en mode assistant (décision Human Q2 : retour arrière choisissable dans les réglages) ---
+     Une seule implémentation, montée à deux endroits : en tête du bloc « Voix de Maestro » (Voix & transcription) et
+     dans Avancé › Architecture & compatibilité. Les choix, libellés, descriptions, la valeur et le problème viennent du
+     serveur (`assistant_containment.voice_composition`) ; le choix s'enregistre tout de suite par
+     `POST /api/settings {"assistant_voice_composition": <id>}`, seul champ envoyé ; le serveur décide la bascule de Voice
+     (`voice.switch`), que le contrôle dit. Deux boutons `aria-pressed` plutôt que des boutons radio : une flèche ne doit
+     jamais enregistrer (ni redémarrer la voix) à chaque frappe. */
+  function compositionHtml(setting,view){
+    const s=setting||{},v=view||{},prefix=slug(v.idPrefix||'vc'),choices=s.choices||[];
+    const current=choices.find(c=>c.id===s.value)||null,busy=!!v.busy;
+    const buttons=choices.map(c=>`<button type="button" class="vc-opt" data-composition-choice="${esc(c.id)}" aria-pressed="${c.id===s.value?'true':'false'}"${busy?' disabled':''}>${esc(c.label)}</button>`).join('');
+    const problem=s.problem?`<div class="notice bad" data-composition-problem><strong>Composition enregistrée illisible.</strong> ${esc(s.problem.message)}<div class="hint">Choisissez une composition : elle est enregistrée tout de suite.</div></div>`:'';
+    const desc=current?`<p class="vc-desc" id="${prefix}_desc">${esc(current.description)}${current.live_model?` <span class="tag">${esc(current.live_model)}</span>`:''}</p>`:'';
+    const sw=v.switchPending?'<div class="notice info" data-composition-restart>Bascule demandée : la voix de Maestro redémarre avec les réglages enregistrés.</div>':'';
+    return `<fieldset class="vc" data-assistant-composition-group aria-describedby="${prefix}_desc ${prefix}_hint"><legend>Composition de la voix</legend>
+      <div class="vc-seg" role="group" aria-label="Composition de la voix">${buttons}</div>${desc}${problem}
+      <div class="vc-live" role="status" aria-live="polite" data-composition-status>${v.pending?`<span class="vp-spin" aria-hidden="true"></span><span>${esc(v.pending)}</span> <span class="vp-elapsed" aria-hidden="true" data-composition-elapsed>${esc(v.elapsed||0)} s</span>`:esc(v.status||'')}</div>
+      <div class="vc-live vp-error" role="alert" data-composition-error>${errorHtml(v.error)}</div>${sw}
+      <p class="hint" id="${prefix}_hint">Enregistré dès que vous choisissez. Simple et Front Brain restent verrouillés : en mode assistant, seul votre assistant Symphonia répond sur le fond.</p></fieldset>`;
+  }
+
+  /* `opts` : `fetch`, `setting()` (le réglage servi, relu à chaque rendu), `switchPending()` (bascule demandée selon les
+     derniers réglages lus), `onSettings(data)` (la page garde les réglages renvoyés), `onSaved(choice)` (le bloc relit
+     ses voix), `isCurrent()`, `idPrefix`, `log`, `waitMs`. Renvoie `{render, destroy, destroyed}`. */
+  function createComposition(host,options){
+    const opts=options||{};
+    const doFetch=opts.fetch||((...args)=>root.fetch(...args));
+    const log=opts.log||root.console;
+    const waits={...WAIT_MS,...(opts.waitMs||{})};
+    const view={busy:null,pending:'',elapsed:0,status:'',error:null,idPrefix:opts.idPrefix||'vc'};
+    let dead=false,ticker=null;
+    const alive=()=>!dead&&(!opts.isCurrent||opts.isCurrent());
+    const setting=()=>(typeof opts.setting==='function'?opts.setting():null);
+    function render(focus){
+      if(!alive())return;
+      const s=setting();
+      if(!s){host.innerHTML='';return}
+      const draw=()=>{host.innerHTML=compositionHtml(s,{...view,switchPending:typeof opts.switchPending==='function'&&opts.switchPending()});
+        host.querySelectorAll('[data-composition-choice]').forEach(b=>b.addEventListener('click',()=>choose(b.dataset.compositionChoice)));
+        host.querySelectorAll('[data-vp-open-keys]').forEach(b=>b.addEventListener('click',()=>{if(typeof opts.openKeys==='function')opts.openKeys()}))};
+      const UI=root.JarvisSettingsUI;
+      if(UI&&typeof UI.keepFocus==='function')UI.keepFocus(host,draw);else draw();
+      if(focus){const el=host.querySelector(focus);if(el)el.focus({preventScroll:true})}
+    }
+    const focusOf=id=>`[data-composition-choice="${String(id).replace(/["\\]/g,'\\$&')}"]`;
+    async function choose(id){
+      const s=setting();
+      if(view.busy||!s||id===s.value)return;
+      const choice=(s.choices||[]).find(c=>c.id===id),label=choice?choice.label:id;
+      view.busy=id;view.pending=`Enregistrement de « ${label} » en cours`;view.elapsed=0;view.status='';view.error=null;
+      const started=Date.now();clearInterval(ticker);
+      ticker=setInterval(()=>{if(!alive()){clearInterval(ticker);return}view.elapsed=Math.round((Date.now()-started)/1000);
+        const el=host.querySelector('[data-composition-elapsed]');if(el)el.textContent=`${view.elapsed} s`},1000);
+      render();
+      const result=await request(doFetch,waits,ROUTES.settings,{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({assistant_voice_composition:id})},'composition');
+      clearInterval(ticker);ticker=null;view.busy=null;view.pending='';
+      if(dead)return;
+      if(!result.ok){
+        view.error=describeError(result.error,'composition');
+        log.error('voice_composition_save_failed',{composition:id,code:view.error.code,status:result.status});
+        render(focusOf(id));return;
+      }
+      if(typeof opts.onSettings==='function')opts.onSettings(result.body);
+      const switching=!!(result.body&&result.body.voice&&result.body.voice.switch&&result.body.voice.switch.pending);
+      log.info('voice_composition_saved',{composition:id,switching});
+      view.status=switching?`« ${label} » enregistrée.`:`« ${label} » enregistrée : elle s’appliquera au prochain démarrage de la voix.`;
+      render(focusOf(id));
+      if(typeof opts.onSaved==='function')opts.onSaved(id);
+    }
+    return {render,get destroyed(){return dead},destroy(){dead=true;clearInterval(ticker);ticker=null}};
   }
 
   /* `opts` : `fetch` (celui de la page par défaut), `isCurrent()` (faux dès que la section est quittée),
@@ -267,7 +365,7 @@
       const UI=root.JarvisSettingsUI;
       const draw=()=>{
         const body=host.querySelector('.vp-body'),status=host.querySelector('#voiceProfilesStatus'),error=host.querySelector('#voiceProfilesError');
-        if(!body||!status||!error){host.innerHTML=html(state,view);bind();return}
+        if(!body||!status||!error){host.innerHTML=html(state,view);mountComposition();bind();return}
         /* L'extrait en cours de lecture survit au rendu : le même élément `<audio>` est remis à sa place. */
         const playing=host.querySelector('[data-vp-audio] audio');
         body.innerHTML=bodyHtml(state,view);
@@ -322,27 +420,19 @@
       for(const name of ['name','description','script_hint']){const el=form.elements[name];if(el)view.form[name]=el.value}
     }
 
-    /* Une requête bornée : `{ok, status, code, body, headers, blob?}` ; jamais d'exception pour un refus du serveur.
-       Le corps d'une erreur de route est `{ok:false, error:{…}}` ; celui de `/api/settings` est une phrase, son code
-       voyage dans l'en-tête `X-Jarvis-Error-Code`. */
-    async function call(path,init,kind,opt){
-      const controller=typeof AbortController==='function'?new AbortController():null;
-      const timer=setTimeout(()=>{if(controller)controller.abort()},waits[kind]);
-      try{
-        const response=await doFetch(path,{...(init||{}),...(controller?{signal:controller.signal}:{})});
-        const headerCode=response.headers&&response.headers.get?response.headers.get('X-Jarvis-Error-Code'):null;
-        if(response.ok&&opt&&opt.blob){const blob=await response.blob();return {ok:true,status:response.status,blob,headers:response.headers}}
-        const text=await response.text();let body=null;
-        try{body=text?JSON.parse(text):null}catch(_e){body=null /* `/api/settings` répond en texte : gardé ci-dessous */}
-        if(response.ok&&!(body&&body.ok===false))return {ok:true,status:response.status,body,headers:response.headers};
-        const err=body&&typeof body.error==='object'&&body.error?body.error:{};
-        return {ok:false,status:response.status,error:{code:err.code||headerCode||'',message:err.message||(body?'':text.trim()),
-          detail:err.detail??null,provider_status:err.provider_status??null,provider_message:err.provider_message??null,status:response.status}};
-      }catch(e){
-        const timedOut=e&&e.name==='AbortError';
-        return {ok:false,status:0,error:{code:timedOut?'page_timeout':'page_network',
-          message:timedOut?`Aucune réponse après ${Math.round(waits[kind]/1000)} s : l’action n’est peut-être pas terminée. L’état a été relu.`:String(e&&e.message||e),status:0}};
-      }finally{clearTimeout(timer)}
+    const call=(path,init,kind,opt)=>request(doFetch,waits,path,init,kind,opt);
+    /* Mode assistant : la composition en tête du bloc (`opts.composition()` rend le réglage servi, `null` hors de ce
+       mode). Son emplacement est hors du corps redessiné : le contrôle garde son état entre deux rendus du bloc. Après
+       un choix, les voix sont relues (« voix originales inactives » sous Continu). */
+    let composition=null;
+    function mountComposition(){
+      const slot=host.querySelector('[data-vp-composition-slot]');
+      if(composition){composition.destroy();composition=null}
+      if(!slot||typeof opts.composition!=='function'||!opts.composition())return;
+      composition=createComposition(slot,{fetch:doFetch,log,waitMs:opts.waitMs,idPrefix:'vpComposition',isCurrent:alive,
+        setting:opts.composition,switchPending:opts.switchPending,onSettings:opts.onSettings,openKeys:opts.openKeys,
+        onSaved:()=>{refresh()}});
+      composition.render();
     }
 
     /* Une action : l'interface se fige, l'attente se dit et se compte ; l'issue se dit ; la main est toujours rendue. */
@@ -381,6 +471,7 @@
       if(announce)view.status='État relu.';
       log.info('voice_profiles_loaded',{custom:(state.custom||[]).length,selected:chosen(state),runtime:!!state.runtime});
       render();
+      if(composition)composition.render();  // la bascule demandée a pu changer (choix d'une voix)
       return state;
     }
 
@@ -484,10 +575,10 @@
     }
 
     return {load,refresh,view,get state(){return state},get destroyed(){return dead},
-      destroy(){dead=true;clearInterval(ticker);ticker=null;dropAudio()}};
+      destroy(){dead=true;clearInterval(ticker);ticker=null;dropAudio();if(composition){composition.destroy();composition=null}}};
   }
 
-  const exported=Object.freeze({html,bodyHtml,create,describeError,ROUTES,WAIT_MS,MESSAGES});
+  const exported=Object.freeze({html,bodyHtml,create,describeError,compositionHtml,createComposition,ROUTES,WAIT_MS,MESSAGES});
   root.JarvisVoiceProfiles=exported;
   if(typeof module!=='undefined'&&module.exports)module.exports=exported;
 })(typeof window!=='undefined'?window:globalThis);

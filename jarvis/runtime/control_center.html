@@ -1549,19 +1549,26 @@ button.action.conn-danger{border-color:color-mix(in srgb,var(--danger) 55%,trans
 .vp-hint-text[open]>summary{margin-bottom:8px}
 .vp-form-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
 .vp :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-/* Composition de la voix en mode assistant (Avancé › Architecture & compatibilité) : deux choix, chacun avec sa phrase. */
-.vc-composition{display:grid;gap:10px;margin:0 0 22px;padding:14px 16px;border:1px solid var(--set-hair-2);border-radius:12px;min-width:0}
-.vc-composition>legend{padding:0 6px;font-size:13.5px;font-weight:600;color:var(--set-ink)}
-.vc-composition .notice{margin:0}
-.vc-composition>.hint{margin:0}
-.vc-choices{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:10px}
-.vc-choice{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 10px;align-items:start;padding:10px 12px;border:1px solid var(--set-hair);border-radius:10px}
-.vc-choice.is-checked{border-color:color-mix(in srgb,var(--accent) 55%,transparent);background:rgba(110,231,255,.05)}
-.vc-choice>input{margin:3px 0 0;accent-color:var(--accent)}
-.vc-choice>label{cursor:pointer;font-weight:600;font-size:13.5px;color:var(--set-ink);overflow-wrap:anywhere}
-.vc-choice .tag{white-space:nowrap;display:inline-block}
-.vc-choice-desc{grid-column:2;margin:0;font-size:12.5px;color:var(--set-ink-2);overflow-wrap:anywhere}
-.vc-choice :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+/* Composition de la voix en mode assistant (`JarvisVoiceProfiles.compositionHtml`, voix & Avancé) : deux options en
+   contrôle segmenté, la phrase de l'option choisie dessous. */
+.vc{display:grid;gap:8px;margin:0 0 18px;padding:12px 14px;border:1px solid var(--set-hair-2);border-radius:12px;min-width:0;max-width:900px}
+.vc>legend{padding:0 6px;font-size:13px;font-weight:600;color:var(--set-ink)}
+.vc .notice{margin:0}
+.vc>.hint{margin:0}
+.vc-seg{display:flex;flex-wrap:wrap;gap:3px;justify-self:start;max-width:100%;padding:3px;border:1px solid var(--set-hair-2);border-radius:10px;background:var(--set-field-bg)}
+.vc-opt{flex:1 1 auto;min-height:32px;padding:5px 12px;border:0;border-radius:7px;background:transparent;color:var(--set-ink-2);font:inherit;font-size:13px;cursor:pointer;overflow-wrap:anywhere;text-align:center}
+.vc-opt:hover:not(:disabled){color:var(--set-ink)}
+.vc-opt[aria-pressed=true]{background:rgba(110,231,255,.12);color:var(--accent);box-shadow:inset 0 0 0 1px rgba(110,231,255,.45);font-weight:600}
+.vc-opt:disabled{cursor:wait;opacity:.6}
+.vc-opt:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.vc-desc{margin:0;max-width:72ch;font-size:12.5px;color:var(--set-ink-2);overflow-wrap:anywhere}
+.vc .tag{white-space:nowrap;display:inline-block}
+.vc-live:empty{display:none}
+.vc-live{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:7px 11px;border:1px solid color-mix(in srgb,var(--ok) 32%,transparent);border-radius:9px;background:rgba(104,224,160,.06);font-size:12.5px;overflow-wrap:anywhere}
+.vc-live.vp-error{position:static}
+.vc-live.vp-error:not(:empty){display:grid;gap:4px}
+.vp-composition:empty{display:none}
+.vp-composition .vc{margin:0}
 .shortcut{display:grid;grid-template-columns:1fr 190px;gap:14px;align-items:center;padding:12px 0;border-bottom:1px solid rgba(113,144,160,.12)}
 .shortcut .desc{font-size:11px;color:var(--muted);line-height:1.5;margin-top:3px}
 .keycap{width:100%;border:1px solid var(--line);background:#0b141a;color:var(--text);padding:9px;border-radius:5px;font:inherit;cursor:pointer;text-align:center;letter-spacing:.06em}
@@ -5378,27 +5385,31 @@ function voiceContextHtml(section){
   }).join('');
 }
 /* Mode assistant (décision Human Q2 de maestro-duplex-live11-custom-voices) : la seule composition choisissable de ce
-   mode, `assistant_voice_composition`, décrite par le serveur (`assistant_containment.voice_composition` : choix, valeur,
-   problème). Le choix va au brouillon et part avec le pied « Enregistrer » ; le serveur décide alors la bascule de Voice
-   (`voice.switch`), que la section dit. Une valeur enregistrée illisible n'a aucun choix coché et se dit. */
-function assistantCompositionValue(setting){
-  const draft=SET.draft.assistant_voice_composition;
-  return draft!==undefined?draft:(setting.value??null);
+   mode, `assistant_voice_composition`. Un seul contrôle, `JarvisVoiceProfiles.createComposition`, monté ici (Avancé ›
+   Architecture & compatibilité) et en tête du bloc « Voix de Maestro » ; il s'enregistre tout de suite, sans le pied.
+   `assistantComposition()` : le réglage servi, `null` hors du mode assistant. */
+function assistantComposition(){
+  const c=SET.data&&SET.data.assistant_containment;
+  return c&&c.active===true&&c.voice_composition?c.voice_composition:null;
 }
-function assistantCompositionHtml(assistant){
-  const setting=assistant.voice_composition;
-  if(!setting)return '';
-  const value=assistantCompositionValue(setting),changed=SET.draft.assistant_voice_composition!==undefined&&SET.draft.assistant_voice_composition!==setting.value;
-  const items=(setting.choices||[]).map(choice=>{const id=`assistantComposition_${String(choice.id).replace(/[^a-zA-Z0-9_-]/g,'_')}`;
-    return `<div class="vc-choice${choice.id===value?' is-checked':''}"><input type="radio" id="${id}" name="assistantComposition" value="${esc(choice.id)}" data-assistant-composition${choice.id===value?' checked':''} aria-describedby="${id}_desc">`
-      +`<label for="${id}"><span class="vc-choice-label">${esc(choice.label)}</span>${choice.live_model?` <span class="tag">${esc(choice.live_model)}</span>`:''}</label>`
-      +`<p class="vc-choice-desc" id="${id}_desc">${esc(choice.description)}</p></div>`}).join('');
-  const problem=setting.problem&&!changed?`<div class="notice bad" data-composition-problem><strong>Composition enregistrée illisible.</strong> ${esc(setting.problem.message)}<div class="hint">Choisissez une composition, puis enregistrez.</div></div>`:'';
-  const pending=(SET.data.voice.switch||{}).pending===true;
-  const state=changed?'<div class="notice" data-composition-restart>À l’enregistrement, la voix de Maestro redémarre avec cette composition.</div>'
-    :pending?'<div class="notice info" data-composition-restart>Bascule demandée : la voix de Maestro redémarre pour appliquer la composition enregistrée.</div>':'';
-  return `<fieldset class="vc-composition" data-assistant-composition-group><legend>Composition de la voix</legend>${problem}<div class="vc-choices">${items}</div>${state}`
-    +'<p class="hint">Simple et Front Brain restent verrouillés : en mode assistant, seul votre assistant Symphonia répond sur le fond.</p></fieldset>';
+function voiceSwitchPending(){return !!(SET.data&&SET.data.voice&&SET.data.voice.switch&&SET.data.voice.switch.pending===true)}
+/* Un enregistrement de la voix (composition, voix Live) renvoie tous les réglages : seuls la composition, la voix Live et
+   l'état de bascule en sont repris, pour ne jamais écraser un brouillon du pied en cours. */
+function keepVoiceSettings(data){
+  if(!data||!data.voice||!SET.data)return;
+  SET.data={...SET.data,assistant_containment:data.assistant_containment||SET.data.assistant_containment,
+    voice:{...SET.data.voice,live_voice:data.voice.live_voice,switch:data.voice.switch}};
+}
+function destroyAssistantComposition(){if(SET.assistantComposition){SET.assistantComposition.destroy();SET.assistantComposition=null}}
+function mountAssistantComposition(revision){
+  destroyAssistantComposition();
+  const slot=$('#voicePanel [data-assistant-composition-slot]');
+  if(!slot||!currentVoicePanel(revision,'architecture_compat')||!assistantComposition())return;
+  if(!window.JarvisVoiceProfiles){console.error('voice_profiles_module_missing');slot.innerHTML='<div class="notice bad">Module des voix absent de la page : rechargez le Control Center.</div>';return}
+  SET.assistantComposition=JarvisVoiceProfiles.createComposition(slot,{idPrefix:'archComposition',
+    isCurrent:()=>currentVoicePanel(revision,'architecture_compat'),setting:assistantComposition,switchPending:voiceSwitchPending,
+    onSettings:keepVoiceSettings,openKeys:()=>openSettingsLink('providers')});
+  SET.assistantComposition.render();
 }
 /* `advanced_diagnostics` › `architecture_compat` : architecture versionnée, pile et mode historiques, invariants,
    réglage fin de la détection de parole et du vérificateur de locuteur. */
@@ -5410,7 +5421,7 @@ async function voiceArchitectureHtml(){
      composition de la voix se choisit (Duplex par défaut, Continu en retour arrière) ; le choix d'architecture locale est
      montré, conservé, mais verrouillé (le serveur refuse un changement, 409). */
   const assistant=SET.data.assistant_containment&&SET.data.assistant_containment.active===true?SET.data.assistant_containment:null;
-  let html=assistant?`<div class="notice" data-assistant-lock>Mode assistant Symphonia : ${esc(window.JarvisAssistantStatus?JarvisAssistantStatus.phrase():'votre assistant Symphonia')} est seul à répondre sur le fond, par Maestro Core. L’architecture locale ci-dessous est conservée et reprendra effet en mode local.</div>${assistantCompositionHtml(assistant)}<fieldset class="assistant-locked" disabled>`:'';
+  let html=assistant?`<div class="notice" data-assistant-lock>Mode assistant Symphonia : ${esc(window.JarvisAssistantStatus?JarvisAssistantStatus.phrase():'votre assistant Symphonia')} est seul à répondre sur le fond, par Maestro Core. L’architecture locale ci-dessous est conservée et reprendra effet en mode local.</div><div data-assistant-composition-slot></div><fieldset class="assistant-locked" disabled>`:'';
   html+='<h4 class="voice-group">Architecture versionnée</h4>'+arch.filter(item=>item.id==='architecture').map(voiceOptionHtml).join('');
   if(profile)html+=`<div class="hint">${esc(profile.description)}</div>`;
   if(query.compatibility_runtime&&!SET.architectureDirty)html+='<div class="notice">Compatibilité conservée. Enregistrer sans modifier l’architecture garde le fonctionnement actuel.</div><button class="action" data-architecture-activate>Utiliser explicitement cette architecture</button>';
@@ -6276,7 +6287,7 @@ function voiceSectionSpec(spec){
         advanced:!!spec.advanced,applies:'next_voice_start',body:`${voiceRestartHtml()}<div id="voicePanel"></div>`});
       return renderVoicePanel(context.revision);
     },
-    destroy(){destroyVoiceCatalog();destroyVoiceProfiles();++SET.voiceGeneration},
+    destroy(){destroyVoiceCatalog();destroyVoiceProfiles();destroyAssistantComposition();++SET.voiceGeneration},
   };
 }
 
@@ -6753,16 +6764,17 @@ function mountVoiceCatalog(revision){
 }
 async function renderVoicePanel(revision){
   if(!currentVoicePanel(revision))return;
-  const requestId=++SET.voiceGeneration;destroyVoiceCatalog();destroyVoiceProfiles();
+  const requestId=++SET.voiceGeneration;destroyVoiceCatalog();destroyVoiceProfiles();destroyAssistantComposition();
   const panel=$('#voicePanel');if(!panel)return;
   const html=await voicePanelHtml();
   if(!currentVoicePanel(revision)||requestId!==SET.voiceGeneration)return;
   panel.innerHTML=html;
   bindVoicePanel(revision);if(SET.voiceTab==='voice_output'){mountVoiceProfiles(revision);mountVoiceCatalog(revision)}
+  if(SET.voiceTab==='architecture_compat')mountAssistantComposition(revision);
 }
 /* Voix de Maestro (GPT-Live) : `control_center_voice_profiles.js`. Chaque rendu du panneau remonte la vue (l'ancien hôte
-   a disparu) ; le dernier état lu est montré pendant la relecture. Un choix de voix renvoie les réglages : seuls la
-   voix Live et l'état de bascule en sont repris, pour ne jamais écraser un brouillon en cours. */
+   a disparu) ; le dernier état lu est montré pendant la relecture. En mode assistant, la composition est en tête du
+   bloc (`assistantComposition`) ; les réglages renvoyés par un choix passent par `keepVoiceSettings`. */
 function destroyVoiceProfiles(){if(SET.voiceProfiles){SET.voiceProfiles.destroy();SET.voiceProfiles=null}}
 function mountVoiceProfiles(revision){
   if(!currentVoicePanel(revision,'voice_output'))return;
@@ -6772,7 +6784,7 @@ function mountVoiceProfiles(revision){
   SET.voiceProfiles=JarvisVoiceProfiles.create(host,{state:SET.voiceProfilesState||null,
     isCurrent:()=>currentVoicePanel(revision,'voice_output'),
     onState:state=>{SET.voiceProfilesState=state},
-    onSettings:data=>{if(data&&data.voice&&SET.data)SET.data={...SET.data,voice:{...SET.data.voice,live_voice:data.voice.live_voice,switch:data.voice.switch}}},
+    composition:assistantComposition,switchPending:voiceSwitchPending,onSettings:keepVoiceSettings,
     openKeys:()=>openSettingsLink('providers')});
   SET.voiceProfiles.load();
 }
@@ -6823,12 +6835,6 @@ function bindVoicePanel(revision){
   const panel=$('#voicePanel');if(!panel)return;
   panel.querySelectorAll('[data-voice-persistence]').forEach(element=>element.addEventListener('change',()=>voiceChanged(element,revision)));
   panel.querySelectorAll('[data-voice-architecture]').forEach(element=>element.addEventListener('change',()=>{voiceArchitectureChanged('architecture',element.value);renderVoicePanel(revision)}));
-  /* Composition du mode assistant : au brouillon ; le rendu suivant rend le focus au choix coché (flèches du groupe). */
-  panel.querySelectorAll('[data-assistant-composition]').forEach(element=>element.addEventListener('change',()=>{
-    if(!element.checked)return;
-    SET.draft.assistant_voice_composition=element.value;SET.dirty=true;say('Modifications non enregistrées.','');
-    renderVoicePanel(revision).then(()=>{const checked=$('#voicePanel [data-assistant-composition]:checked');if(checked)checked.focus({preventScroll:true})});
-  }));
   panel.querySelectorAll('[data-architecture-brain]').forEach(element=>element.addEventListener('click',()=>{SET.draft.voice.brain_compatibility=true;SET.architectureDirty=false;SET.dirty=true;say('Modifications non enregistrées.','');renderVoicePanel(revision)}));
   panel.querySelectorAll('[data-architecture-activate]').forEach(element=>element.addEventListener('click',()=>{voiceArchitectureChanged('architecture',voiceArchitectureConfig().architecture);renderVoicePanel(revision)}));
   panel.querySelectorAll('[data-architecture-field]').forEach(element=>element.addEventListener('change',()=>{
