@@ -1551,10 +1551,12 @@ async def test_office_noise_is_never_learned_as_speaker_echo():
 async def test_a_short_answer_right_after_jarvis_needs_his_name():
     """Phrases fantômes (carte urgente du 7 décembre 2026) : remplace « une réponse brève reste un tour ».
 
-    Juste après « Je l'applique ? », un « Non, arrête. » sans nom ne se distingue
-    pas d'un écho ou d'une hallucination qui validerait l'action à la place de
-    la personne : il ne part plus au cerveau (moins de 4 s après la parole). Le
-    nom l'emporte toujours, et la même réponse dite plus tard passe.
+    Sans capture duplex (aucune mesure de voix locale), juste après « Je
+    l'applique ? », un « Non, arrête. » sans nom ne se distingue pas d'un écho
+    ou d'une hallucination qui validerait l'action à la place de la personne :
+    il ne part pas au cerveau (moins de 4 s après la parole). Le nom l'emporte
+    toujours, et la même réponse dite plus tard passe. Avec une voix locale
+    confirmée, la réponse brève passe tout de suite (test suivant du fichier).
     """
 
     clock = ManualClock()
@@ -1876,8 +1878,9 @@ async def _say(bridge, queue, text: str, *, item_id: str, local_voice: bool, **p
     await bridge.wait_idle()
 
 
-async def test_ok_one_second_after_maestro_spoke_is_never_sent():
-    """« OK. » une seconde après « Je l'applique ? » : écho ou fantôme possible, jamais une validation."""
+async def test_ok_one_second_after_maestro_spoke_with_a_real_voice_is_sent():
+    """Choix de la personne (8 décembre 2026) : un « OK. » dit une seconde après « Je l'applique ? »,
+    porté par une voix locale confirmée, part au cerveau ; seule l'absence de cette preuve l'écarte."""
 
     clock = ManualClock()
     bridge, core, journal, queue, running = await _after_jarvis_spoke(GuardedAudio(guarded=True), clock)
@@ -1886,9 +1889,24 @@ async def test_ok_one_second_after_maestro_spoke_is_never_sent():
     await queue.put(None)
     await asyncio.wait_for(running, timeout=TIMEOUT_S)
 
+    assert [turn["content"] for turn in core.brain_turns] == ["OK."]
+    assert journal.of("voice.transcript_dropped") == []
+    assert journal.of("voice.turn_evidence")[0]["data"]["since_playback_ms"] == 1000
+
+
+async def test_ok_one_second_after_maestro_spoke_without_a_local_voice_is_never_sent():
+    """« OK. » une seconde après « Je l'applique ? » sans voix locale : écho ou fantôme possible, jamais une validation."""
+
+    clock = ManualClock()
+    bridge, core, journal, queue, running = await _after_jarvis_spoke(GuardedAudio(guarded=True), clock)
+    clock.now += 1
+    await _say(bridge, queue, "OK.", item_id="item-ok", local_voice=False)
+    await queue.put(None)
+    await asyncio.wait_for(running, timeout=TIMEOUT_S)
+
     assert core.brain_turns == []
     dropped = journal.of("voice.transcript_dropped")[0]["data"]
-    assert dropped["reason"] == "short_near_playback" and dropped["since_playback_ms"] == 1000
+    assert dropped["reason"] == "short_without_local_voice" and dropped["since_playback_ms"] == 1000
 
 
 async def test_ok_with_a_real_local_voice_ten_seconds_later_is_sent():

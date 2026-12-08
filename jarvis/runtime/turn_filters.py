@@ -205,7 +205,10 @@ def short_turn_reason(text: str, *, near_playback: bool, mean_logprob: float | N
     - `short_without_local_voice` : la capture locale n'a pas confirmé
       `SHORT_TURN_MIN_VOICE_MS` de voix (`None` : pas de capture duplex, pas de mesure) ;
     - `short_near_playback` : pendant la parole de JARVIS ou moins de
-      `SHORT_TURN_PLAYBACK_WINDOW_S` après.
+      `SHORT_TURN_PLAYBACK_WINDOW_S` après, quand rien ne prouve une vraie voix
+      (pas de mesure locale), ou pour un ordre d'arrêt (il coupe sans faire de
+      tour). Une voix locale confirmée suffit sinon : un « oui » dit juste après
+      une question passe (choix de la personne, 8 décembre 2026).
     """
 
     if mentions_address_name(text):
@@ -217,7 +220,7 @@ def short_turn_reason(text: str, *, near_playback: bool, mean_logprob: float | N
         return "short_low_confidence"
     if local_voice_ms is not None and local_voice_ms < SHORT_TURN_MIN_VOICE_MS:
         return "short_without_local_voice"
-    if near_playback:
+    if near_playback and (local_voice_ms is None or is_stop_request(text)):
         return "short_near_playback"
     return None
 

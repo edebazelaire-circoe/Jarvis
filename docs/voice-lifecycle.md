@@ -169,10 +169,11 @@ provider VAD alone, and no confidence nor local voice duration was asked for. No
 - **Short segments** (at most 2 words, hesitations excluded; `turn_filters.short_turn_reason`) are not sent when
   the mean confidence is under 60 % (`short_low_confidence`), when the duplex capture confirmed less than 300 ms of
   local voice during the segment (`short_without_local_voice`; no capture = no measure, criterion skipped), or during
-  Maestro's speech or less than **4 s** after it (`short_near_playback`). The assistant's name always wins (« oui
-  Maestro »). Each refusal is traced `voice.transcript_dropped` with its `reason`, `since_playback_ms`, `voice_ms`,
-  `mean_logprob`. Consequence assumed: a bare « oui » within 4 s of a question is not sent; « oui Maestro », or the
-  same « oui » a few seconds later, is. A short stop order (« stop », « attends », « chut ») said over Maestro with a
+  Maestro's speech or less than **4 s** after it when nothing measured a local voice (`short_near_playback`; no
+  duplex capture). The assistant's name always wins (« oui Maestro »). Each refusal is traced
+  `voice.transcript_dropped` with its `reason`, `since_playback_ms`, `voice_ms`, `mean_logprob`. A bare « oui » right
+  after a question is sent when the duplex capture confirmed at least 300 ms of local voice (the person's choice,
+  2026-12-08); without that proof it waits 4 s or needs the name. A short stop order (« stop », « attends », « chut ») said over Maestro with a
   confirmed local voice cuts his speech (`voice.barge_in_by_transcript`, `evidence: stop_word`) without becoming a
   turn. The Symphonia side (a short sentence never settles a pending question) is a separate change.
 - **Engagement held by a real voice only**: the person's voice extends the window (rules above) only when the local
