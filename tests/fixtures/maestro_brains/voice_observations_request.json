@@ -1,0 +1,38 @@
+{
+  "observations": [
+    {
+      "observation_id": "vobs_11111111111111111111111111111111",
+      "maestro_session_id": "mae_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "kind": "voice_output",
+      "text": "Au fait, le Chief a fini de lire NOTES.md : trois points attendent ta décision.",
+      "text_basis": "confirmed",
+      "started_at": "2026-12-08T09:30:05Z",
+      "interrupted": false,
+      "played_ms": 5200,
+      "announcement_id": "mann_22222222222222222222222222222222",
+      "candidate_id": "cand-mission-notes-done"
+    },
+    {
+      "observation_id": "vobs_22222222222222222222222222222222",
+      "maestro_session_id": "mae_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "kind": "voice_output",
+      "text": "Il est temps de partir pour le dentiste.",
+      "text_basis": "estimated",
+      "started_at": "2026-12-08T14:00:02Z",
+      "interrupted": true,
+      "played_ms": 900,
+      "announcement_id": "mann_33333333333333333333333333333333",
+      "candidate_id": "cand-leave-now"
+    },
+    {
+      "observation_id": "vobs_33333333333333333333333333333333",
+      "maestro_session_id": "mae_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "kind": "user_heard",
+      "text": "Oui je sais, je pars dans cinq minutes.",
+      "text_basis": "confirmed",
+      "started_at": "2026-12-08T14:00:04Z",
+      "interrupted": false,
+      "turn_id": "turn_9e0a"
+    }
+  ]
+}

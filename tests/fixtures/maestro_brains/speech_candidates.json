@@ -1,0 +1,141 @@
+{
+  "silent_context": {
+    "candidate_id": "cand-dentist-2026-12-08",
+    "subject": "Rendez-vous dentiste",
+    "facts": [
+      "Rendez-vous chez le dentiste aujourd'hui à 14 h 30.",
+      "Le trajet prend environ 25 minutes."
+    ],
+    "source_refs": [
+      {
+        "kind": "calendar_event",
+        "ref": "google:primary:evt_8f2a",
+        "observed_at": "2026-12-08T09:29:40Z"
+      }
+    ],
+    "currentness": {
+      "as_of": "2026-12-08T09:29:40Z",
+      "freshness": "verified"
+    },
+    "importance": 0.6,
+    "urgency": 0.3,
+    "confidence": 0.95,
+    "open_loop": false,
+    "already_known_by_user": true,
+    "expires_at": "2026-12-08T15:00:00Z",
+    "supersedes": [],
+    "publication": "SILENT_CONTEXT",
+    "verbatim": false
+  },
+  "speak": {
+    "candidate_id": "cand-mission-notes-done",
+    "subject": "Lecture de NOTES.md terminée",
+    "facts": [
+      "Le Chief a terminé la lecture de NOTES.md.",
+      "Trois points demandent une décision de la personne."
+    ],
+    "source_refs": [
+      {
+        "kind": "delegated_mission",
+        "ref": "dm_7c1e"
+      }
+    ],
+    "currentness": {
+      "as_of": "2026-12-08T09:30:00Z",
+      "freshness": "reported"
+    },
+    "importance": 0.8,
+    "urgency": 0.7,
+    "confidence": 0.9,
+    "open_loop": true,
+    "already_known_by_user": false,
+    "expires_at": null,
+    "supersedes": [],
+    "publication": "SPEAK",
+    "verbatim": false
+  },
+  "speak_verbatim": {
+    "candidate_id": "cand-leave-now",
+    "subject": "Départ pour le rendez-vous",
+    "facts": [
+      "Il faut partir maintenant pour être à l'heure chez le dentiste."
+    ],
+    "source_refs": [
+      {
+        "kind": "calendar_event",
+        "ref": "google:primary:evt_8f2a",
+        "observed_at": "2026-12-08T09:29:40Z"
+      }
+    ],
+    "currentness": {
+      "as_of": "2026-12-08T14:00:00Z",
+      "freshness": "verified"
+    },
+    "importance": 0.9,
+    "urgency": 1.0,
+    "confidence": 0.9,
+    "open_loop": false,
+    "already_known_by_user": null,
+    "expires_at": "2026-12-08T14:30:00Z",
+    "supersedes": [],
+    "publication": "SPEAK",
+    "verbatim": true,
+    "text": "Il est temps de partir pour le dentiste."
+  },
+  "superseding_correction": {
+    "candidate_id": "cand-dentist-2026-12-08-v2",
+    "subject": "Rendez-vous dentiste déplacé",
+    "facts": [
+      "Le rendez-vous chez le dentiste est déplacé à 16 h.",
+      "L'heure de 14 h 30 annoncée plus tôt n'est plus valable."
+    ],
+    "source_refs": [
+      {
+        "kind": "calendar_event",
+        "ref": "google:primary:evt_8f2a",
+        "observed_at": "2026-12-08T10:05:00Z"
+      }
+    ],
+    "currentness": {
+      "as_of": "2026-12-08T10:05:00Z",
+      "freshness": "verified"
+    },
+    "importance": 0.7,
+    "urgency": 0.5,
+    "confidence": 0.95,
+    "open_loop": false,
+    "already_known_by_user": false,
+    "expires_at": "2026-12-08T16:30:00Z",
+    "supersedes": [
+      "cand-dentist-2026-12-08"
+    ],
+    "publication": "SPEAK",
+    "verbatim": false
+  },
+  "ignore": {
+    "candidate_id": "cand-newsletter",
+    "subject": "Lettre d'information reçue",
+    "facts": [
+      "Une lettre d'information promotionnelle est arrivée."
+    ],
+    "source_refs": [
+      {
+        "kind": "gmail_message",
+        "ref": "msg_19ab"
+      }
+    ],
+    "currentness": {
+      "as_of": "2026-12-08T09:10:00Z",
+      "freshness": "reported"
+    },
+    "importance": 0.05,
+    "urgency": 0.0,
+    "confidence": 0.99,
+    "open_loop": false,
+    "already_known_by_user": null,
+    "expires_at": null,
+    "supersedes": [],
+    "publication": "IGNORE",
+    "verbatim": false
+  }
+}

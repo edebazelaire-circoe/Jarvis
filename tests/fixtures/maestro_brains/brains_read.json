@@ -1,0 +1,129 @@
+{
+  "ok": true,
+  "brains": [
+    {
+      "role": "voice",
+      "role_key": null,
+      "maestro_brain_id": "voice",
+      "agent_key": null,
+      "agent_identity": "",
+      "display_name": "",
+      "enabled": true,
+      "state": "client_owned",
+      "degraded_reason": null,
+      "fallback": "maestro_voice_config",
+      "source": "client",
+      "subscriptions": [],
+      "settings": {},
+      "last_activity": null
+    },
+    {
+      "role": "speech",
+      "role_key": "maestro_speech",
+      "maestro_brain_id": "luna",
+      "agent_key": "speech_brain",
+      "agent_identity": "",
+      "display_name": "Speech Brain",
+      "enabled": true,
+      "state": "bound",
+      "degraded_reason": null,
+      "fallback": "none",
+      "source": "assignment",
+      "subscriptions": [
+        {
+          "descriptor_key": "google_calendar.event.updated.v1",
+          "filters": {},
+          "status": "active",
+          "managed": true,
+          "subscription_id": "brain-speech-0123456789abcdef01234567"
+        },
+        {
+          "descriptor_key": "delegated_mission.reported.v1",
+          "filters": {},
+          "status": "active",
+          "managed": true,
+          "subscription_id": "brain-speech-89abcdef0123456789abcdef"
+        }
+      ],
+      "settings": {
+        "briefing_language": "fr"
+      },
+      "last_activity": {
+        "activity_id": "bact_00000000000000000000000000000001",
+        "event": "maestro_brain.completed",
+        "role": "speech",
+        "phase": "completed",
+        "at": "2026-12-08T09:30:00Z",
+        "agent_key": "speech_brain",
+        "run_id": "run_speech_1",
+        "trigger": "event",
+        "outcome": "published_silent_context",
+        "duration_ms": 1840
+      }
+    },
+    {
+      "role": "task",
+      "role_key": "personal_assistant",
+      "maestro_brain_id": "core",
+      "agent_key": "alfred_2",
+      "agent_identity": "",
+      "display_name": "Alfred",
+      "enabled": true,
+      "state": "bound",
+      "degraded_reason": null,
+      "fallback": "none",
+      "source": "assignment",
+      "subscriptions": [
+        {
+          "descriptor_key": "assistant.review_due.v1",
+          "filters": {
+            "role_ref": "u_1@org_1"
+          },
+          "status": "active",
+          "managed": false,
+          "subscription_id": "pa-review-0011223344556677889900aa"
+        }
+      ],
+      "settings": {},
+      "last_activity": null
+    },
+    {
+      "role": "ui",
+      "role_key": "maestro_ui",
+      "maestro_brain_id": "tool_brain",
+      "agent_key": null,
+      "agent_identity": "",
+      "display_name": "",
+      "enabled": true,
+      "state": "unbound",
+      "degraded_reason": null,
+      "fallback": "no_ui_brain",
+      "source": "none",
+      "subscriptions": [],
+      "settings": {},
+      "last_activity": null
+    }
+  ],
+  "eligible_agents": [
+    {
+      "agent_key": "alfred_2",
+      "display_name": "Alfred",
+      "enabled": true
+    },
+    {
+      "agent_key": "speech_brain",
+      "display_name": "Speech Brain",
+      "enabled": true
+    },
+    {
+      "agent_key": "ui_brain",
+      "display_name": "UI Brain",
+      "enabled": true
+    },
+    {
+      "agent_key": "old_helper",
+      "display_name": "Old helper",
+      "enabled": false
+    }
+  ]
+}

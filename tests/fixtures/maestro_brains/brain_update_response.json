@@ -1,0 +1,56 @@
+{
+  "ok": true,
+  "brain": {
+    "role": "speech",
+    "role_key": "maestro_speech",
+    "maestro_brain_id": "luna",
+    "agent_key": "speech_brain",
+    "agent_identity": "",
+    "display_name": "Speech Brain",
+    "enabled": true,
+    "state": "bound",
+    "degraded_reason": null,
+    "fallback": "none",
+    "source": "assignment",
+    "subscriptions": [
+      {
+        "descriptor_key": "google_calendar.event.updated.v1",
+        "filters": {},
+        "status": "active",
+        "managed": true,
+        "subscription_id": "brain-speech-0123456789abcdef01234567"
+      },
+      {
+        "descriptor_key": "delegated_mission.reported.v1",
+        "filters": {},
+        "status": "active",
+        "managed": true,
+        "subscription_id": "brain-speech-89abcdef0123456789abcdef"
+      }
+    ],
+    "settings": {
+      "briefing_language": "fr"
+    },
+    "last_activity": {
+      "activity_id": "bact_00000000000000000000000000000001",
+      "event": "maestro_brain.completed",
+      "role": "speech",
+      "phase": "completed",
+      "at": "2026-12-08T09:30:00Z",
+      "agent_key": "speech_brain",
+      "run_id": "run_speech_1",
+      "trigger": "event",
+      "outcome": "published_silent_context",
+      "duration_ms": 1840
+    }
+  },
+  "changed": true,
+  "subscriptions_report": {
+    "created": [
+      "brain-speech-0123456789abcdef01234567",
+      "brain-speech-89abcdef0123456789abcdef"
+    ],
+    "ended": [],
+    "refused": []
+  }
+}

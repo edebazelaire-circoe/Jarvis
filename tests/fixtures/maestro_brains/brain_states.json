@@ -1,0 +1,224 @@
+{
+  "bound": {
+    "role": "speech",
+    "role_key": "maestro_speech",
+    "maestro_brain_id": "luna",
+    "agent_key": "speech_brain",
+    "agent_identity": "",
+    "display_name": "Speech Brain",
+    "enabled": true,
+    "state": "bound",
+    "degraded_reason": null,
+    "fallback": "none",
+    "source": "assignment",
+    "subscriptions": [
+      {
+        "descriptor_key": "google_calendar.event.updated.v1",
+        "filters": {},
+        "status": "active",
+        "managed": true,
+        "subscription_id": "brain-speech-0123456789abcdef01234567"
+      },
+      {
+        "descriptor_key": "delegated_mission.reported.v1",
+        "filters": {},
+        "status": "active",
+        "managed": true,
+        "subscription_id": "brain-speech-89abcdef0123456789abcdef"
+      }
+    ],
+    "settings": {
+      "briefing_language": "fr"
+    },
+    "last_activity": {
+      "activity_id": "bact_00000000000000000000000000000001",
+      "event": "maestro_brain.completed",
+      "role": "speech",
+      "phase": "completed",
+      "at": "2026-12-08T09:30:00Z",
+      "agent_key": "speech_brain",
+      "run_id": "run_speech_1",
+      "trigger": "event",
+      "outcome": "published_silent_context",
+      "duration_ms": 1840
+    }
+  },
+  "bound_subscriptions_unmaterialized": {
+    "role": "speech",
+    "role_key": "maestro_speech",
+    "maestro_brain_id": "luna",
+    "agent_key": "speech_brain",
+    "agent_identity": "",
+    "display_name": "Speech Brain",
+    "enabled": true,
+    "state": "bound",
+    "degraded_reason": "subscriptions_unmaterialized",
+    "fallback": "none",
+    "source": "assignment",
+    "subscriptions": [
+      {
+        "descriptor_key": "google_calendar.event.updated.v1",
+        "filters": {},
+        "status": "active",
+        "managed": true,
+        "subscription_id": "brain-speech-0123456789abcdef01234567"
+      },
+      {
+        "descriptor_key": "work.task.status_changed.v1",
+        "filters": {},
+        "status": "pending",
+        "managed": true,
+        "subscription_id": null,
+        "note": "not materialized"
+      }
+    ],
+    "settings": {},
+    "last_activity": null
+  },
+  "unbound": {
+    "role": "ui",
+    "role_key": "maestro_ui",
+    "maestro_brain_id": "tool_brain",
+    "agent_key": null,
+    "agent_identity": "",
+    "display_name": "",
+    "enabled": true,
+    "state": "unbound",
+    "degraded_reason": null,
+    "fallback": "no_ui_brain",
+    "source": "none",
+    "subscriptions": [],
+    "settings": {},
+    "last_activity": null
+  },
+  "disabled": {
+    "role": "ui",
+    "role_key": "maestro_ui",
+    "maestro_brain_id": "tool_brain",
+    "agent_key": "ui_brain",
+    "agent_identity": "",
+    "display_name": "UI Brain",
+    "enabled": false,
+    "state": "disabled",
+    "degraded_reason": null,
+    "fallback": "no_ui_brain",
+    "source": "assignment",
+    "subscriptions": [
+      {
+        "descriptor_key": "google_calendar.event.updated.v1",
+        "filters": {},
+        "status": "pending",
+        "managed": true,
+        "subscription_id": null,
+        "note": "role inactive"
+      }
+    ],
+    "settings": {},
+    "last_activity": null
+  },
+  "unavailable_agent_not_found": {
+    "role": "speech",
+    "role_key": "maestro_speech",
+    "maestro_brain_id": "luna",
+    "agent_key": "deleted_agent",
+    "agent_identity": "",
+    "display_name": "",
+    "enabled": true,
+    "state": "unavailable",
+    "degraded_reason": "agent_not_found",
+    "fallback": "legacy_announcements",
+    "source": "assignment",
+    "subscriptions": [],
+    "settings": {},
+    "last_activity": null
+  },
+  "unavailable_agent_disabled": {
+    "role": "ui",
+    "role_key": "maestro_ui",
+    "maestro_brain_id": "tool_brain",
+    "agent_key": "ui_brain",
+    "agent_identity": "",
+    "display_name": "UI Brain",
+    "enabled": true,
+    "state": "unavailable",
+    "degraded_reason": "agent_disabled",
+    "fallback": "no_ui_brain",
+    "source": "assignment",
+    "subscriptions": [
+      {
+        "descriptor_key": "google_calendar.event.created.v1",
+        "filters": {},
+        "status": "suspended",
+        "managed": true,
+        "subscription_id": "brain-ui-aabbccddeeff001122334455",
+        "note": "access ceiling no longer admits it"
+      }
+    ],
+    "settings": {},
+    "last_activity": null
+  },
+  "unavailable_agent_identity_changed": {
+    "role": "speech",
+    "role_key": "maestro_speech",
+    "maestro_brain_id": "luna",
+    "agent_key": null,
+    "agent_identity": "",
+    "display_name": "",
+    "enabled": true,
+    "state": "unavailable",
+    "degraded_reason": "agent_identity_changed",
+    "fallback": "legacy_announcements",
+    "source": "assignment",
+    "subscriptions": [],
+    "settings": {},
+    "last_activity": null
+  },
+  "unavailable_role_unreadable": {
+    "role": "task",
+    "role_key": "personal_assistant",
+    "maestro_brain_id": "core",
+    "agent_key": null,
+    "agent_identity": "",
+    "display_name": "",
+    "enabled": true,
+    "state": "unavailable",
+    "degraded_reason": "role_unreadable",
+    "fallback": "pa_unavailable",
+    "source": "none",
+    "subscriptions": [],
+    "settings": {},
+    "last_activity": null
+  },
+  "task_default": {
+    "role": "task",
+    "role_key": "personal_assistant",
+    "maestro_brain_id": "core",
+    "agent_key": "alfred_2",
+    "agent_identity": "",
+    "display_name": "Alfred",
+    "enabled": true,
+    "state": "bound",
+    "degraded_reason": null,
+    "fallback": "none",
+    "source": "default",
+    "subscriptions": [],
+    "settings": {},
+    "last_activity": null
+  },
+  "client_owned": {
+    "role": "voice",
+    "role_key": null,
+    "maestro_brain_id": "voice",
+    "agent_key": null,
+    "agent_identity": "",
+    "display_name": "",
+    "enabled": true,
+    "state": "client_owned",
+    "degraded_reason": null,
+    "fallback": "maestro_voice_config",
+    "source": "client",
+    "subscriptions": [],
+    "settings": {},
+    "last_activity": null
+  }
+}
