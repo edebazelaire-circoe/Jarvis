@@ -7,8 +7,10 @@ clonage, pas d'audio de référence, pas d'autre moteur de synthèse (D03).
 Code : `jarvis/runtime/voice_profiles.py` (inventaire, validation, sélection, note d'interprétation),
 `jarvis/adapters/openai_voices.py` (création chez OpenAI), `jarvis/runtime/live_voice_runtime.py` (voix ouverte par
 Voice, reprise sur refus), `jarvis/runtime/voice_preview.py` (écoute), `jarvis/runtime/voice_profile_routes.py`
-(routes du Control Center). Tests : `tests/unit/test_voice_profiles.py`, `tests/unit/test_voice_profile_routes.py`,
-`tests/unit/test_voice_profiles_app.py`.
+(routes du Control Center), `jarvis/runtime/control_center_voice_profiles.js` (écran, Slice 04). Tests :
+`tests/unit/test_voice_profiles.py`, `tests/unit/test_voice_profile_routes.py`, `tests/unit/test_voice_profiles_app.py`,
+`tests/unit/test_control_center_voice_profiles_js.py` (rendu), `tests/unit/test_voice_profiles_settings_browser.py`
+(parcours dans Chrome). Guide d'usage : § 10.
 
 ## 1. Fournisseur (relu le 2026-12-08)
 
@@ -235,3 +237,69 @@ Voice en veille pendant les écoutes.
    avec la voix précédente, `voice.live_voice.refused` au journal, `runtime.refused` dans `GET /api/voices`.
 7. Revenir à `continuous_brain` (mode assistant) : la voix partagée intégrée est utilisée, aucune erreur Realtime.
 8. Vérifier que le fichier `control-center-settings.json` et le journal ne contiennent aucune clé.
+
+## 10. Guide d'usage : l'écran « Voix de Maestro » (Slice 04) — [construit] [éprouvé sur faux]
+
+Où : **Réglages › Personnalisation › Voix & transcription**, en tête de la section (module
+`control_center_voice_profiles.js`, monté par `mountVoiceProfiles` de `control_center.html`). Chaque action de ce bloc
+est enregistrée tout de suite ; le pied « Enregistrer » ne concerne que les réglages en dessous. Après chaque action la
+page relit `GET /api/voices` : elle ne montre jamais un état qu'elle a supposé.
+
+**Lire l'état.** En haut, trois faits : *Voix choisie* (ou *Voix utilisée* quand aucun choix GPT-Live n'est enregistré :
+c'est la voix partagée), *Origine du choix*, *Voix en service* (ce que la Voix a réellement ouvert, `runtime`). Les
+écarts se disent en clair :
+
+| Ce qui s'affiche | Ce que ça veut dire | Que faire |
+| --- | --- | --- |
+| « OpenAI a refusé la voix « X ». Maestro parle avec la voix précédente, « Y ». » | `runtime.refused` : la séance a été rouverte avec la voix de reprise (§ 5) | choisir une autre voix ; une voix supprimée chez OpenAI ou d'une autre organisation ne reviendra pas |
+| « Votre choix s'appliquera au prochain démarrage de la voix. » | `runtime.matches_settings: false` : la bascule n'est pas encore faite | rien, ou mettre Maestro en veille puis le réveiller |
+| « Voix originales inactives avec la composition actuelle » + la raison du serveur | `composition.custom_voices_usable: false` (retour arrière `continuous_brain`, Simple, Front Brain : OpenAI Realtime) | repasser en Duplex GPT-Live (mode assistant : Avancé › Architecture & compatibilité › Composition de la voix) ; le choix est gardé |
+| « La voix enregistrée n'est plus dans la liste » | `selection.problem: live_voice_unknown` (inventaire édité à la main) | choisir une voix de la liste |
+
+**Choisir.** « Utiliser cette voix » sur une ligne : `POST /api/settings {"live_voice": "<voix>"}`, toujours une valeur
+explicite (une voix intégrée aussi). La ligne choisie porte « Voix choisie » ; la page dit ensuite si la Voix redémarre
+(`voice.switch.pending`) ou si le choix s'appliquera plus tard. Les voix intégrées d'OpenAI sont derrière la
+divulgation « Voix intégrées d'OpenAI » (ouverte d'office s'il n'existe aucune voix originale).
+
+**Créer.** « Créer une voix originale » ouvre le formulaire : nom (64 caractères au plus), description (20 à 1 000
+caractères ; « Partir de l'exemple » remplit la description de démonstration, jamais pré-remplie d'office), texte
+d'essai facultatif derrière sa divulgation. La règle d'usage responsable (`responsible_use`) et les faits (création
+gratuite, écoute facturée à la minute active, création incompatible ZDR, 100 voix par organisation, aucune suppression
+chez OpenAI) sont dans le formulaire. « Créer la voix » est l'unique action : figé pendant l'appel (et pendant une
+création lancée d'une autre fenêtre, `creation.in_progress`), l'attente se dit et se compte, échéance de la page 45 s.
+La voix créée **n'est pas choisie** : le focus va sur son « Utiliser cette voix ». Une demande identique rend « Cette
+voix existait déjà » sans nouvel appel (`reused: true`).
+
+**Écouter.** « Écouter » : une courte séance GPT-Live **facturée** ; l'extrait WAV se lit dans la page, sous la ligne,
+avec sa durée (`X-Jarvis-Preview-Seconds`, durée de l'extrait ; les secondes facturées par OpenAI sont au journal,
+`voice.preview.completed.billed_s`). Une écoute à la fois ; échéance de la page 60 s.
+
+**Retirer.** « Retirer » (voix originales seulement) demande une confirmation sur place qui rappelle que la voix
+**existe toujours chez OpenAI et compte toujours dans la limite de 100**. La voix choisie ne se retire pas (409) :
+en choisir une autre d'abord.
+
+**Erreurs.** La région d'erreur (`role="alert"`, collée en haut quand la page a défilé) montre le message du serveur
+(la cause réelle), puis un fait par ligne : état de Maestro, statut et message d'OpenAI, que faire, code. Une phrase de
+repli existe pour chaque code du § 7 si le serveur n'envoie pas de texte (`MESSAGES` du module).
+
+| Code | Que faire |
+| --- | --- |
+| `voice_provider_key_missing` (503) | ajouter une clé OpenAI : lien « Ouvrir Réglages › Connexions » dans l'erreur (et avertissement dans le formulaire avant d'envoyer) |
+| `voice_provider_unauthorized` / `_forbidden` | vérifier la clé ; le projet doit avoir accès aux voix GPT-Live et ne pas être en Zero Data Retention |
+| `voice_provider_rate_limited` | réessayer plus tard ; à 100 voix l'organisation ne peut plus en créer |
+| `voice_provider_invalid` | reformuler la description (adulte, originale, aucun nom de personne ni de personnage) |
+| `voice_profile_not_saved` | noter l'identifiant affiché : la voix existe chez OpenAI, aucune API ne la retrouvera |
+| `voice_preview_busy` | mettre Maestro en veille, puis réécouter (l'état de Maestro est affiché) |
+| `voice_profile_selected` | choisir une autre voix avant de retirer celle-ci |
+| pas de réponse de la page (`page_timeout`) | « Relire l'état » avant de recommencer : l'action a pu aboutir côté serveur |
+
+**Migration.** Un ancien fichier de réglages (sans `custom_voices` ni `live_voice`) s'affiche tel quel : *Voix
+utilisée* = la voix partagée, aucune voix originale, voix intégrées ouvertes. Rien n'est écrit tant que la personne ne
+choisit pas une voix ; Duplex garde donc sa voix d'avant.
+
+**Accessibilité.** Deux régions vivantes posées une fois par montage (`role="status"` pour l'attente et les succès,
+le compteur de secondes hors annonce ; `role="alert"` pour les erreurs) ; boutons nommés par leur voix (« Utiliser la
+voix Narratrice calme », « Écouter Narratrice calme ») ; la ligne choisie porte `aria-current` ; le focus revient
+toujours sur une commande utile après une action (jamais sur `body`) ; champs liés à leurs aides et à leur erreur
+(`aria-describedby`, `aria-invalid`) ; aucun texte tronqué, descriptions entières.
+
