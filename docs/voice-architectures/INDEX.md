@@ -137,6 +137,15 @@ dependencies; unsupported profiles remain durable unavailable. Existing
 JobService/SQLite own acceptance, result retention, freshness and cancellation;
 no fake committed turn or action authority is created.
 
+Symphonia assistant mode (Maestro, 2026-12-08, task `maestro-duplex-live11-custom-voices` Slice 02, D04
+revised): Duplex is **the default composition** of assistant mode, no longer closed. `assistant_containment.
+contained_voice_settings` builds the selection itself (`gpt-live-1.1`, `brain_orchestration=true`, client
+delegation, no Back Brain delegation) whatever is stored; `continuous_brain` stays selectable as the rollback
+(`assistant_voice_composition`); Simple, Front Brain and the speculative path stay closed. The session gets the
+Maestro rules (`maestro.live.assistant.v1`, `domain/live_prompt.py`) and every delegation becomes one brain turn for
+the Symphonia PA; reflex exchanges are traced locally (`runtime/live_exchange_trace.py`). Contract:
+[symphonia-assistant-mode.md](../symphonia-assistant-mode.md) §§ 3 and 5 bis.
+
 Supported GPT-Live models (2026-12-08, task `maestro-duplex-live11-custom-voices`
 Slice 01). `LIVE_MODELS` in `jarvis/v2_config.py` is the single list the adapter,
 the capability registry, the provider catalog (`model_catalog._openai_roles`) and

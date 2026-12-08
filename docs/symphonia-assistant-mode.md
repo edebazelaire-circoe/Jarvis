@@ -9,7 +9,7 @@ locaux. Seul l'emplacement `BrainBackend` de Core change d'occupant, et seulemen
 | **Fil (propriétaire)** | dépôt Symphonia, `docs/concepts/maestro-interface.md` : interface `maestro`, protocole `1`, routes, enveloppes, codes de refus. **Cette page ne le recopie pas** : elle dit ce que Jarvis en fait. |
 | **Contrat typé client** | `jarvis/domain/symphonia_assistant.py` (résolveur de mode, états, raisons, enveloppes `to_payload()` / `from_payload()`, règle d'erreur), importé par les Slices 02 et 05 |
 | **Fixtures** | `tests/fixtures/symphonia_assistant/` : copies conformes de celles de Symphonia (`tests/fixtures/maestro_interface/`) + `assistant_status_*.json` (propres à Jarvis). Changer l'un sans l'autre est interdit. Activité de la boule (§ 8 bis) : `tests/fixtures/maestro_activity/orb_activity_v1.json`, identique à l'octet au même chemin dans Symphonia. |
-| **Tests** | `tests/unit/test_symphonia_assistant_contract.py` (contrat) ; `tests/unit/test_symphonia_brain_backend.py` (backend, contre le faux serveur `tests/fakes/fake_symphonia.py`) ; `tests/unit/test_symphonia_capabilities.py` (liste blanche, exécuteur, vrai `CoreToolRouter`) ; Slice 05 : `test_symphonia_assistant_containment.py` (§§ 1, 3, 8), `test_product_launcher_assistant.py` (§ 9), `test_assistant_status_js.py` (page) ; Slice 06 : `test_back_brain_protocol.py::test_assistant_mode_refuses_a_back_brain_task_before_reading_or_reserving_anything` (§ 3) |
+| **Tests** | `tests/unit/test_symphonia_assistant_contract.py` (contrat) ; `tests/unit/test_symphonia_brain_backend.py` (backend, contre le faux serveur `tests/fakes/fake_symphonia.py`) ; `tests/unit/test_symphonia_capabilities.py` (liste blanche, exécuteur, vrai `CoreToolRouter`) ; Slice 05 : `test_symphonia_assistant_containment.py` (§§ 1, 3, 8), D04 révisée : `tests/integration/test_maestro_duplex_delegation.py` (§ 5 bis), `test_product_launcher_assistant.py` (§ 9), `test_assistant_status_js.py` (page) ; Slice 06 : `test_back_brain_protocol.py::test_assistant_mode_refuses_a_back_brain_task_before_reading_or_reserving_anything` (§ 3) |
 | **Origine** | handoff `jarvis-symphonia-pa-integration-v1` (Symphonia), Slice 01 ; décisions PM-D1..PM-D6 |
 | **Statut** | contrat + types + fixtures (01). **Construit (Slice 02)** : le backend et la connexion de Core (`jarvis/adapters/symphonia_brain.py`), la sélection dans `_brain_backend_from_env`, le bloc `assistant` de `/v1/health` — §§ 2, 4-8 et 11, marqués **[construit]**. **Construit (Slice 04)** : les capacités locales (§ 10 : liste blanche `memory_search`, exécution par `CoreToolRouter`, une tâche par action) et leur journal (§ 11), éprouvés contre un vrai Displayer. **Construit (Slice 05)** : ligne de commande (§ 1), containment (§ 3, `jarvis/runtime/assistant_containment.py`), relais `/api/status` et interface (§ 8, `jarvis/runtime/assistant_status.py`, `control_center_assistant.js`), lanceur Desktop (§ 9), exploitation (§ 14). **Slice 06** : route Back Brain de Core refusée (§ 3), PA relu après un changement sur la page Home (§ 4) ; **[éprouvé] de bout en bout** (2026-11-27, vrai Displayer, Jarvis lancé par `launch`, modèle du PA scripté côté serveur) : tour écrit et tour vocal (§ 5), identité du PA (§ 4), capacité locale (§ 10), panne et reprise (§ 4), état publié (§ 8), lancement, focus, arrêt (§ 9), mode local inchangé (§ 1). Le tour avec un VRAI modèle reste dû (compte fournisseur à décider par l'Humain). |
 
@@ -117,27 +117,42 @@ est racheté sur l'origine **configurée** (`redemption_url`), jamais sur l'hôt
 (nom et valeur tels que reçus, `parse_session_cookie`) vit **en mémoire** de Core en V1 : un redémarrage de Core
 demande un nouveau lien (le lanceur Desktop en fournit un à chaque lancement). Le persister est hors V1.
 
-## 3. Un seul cerveau qui répond (D04, containment — Slice 05)
+## 3. Un seul cerveau de fond (D04, révisée le 2026-12-08 ; containment — Slice 05)
 
 En mode assistant, la seule source d'une réponse de fond est `BrainOrchestrator` → backend Symphonia. Chaque autre
-chemin qui ferait répondre un modèle local est fermé ou refusé dans ce mode. Politique : `jarvis/runtime/assistant_containment.py`
+chemin qui ferait répondre un modèle local est fermé ou refusé dans ce mode.
+
+**D04 révisée** (décisions Humain D01, D02, Q2 et Q3 du 2026-12-08, tâche `maestro-duplex-live11-custom-voices`,
+Slice 02). La D04 du 27/11/2026 forçait la voix en `continuous_brain`. Elle devient :
+
+| Composition (`assistant_voice_composition`) | Qui répond | Statut |
+| --- | --- | --- |
+| `duplex` — **défaut** | GPT-Live (`DEFAULT_LIVE_MODEL` = `gpt-live-1.1`) répond aux **réflexes** seulement (salut, accusé, clarification, reformulation sans fait nouveau, attente confirmée) ; **tout le reste** part au PA par la délégation client (`brain_orchestration=true`, § 5 bis). Le PA reste **le seul Core**. | [construit] [éprouvé sur faux] ; fournisseur réel : HV Windows |
+| `continuous_brain` — retour arrière | personne d'autre que le PA : chaque phrase complète part à Core, la surface n'a aucun outil (§ 5) | [construit] [éprouvé] (Slice 06) |
+
+L'invariant ne change pas : **un seul cerveau de fond** (le PA par Core). Aucun agent local n'est rouvert, la voie
+spéculative / Back Brain locale reste refusée par Core (`409`), la délégation Voix → Back Brain reste composée à
+`False`. Ce qui change : le modèle vocal peut dire un « bonjour » ou un « je transmets » sans passer par le PA.
+Simple, Front Brain et Gemini Live restent refusés ; `continuous_brain` reste choisissable. Politique : `jarvis/runtime/assistant_containment.py`
 (le mode vient toujours du résolveur unique). Inventaire ré-audité et **fermé** par la Slice 05, chaque ligne prouvée
 par `tests/unit/test_symphonia_assistant_containment.py` (« preuve ») ; ré-audité sur la branche fusionnée (02 + 04 + 05)
 par la Slice 06, qui ferme aussi la route Back Brain dans Core :
 
 | Chemin local | Où | Fermeture (construite) | Preuve |
 | --- | --- | --- | --- |
-| Voix `legacy` : la surface Realtime répond elle-même, avec le catalogue d'outils Core et `claude_task` | `v2_config.VoiceArchitecture.LEGACY`, `runtime/realtime_tools.py` | composition **forcée** en compatibilité `continuous_brain` (catalogue vide, chaque tour complet part à Core) dans `voice_composition.resolve_voice_composition`, le seul point lu par la Voix, le Control Center, le graphe d'architecture et la bascule de Voix ; `voice_arch`, `voice_architecture` et `JARVIS_VOICE_ARCH` sont ignorés, jamais réécrits | `test_assistant_mode_forces_continuous_brain_without_delegation`, `test_containment_never_rewrites_the_stored_settings` |
-| **Simple et Duplex (GPT-Live)** — le modèle vocal converse lui-même (manquait à l'inventaire de la Slice 01) | `voice_architecture.config` (Simple, Duplex), `runtime/live_frontend_session.py` | même composition forcée : aucune conversation directe, aucune session Live ouverte | idem (paramétré Simple, Front Brain, Duplex) |
-| Front Brain « Luna » (`front_brain`) | `domain/voice_architecture.py` | jamais composé (même composition forcée) ; le choix reste enregistré | idem |
-| Une pile sans contrôles de sortie sémantiques (Gemini Live) | `app._run_voice_v2` | la Voix refuse de démarrer **avant d'ouvrir quoi que ce soit** (`assistant_mode_voice_stack_refused`, journal `voice.assistant_mode.stack_refused`) | `test_voice_refuses_gemini_live_in_assistant_mode_before_opening_anything` |
+| Voix `legacy` : la surface Realtime répond elle-même, avec le catalogue d'outils Core et `claude_task` | `v2_config.VoiceArchitecture.LEGACY`, `runtime/realtime_tools.py` | jamais composée : la composition est **Duplex délégant au PA** (défaut) ou la compatibilité `continuous_brain` (catalogue vide), choisie par le seul réglage `assistant_voice_composition`, dans `voice_composition.resolve_voice_composition` → `assistant_containment.contained_voice_settings`, le seul point lu par la Voix, le Control Center, le graphe d'architecture et la bascule de Voix ; `voice_arch`, `voice_architecture` et `JARVIS_VOICE_ARCH` sont ignorés, jamais réécrits | `test_assistant_mode_composes_duplex_live_1_1_delegating_to_the_pa_by_default`, `test_continuous_brain_stays_selectable_as_the_rollback`, `test_containment_never_rewrites_the_stored_settings` |
+| **Simple** — le modèle vocal converse lui-même avec outils | `voice_architecture.config` | jamais composé (même résolveur) ; le choix reste enregistré | idem (paramétré Simple, Front Brain, Duplex enregistrés) |
+| **Duplex répondant seul** (`brain_orchestration=false` : voie spéculative locale ; ou Duplex local `gpt-live-1` enregistré) | `runtime/live_frontend_session.py`, `live_delegation.py` | la sélection Duplex du mode assistant est **construite** par `contained_voice_settings` (jamais lue des réglages) : `gpt-live-1.1`, `brain_orchestration=true`, `client_delegation=true`, `barge_in_decider=local` ; `resolve_voice_composition` refuse une composition contenue sans orchestration (`assistant_mode_duplex_without_core`), `_run_voice_v2` le revérifie ; la session reçoit les règles de Maestro (`maestro.live.assistant.v1`, § 5 bis) | idem (Duplex `brain_orchestration: false` enregistré), `test_the_assistant_live_session_starts_on_live_1_1_with_the_maestro_rules` |
+| Front Brain « Luna » (`front_brain`) | `domain/voice_architecture.py` | jamais composé ; le choix reste enregistré | idem |
+| Une pile sans contrôles de sortie sémantiques (Gemini Live) | `app._run_voice_v2` | en `continuous_brain` (la seule composition qui lit la pile enregistrée) la Voix refuse de démarrer **avant d'ouvrir quoi que ce soit** (`assistant_mode_voice_stack_refused`, journal `voice.assistant_mode.stack_refused`) ; en Duplex la pile enregistrée n'est pas lue, la séance est GPT-Live | `test_voice_refuses_gemini_live_in_assistant_mode_before_opening_anything`, `test_duplex_ignores_a_stored_gemini_stack_it_never_uses` |
 | `ClaudeGateway` vers l'agent du Control Center | `runtime/claude_gateway.py` | non construit (capture continue) ; garde explicite dans `_run_voice_v2` | même test (journal `voice.assistant_mode.contained`) |
-| Délégation Voix → Back Brain (`voice.delegate->core.job`) | `runtime/back_brain_delegation.py`, `live_delegation.py`, `voice_surface.back_brain_delegation` | composée à `False` ; ses deux seuls émetteurs (surfaces Simple / Front Brain et Duplex) ne sont plus composés | `test_assistant_mode_forces_continuous_brain_without_delegation` |
+| Délégation Voix → Back Brain (`voice.delegate->core.job`) | `runtime/back_brain_delegation.py`, `live_delegation.py`, `voice_surface.back_brain_delegation` | composée à `False` dans les deux compositions ; Simple / Front Brain ne sont pas composés, et Duplex ne délègue qu'en tour cerveau (`brain-turns`), jamais en tâche Back Brain | `test_assistant_mode_composes_duplex_live_1_1_delegating_to_the_pa_by_default`, `test_the_speculative_back_brain_path_stays_refused_by_core` |
 | Tâche Back Brain créée dans Core (Claude / Codex local) : `POST /v1/conversations/{id}/back-brain/tasks` (Slice 06) | `protocol/server.py` | **`409 assistant_mode_local_brain_refused`** avant toute lecture du corps (aucun job, aucun tour réservé), journal `core.back_brain.assistant_mode_refused` ; le mode vient du composition root (`_run_core_v2`), par le même résolveur que `_brain_backend_from_env`. Lister, lire et annuler restent | `test_back_brain_protocol.py::test_assistant_mode_refuses_a_back_brain_task_before_reading_or_reserving_anything` ; [éprouvé] sur le Core lancé par `launch` |
-| Bascule de Voix fantôme (identité publiée ≠ identité calculée) | `voice_switch.plan_voice_switch` | les deux côtés passent par la composition forcée | `test_no_phantom_voice_switch_while_the_stored_choice_is_ignored` |
+| Bascule de Voix fantôme (identité publiée ≠ identité calculée) | `voice_switch.plan_voice_switch` | les deux côtés passent par le même résolveur ; l'identité Duplex du mode assistant porte l'identifiant des règles de Maestro (`MAESTRO_LIVE_PROMPT_ID`), donc diffère d'un Duplex local de même sélection ; changer `assistant_voice_composition` demande **une** bascule | `test_no_phantom_voice_switch_while_the_stored_choice_is_ignored`, `test_choosing_the_rollback_or_duplex_again_asks_for_exactly_one_voice_switch` |
 | Agent local interrogé sans Core : `POST /api/agent/ask` (Core local, passerelle, panneau), `/api/agent/send` (« Message direct au brain »), `/api/agent/start`, `/api/agent/restart`, `/api/agent/console/open` (console Windows du CLI), `/api/agent/bindings/activate` (cerveaux de Board) | `runtime/control_center.py` | **`409 assistant_mode_local_brain_refused`** avant toute lecture du corps, journal `agent.assistant_mode_refused` ; l'agent local n'est **ni démarré ni adopté** au démarrage du Control Center (journal `agent.assistant_mode_skipped`) ; `/api/agent/kill` reste | `test_every_route_that_would_make_the_local_agent_answer_is_refused` |
 | Choix du cerveau principal (`provider` « CLI du cerveau », `model` du cerveau Core) | `PATCH /api/brains/core/config`, `control_center_brain_config_panel.js` | descripteur `editable: false`, `locked_by: "assistant_mode"` et la raison ; écriture refusée **`423 brain_config_field_locked`** ; la fenêtre du cerveau l'affiche en lecture seule (rendu existant). `instructions` et `delegation` restent | `test_the_core_brain_picker_is_locked_with_its_reason` |
 | `cli.agent`, `voice_arch`, `voice_architecture`, `voice.brain_compatibility` par `POST /api/settings` | `ControlCenter.save_settings` | un **changement** est refusé **`409 assistant_mode_setting_locked`** (en-tête `X-Jarvis-Error-Code`), rien n'est écrit ; renvoyer la valeur affichée et tout autre réglage restent acceptés | `test_changing_the_main_brain_or_the_voice_architecture_is_refused`, `test_saving_the_form_as_shown_is_accepted_and_other_settings_are_preserved` |
+| `assistant_voice_composition` par `POST /api/settings` (champ plat) — **le seul choix de voix de ce mode** | `ControlCenter.save_settings`, `assistant_containment.parse_assistant_voice_composition` | écrit dans les deux modes (sans effet en mode local) ; `duplex` ou `continuous_brain` **exactement**, toute autre valeur **`400 assistant_voice_composition_invalid`** (en-tête `X-Jarvis-Error-Code`), rien n'est écrit, jamais corrigée en silence ; une valeur illisible écrite à la main fait refuser le démarrage de la Voix et apparaît comme `problem` dans `assistant_containment.voice_composition` | `test_the_assistant_voice_composition_is_writable_in_assistant_mode`, `test_an_unknown_assistant_voice_composition_is_refused_with_its_code`, `test_an_unknown_stored_composition_is_refused_never_coerced`, `test_a_hand_written_unknown_composition_is_shown_as_a_problem_not_hidden` |
 | `JARVIS_AGENT_CLI` | `agent_settings.effective_agent_cli` | sans effet sur la réponse : il ne choisit que l'agent local, qui ne répond plus | — |
 | Fenêtre de préparation « Bienvenue dans Maestro » : ligne « Claude, le cerveau de Maestro » (« Se connecter » ouvrait `claude auth login`, « Ouvrir la page d'installation »), comptée indispensable, qui grisait « Commencer » (manquait à l'inventaire ; revue de la Slice 07) | `domain/product_readiness.py`, `runtime/product_readiness.py`, `control_center_product_readiness.js` | **aucune ligne de cerveau local** : la CLI Claude n'est pas sondée ; la ligne indispensable « Symphonia, le cerveau de Maestro » la remplace et suit le bloc `assistant` de la même lecture `/v1/health` (relais `assistant_block_from_health`, comme `/api/status`) : `ready` Prêt avec le nom du PA, `connecting`/`reconnecting` En cours, `degraded` À faire avec la phrase `DEGRADED_MESSAGES` de la raison et « Vérifier à nouveau » seul ; `brain_install_guide`/`brain_sign_in` **`409 assistant_mode_local_brain_refused`** ; chapeau neutre (« Encore N étapes pour que Maestro soit prêt ») ; moteur et navigateur de rendu inchangés ; mode local inchangé | `test_product_readiness.py::test_assistant_mode_*`, `test_product_readiness_js.py::test_assistant_mode_headline_is_neutral_and_the_local_one_is_unchanged`, `test_product_readiness_browser.py::test_assistant_mode_offers_no_local_brain_and_starts_once_symphonia_is_ready` |
 
@@ -147,7 +162,8 @@ réglages et effets de Jarvis restent ; seuls les contrôles qui contredisent le
 
 | Surface | En mode assistant |
 | --- | --- |
-| Réglages › Avancé › Architecture & compatibilité | bandeau « Mode assistant Symphonia … » ; architecture versionnée et mode vocal historique désactivés (montrés, conservés) ; pile et modèle de compatibilité **laissés** : ce sont ceux de la voix (OpenAI Realtime exigée) |
+| Réglages › Avancé › Architecture & compatibilité | bandeau « Mode assistant Symphonia … » ; architecture versionnée et mode vocal historique désactivés (montrés, conservés) ; pile et modèle de compatibilité **laissés** : ce sont ceux de la voix en `continuous_brain` (OpenAI Realtime exigée) |
+| Réglages › composition vocale du mode assistant | `GET /api/settings` et `/api/status` → `assistant_containment.voice_composition` : `{setting, value, stored, default, writable, problem, choices[{id, label, description, live_model?}]}` et `assistant_containment.voice_architecture` = composition effective (`null` si illisible). **Aucune interface en Slice 02** : la Slice 04 la rend |
 | Architecture & Agents › fenêtre du cerveau Core | CLI et modèle en lecture seule avec la raison |
 | Panneau Agents (carte du brain) | « Message direct au brain » remplacé par une phrase ; Démarrer, Redémarrer, Console Windows désactivés (« fermé en mode assistant ») ; Arrêter reste |
 
@@ -297,6 +313,119 @@ Détails fixés par l'implémentation :
 - **Annulation avant l'envoi confirmé** (pas de `turn_id`) : aucun arrêt n'est demandé — un arrêt sans `turn_id`
   pourrait viser un tour tapé sur la page Home ; une trace `warning` `turn_cancelled` le dit. Une seconde annulation
   pendant l'arrêt le laisse finir en tâche de fond (borné à `STOP_TIMEOUT_S`, attendu par `close()`).
+
+## 5 bis. Un tour vocal en Duplex : GPT-Live réflexe, le PA seul Core — [construit] [éprouvé sur faux] (D04 révisée, tâche maestro-duplex-live11-custom-voices, Slice 02)
+
+```
+ micro ⇄ GPT-Live 1.1 (session Live, règles maestro.live.assistant.v1)
+            │  réflexe (salut, accusé, clarification…) ─► parlé tout de suite ─► trace locale `voice.live.exchange` (Q3)
+            │  session.delegation.created {id}
+            ▼
+ LiveFrontendSession._observe ─► LiveDelegationController.offer   (dédup par (session, delegation_id))
+            │  flush des observations, grâce de 0,4 s, demande accumulée
+            ▼
+ LocalCoreClient.submit_brain_turn(content, correlation = live:<conversation>:<delegation>, source=realtime)
+            ▼  POST /v1/conversations/{id}/brain-turns
+ Core : BrainOrchestrator.submit ─► SymphoniaPersonalAssistantBrainBackend.run_turn ─► Symphonia (le PA, § 5)
+            ▼  brain.speech.requested (même correlation)
+ SpeechScheduler ─► LiveFrontendSession.speak ─► session.commentary.append {delegation_id}
+            ▼
+ GPT-Live dit la réponse du PA (paraphrasée, jamais complétée)
+```
+
+**Tour délégué.** `LiveFrontendSession._observe` remet chaque `session.delegation.created` à
+`LiveDelegationController.offer` (`jarvis/runtime/live_delegation.py`) : un événement répété pour le même
+`delegation_id` ne crée **aucun** second tour (trace `duplicate`) ; sinon une tâche `_dispatch_brain_turn` écrit les
+observations au registre vocal de Core, attend la fin de la transcription (`TRAILING_GRACE_S`), lit la demande
+accumulée et la soumet **une fois** par `submit_brain_turn` (`source="realtime"`, `addressing="addressed"`,
+`provider_item_id` = la délégation). La corrélation `live:<conversation>:<delegation>` est déterministe : un rejeu
+reste un doublon pour Core (`duplicate=true`) et pour Symphonia (`client_request_id` `jarvis:live:…`). C'est la même
+porte d'entrée que `continuous_brain` (`brain-turns`), donc le même orchestrateur et le même PA (§ 5) : rien de
+nouveau côté Core ni côté Symphonia. Une demande vide n'est jamais soumise (`empty_request`).
+
+**Retour.** La réponse du PA revient par `brain.speech.requested` → SpeechScheduler (sa politique de présentation,
+de péremption et d'abandon est celle de `continuous_brain`) → `LiveFrontendSession.speak` → `session.commentary.append`
+portant **le `delegation_id` de la délégation**, comme le demande le contrat fournisseur (« include it unchanged in
+updates about this task »), découpée en segments de 450 octets. Une parole dont la corrélation n'est pas une
+délégation de **cette** séance (accueil § 5.9, annonce § 7 bis, réponse d'avant une reconnexion) part en contexte de
+session (`delegation_id: null`), comme avant.
+
+**Panne.** Si Core ne prend pas le tour, GPT-Live le dit et rien n'est simulé : un `commentary.append` sur **cette**
+délégation porte `UNAVAILABLE_NOTICE` quand l'échec est certain (Core a répondu un statut HTTP — `503 core_stopping`,
+`4xx` — ou la connexion a été refusée ; aussi un échec avant l'envoi) ou `UNCERTAIN_NOTICE` quand l'issue est
+inconnue (délai, connexion perdue après l'envoi : « on ne sait pas si la demande lui est parvenue »). Une panne
+**du PA** (Symphonia injoignable, PA indisponible) est déjà dite par Core : parole d'erreur `DEGRADED_MESSAGES` (§ 5,
+point 1), relayée comme toute réponse.
+
+**Reconnexion.** Une nouvelle séance GPT-Live garde la même conversation Core (`conversation_id` de la Voix), donc
+la même Maestro Session et le même fil du PA. Le tour d'une séance fermée continue chez le PA ; sa réponse est dite
+par la séance suivante, en contexte de session (la nouvelle séance fournisseur ne connaît pas l'ancienne délégation).
+Une délégation dont la séance s'est fermée **avant** l'envoi n'est jamais soumise.
+
+**Interruption et correction.** GPT-Live n'a pas d'annulation de délégation ; couper la parole de Maestro coupe
+l'audio (verrou `suppress_playback_until_session_end`), pas le travail du PA. En Duplex la personne peut parler
+pendant que le PA travaille (c'est le but) : le pont ne pose donc pas de « cerveau qui tient la main » et n'abandonne
+pas le tour délégué sur une reprise de parole. Une correction (« non, plutôt… », « annule ») est elle-même déléguée
+(règles ci-dessous) et devient un tour du PA dans le même fil. Une réponse dont la corrélation a été abandonnée par
+l'ordonnanceur n'est jamais dite (`turn_abandoned`, même règle qu'en `continuous_brain`).
+
+**Politique des règles (prompt).** `jarvis/domain/live_prompt.py` : `MAESTRO_LIVE_OPERATING_RULES`
+(`maestro.live.assistant.v1`, programme `voice.duplex.openai.assistant.session` de `prompt_catalog`, cible
+`compatibility = "symphonia_assistant"`) ; le mode local garde `jarvis.live.duplex.v4`. Maestro, en français ;
+**réflexes permis** : saluer, accuser réception, poser **une** question de clarification, reformuler ce qui a déjà été
+dit ou reçu en commentary sans rien ajouter, dire qu'une demande déléguée attend la réponse ; **délégation
+obligatoire** : données privées, état du monde, toute action, outils, calcul ou raisonnement, demande incertaine,
+correction ou annulation d'une demande ; jamais un fait, un résultat ou une confirmation qui n'est pas arrivé par un
+`commentary.append`, jamais « c'est fait » sans lui ; indisponibilité dite telle quelle. L'ajout de la personne
+(`live.duplex.addition`) reste appliqué après. **Un prompt est probabiliste** : il réduit les réponses de fond
+autonomes, il ne les empêche pas. Les gardes sont la voie de délégation, le refus par Core de toute voie locale
+(§ 3) et les traces qui rendent une réponse non déléguée visible.
+
+**Traces (évidence pour la Slice 05).**
+
+| Ligne | Quand | Champs |
+| --- | --- | --- |
+| `voice.live.delegation` `offered` | délégation reçue | `delegation_id`, `correlation_id`, `offset_ms`, `path=brain_turn`, `session_id`, `conversation_id` |
+| `… duplicate` | même délégation revue | `delegation_id` |
+| `… brain_turn_submitted` | tour accepté par Core | `correlation_id`, `request_chars`, `submit_ms` (délégation → accusé de Core) |
+| `… pa_result` | première parole de Core pour ce tour | `pa_result_ms` (délégation → réponse du PA), `speech_kind`, `delegation_scoped` |
+| `… first_audio` | premier audio audible après la délégation (`phase=ack`) puis après la réponse (`phase=result`) | `first_audio_ms`, `inferred: true` (le fil ne relie pas l'audio à une délégation) |
+| `… rejected` / `core_stopping` / `submission_unknown` (`warning`) | Core n'a pas pris le tour | `http_status`, `code`, `exception_type`, `certain` ; puis `unavailable_notice_appended` / `_unconfirmed` / `_failed` |
+| `… empty_request` (`warning`) | aucune demande à envoyer | `delegation_id` |
+| `voice.live.exchange` | fin d'un échange (la personne reparle après Maestro, un commentary va être dit, fin de séance) | `kind` (`reflex`, `delegated`, `relayed`, `unanswered`, `spontaneous`), `answered_without_delegation`, `reflex_count` (compteur de la séance), `delegation_ids`, `user_text`, `model_text` (bornés à 2 000 caractères), `response_ms`, `first_audio_ms`, `duration_ms` |
+
+Q3 : un échange `reflex` **ne part pas au PA** ; il reste dans le journal local et, comme toute la transcription, dans
+le registre vocal de Core (`VoiceObservationDispatcher`). Aucun faux message de la personne n'est jamais injecté au
+PA. Un `reflex` ou `spontaneous` dont le texte affirme un fait est exactement ce que la Slice 05 doit chercher.
+
+**Veille et coût.** GPT-Live sur WebSocket **n'a pas de veille fournisseur** : une séance ouverte est facturée en
+actif, **0,05 $/min** (tarif public du 2026-12-08 ; 0,02 $/min en standby n'existe qu'en WebRTC, hors périmètre).
+En mode assistant, le minuteur de Maestro (`maestro_sleep_timeout`, 300 s par défaut) remplace l'IDLE Duplex (10 s)
+pour que la personne n'ait pas à redire « Maestro » ; la séance se ferme donc au plus tard **5 minutes** après le
+dernier mot (≈ 0,25 $ par séance laissée ouverte), puis au point sûr suivant (`IDLE_SAFE_POINT_MAX_S`). « Jamais »
+(`0`) ne vaut pas pour une séance Live : elle retombe sur 300 s (`assistant_containment.live_session_close_after`).
+Trace `voice.assistant_mode.sleep_timer` : `sleep_after_s` (réglage), `session_close_after_s` (effectif),
+`engagement_window_s`, `composition`, `replaced_live_idle_timeout_s`, `live_standby: false`, `capped_never`.
+
+**Retour arrière.** `POST /api/settings` `{"assistant_voice_composition": "continuous_brain"}` (Slice 04 : un choix
+dans les Réglages) : le Control Center écrit le réglage, `plan_voice_switch` demande **une** bascule de Voix, qui
+redémarre en `continuous_brain` (§ 5) ; `"duplex"` revient au défaut. Sans Control Center : écrire la même clé dans
+`control-center-settings.json` et relancer la Voix. Rien d'autre n'est réécrit.
+
+**Démarrage.** `app._run_voice_v2` n'accepte en mode assistant que Duplex (orchestration cerveau, délégation client,
+pas de délégation Back Brain) ou `continuous_brain` ; journal `voice.assistant_mode.contained` : `composition`,
+`live_model`, `brain_orchestration`, `back_brain_delegation`, `configuration_id`, `stored_composition`. (La Slice 02 a
+aussi corrigé un `UnboundLocalError` : la ligne `voice.assistant_mode.sleep_timer` était émise avant que `journal`
+n'existe, ce qui empêchait la Voix de démarrer en mode assistant depuis le 2026-12-07.)
+
+**Preuves.** `tests/integration/test_maestro_duplex_delegation.py` (vrai Core, vrai protocole, vrai backend PA contre
+le faux Symphonia, faux fil GPT-Live) : règles de Maestro sur 1.1, salut réflexe (rien au PA, trace locale),
+question privée et demande d'action (un tour PA, réponse sur la même délégation, rien avant le résultat),
+clarification, délégation répétée, panne de Core (503, refus, délai incertain), reconnexion (même fil PA), accueil
+du PA en Duplex, voie spéculative `409`, réponse d'un tour abandonné jamais dite ; `tests/unit/test_live_exchange_trace.py` ;
+`tests/unit/test_symphonia_assistant_containment.py` (composition, réglage, démarrage et minuteur).
+**Non prouvé ici** : le comportement du vrai GPT-Live 1.1 (taux de délégation, respect de la liste des réflexes,
+paraphrase des commentary, append portant un `delegation_id` sur le vrai fil) — recette Windows (L1), Slice 05.
 
 ## 6. Conversations (PM-D1)
 
@@ -899,7 +1028,8 @@ Ce que l'on lit pour diagnostiquer :
 | `agent.assistant_mode_refused` | une route de l'agent local a été appelée et refusée (`route`) : un Core resté en mode local, ou un client à corriger |
 | `core.back_brain.assistant_mode_refused` | Core a refusé de créer une tâche Back Brain (§ 3) : un client à corriger |
 | `settings.assistant_mode_locked` | un changement du cerveau ou de l'architecture vocale refusé (`settings`) |
-| `voice.assistant_mode.contained` / `.stack_refused` | voix composée en `continuous_brain` / refusée (Gemini Live) |
+| `voice.assistant_mode.contained` / `.stack_refused` | voix composée (`composition` : `duplex` par défaut ou `continuous_brain`) / refusée (Gemini Live en `continuous_brain`) ; `voice.assistant_mode.sleep_timer` : délai effectif de fermeture d'une séance (§ 5 bis) |
+| `voice.live.delegation`, `voice.live.exchange` | Duplex : chaque délégation au PA (offerte, envoyée, réponse, panne) et chaque échange, réflexe compris (`answered_without_delegation`, § 5 bis) |
 | `voice.assistant.generated`, `voice.reflex.decided` | ce que la voix a généré pour chaque réponse du PA et chaque réflexe (identifiants, provenance, durée, sans texte par défaut), et la porte du réflexe : [OPERATIONS.md](OPERATIONS.md), « Tracer ce que la voix a généré » (recette Windows comprise) |
 | `ui.assistant_status_unavailable` / `_recovered` | le bloc `assistant` de Core n'a pas pu être relayé (code), puis de nouveau |
 | `launcher.login_link_deposited`, `launcher.already_running`, `launcher.already_running_other_mode`, `launcher.ports_in_use`, `launcher.assistant_status` | lanceur (§ 9) : `trace.jsonl` (préfixe `launcher.`) et `<racine runtime>/logs/launcher.log` (sans préfixe) |

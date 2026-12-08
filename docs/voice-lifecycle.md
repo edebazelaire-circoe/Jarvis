@@ -103,7 +103,7 @@ ended outside it and was lost, and every retry was lost the same way while the o
 
 ### Maestro: one sleep timer from the last word (user cards 2026-12-07)
 
-Two clocks used to decide whether Maestro (assistant mode, composition forced to `continuous_brain`) still listened
+Two clocks used to decide whether Maestro (assistant mode, then forced to `continuous_brain`; Duplex GPT-Live by default since 2026-12-08) still listened
 without its name: the session inactivity delay (`active_timeout_s`, « Mise en veille après inactivité », 90 s by
 default) and the bridge's engagement window (30 s). Outside the window a sentence without « Maestro » is `uncertain`
 and the PA drops it, while the orb stayed the same blue (`visual_idle` published `waiting`): the person waited for a
@@ -120,6 +120,11 @@ now **one** timer:
   (`realtime.response_done`), the person's voice during the conversation (rules above, Decision 10 unchanged: a
   voice heard outside the window never re-engages by itself, and the voice alone extends at most
   `VOICE_ENGAGEMENT_MAX_S` after the last exchange).
+- **Duplex (assistant mode default since 2026-12-08)**: the same timer replaces the Duplex IDLE delay (10 s). GPT-Live
+  over WebSocket has no provider standby, so an open session is billed as active (0.05 $/min): the session closes at
+  most `session_close_after_s` after the last word, and « jamais » (`0`) falls back to 300 s for a Live session
+  (`assistant_containment.live_session_close_after`, trace `voice.assistant_mode.sleep_timer`;
+  [symphonia-assistant-mode.md](symphonia-assistant-mode.md) § 5 bis).
 - **Suspended while Maestro speaks**: `RealtimeConversationBridge._engaged()` is true while output is live, and
   `PersistentVoiceRuntime.check_timeout` restarts the inactivity delay while the bridge reports `output_live` (every
   architecture except Duplex, which has its own output evidence). A late answer therefore puts Maestro back to active
