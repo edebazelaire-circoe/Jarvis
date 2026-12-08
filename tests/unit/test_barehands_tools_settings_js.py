@@ -71,14 +71,18 @@ SCENE_INTERACT = RUNTIME / "control_center_scene_interact.js"
 
 
 def served_outside_the_brain_panel(served: str) -> str:
-    """La page servie sans le module de la fenêtre du cerveau (Architecture & Agents, Slice 05).
+    """La page servie sans les modules d'Architecture & Agents qui ont leurs propres contrôles.
 
-    Ce module dessine ses propres `role="radiogroup"` (activation, délégation) : ils ne sont
-    pas un retour des outils Bare Hands dans les Réglages, que ces absences surveillent."""
+    La fenêtre du cerveau (Slice 05) dessine ses propres `role="radiogroup"` (activation, délégation),
+    l'onglet Architecture (Slice 04) sa barre d'outils du graphe (`function toolsHtml`, boutons
+    `arch-tool`) : ni l'un ni l'autre n'est un retour des outils Bare Hands dans les Réglages, que ces
+    absences surveillent. Chaque module doit être inséré tel quel, sinon l'exclusion ne prouverait rien."""
 
-    panel = (RUNTIME / "control_center_brain_config_panel.js").read_text(encoding="utf-8")
-    assert panel in served, "le module de la fenêtre du cerveau n'est plus inséré tel quel"
-    return served.replace(panel, "")
+    for name in ("control_center_brain_config_panel.js", "control_center_architecture_settings.js"):
+        module = (RUNTIME / name).read_text(encoding="utf-8")
+        assert module in served, f"{name} n'est plus inséré tel quel dans la page servie"
+        served = served.replace(module, "")
+    return served
 
 
 def run_node(tmp_path: Path, source: str, name: str = "tools") -> object:
