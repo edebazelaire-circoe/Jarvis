@@ -245,7 +245,13 @@ Où : **Réglages › Personnalisation › Voix & transcription**, en tête de l
 est enregistrée tout de suite ; le pied « Enregistrer » ne concerne que les réglages en dessous. Après chaque action la
 page relit `GET /api/voices` : elle ne montre jamais un état qu'elle a supposé.
 
-**Lire l'état.** En haut, trois faits : *Voix choisie* (ou *Voix utilisée* quand aucun choix GPT-Live n'est enregistré :
+**Composition (mode assistant seulement).** Tout en haut du bloc, « Composition de la voix » : Duplex GPT-Live (par
+défaut) ou Continu (retour arrière), en un clic, enregistré tout de suite (`POST /api/settings
+{"assistant_voice_composition"}`) ; la bascule de Voix se dit. Même contrôle que dans Avancé › Architecture &
+compatibilité (`JarvisVoiceProfiles.createComposition`) ; détail : `docs/symphonia-assistant-mode.md` § 5 bis,
+« Retour arrière ».
+
+**Lire l'état.** Sous la composition, trois faits : *Voix choisie* (ou *Voix utilisée* quand aucun choix GPT-Live n'est enregistré :
 c'est la voix partagée), *Origine du choix*, *Voix en service* (ce que la Voix a réellement ouvert, `runtime`). Les
 écarts se disent en clair :
 
@@ -253,7 +259,7 @@ c'est la voix partagée), *Origine du choix*, *Voix en service* (ce que la Voix 
 | --- | --- | --- |
 | « OpenAI a refusé la voix « X ». Maestro parle avec la voix précédente, « Y ». » | `runtime.refused` : la séance a été rouverte avec la voix de reprise (§ 5) | choisir une autre voix ; une voix supprimée chez OpenAI ou d'une autre organisation ne reviendra pas |
 | « Votre choix s'appliquera au prochain démarrage de la voix. » | `runtime.matches_settings: false` : la bascule n'est pas encore faite | rien, ou mettre Maestro en veille puis le réveiller |
-| « Voix originales inactives avec la composition actuelle » + la raison du serveur | `composition.custom_voices_usable: false` (retour arrière `continuous_brain`, Simple, Front Brain : OpenAI Realtime) | repasser en Duplex GPT-Live (mode assistant : Avancé › Architecture & compatibilité › Composition de la voix) ; le choix est gardé |
+| « Voix originales inactives avec la composition actuelle » + la raison du serveur | `composition.custom_voices_usable: false` (retour arrière `continuous_brain`, Simple, Front Brain : OpenAI Realtime) | repasser en Duplex GPT-Live (mode assistant : « Composition de la voix », en tête de ce bloc) ; le choix est gardé |
 | « La voix enregistrée n'est plus dans la liste » | `selection.problem: live_voice_unknown` (inventaire édité à la main) | choisir une voix de la liste |
 
 **Choisir.** « Utiliser cette voix » sur une ligne : `POST /api/settings {"live_voice": "<voix>"}`, toujours une valeur

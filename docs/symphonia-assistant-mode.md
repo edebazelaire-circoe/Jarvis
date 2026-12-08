@@ -414,17 +414,23 @@ dernier mot (≈ 0,25 $ par séance laissée ouverte), puis au point sûr suivan
 Trace `voice.assistant_mode.sleep_timer` : `sleep_after_s` (réglage), `session_close_after_s` (effectif),
 `engagement_window_s`, `composition`, `replaced_live_idle_timeout_s`, `live_standby: false`, `capped_never`.
 
-**Retour arrière.** Dans la page : **Réglages › Avancé & Diagnostics › Architecture & compatibilité › Composition de
-la voix** (Slice 04, `assistantCompositionHtml` de `control_center.html`) : deux choix décrits par le serveur
+**Retour arrière.** Dans la page, en un clic : **Réglages › Personnalisation › Voix & transcription**, en tête du bloc
+« Voix de Maestro (GPT-Live) », contrôle « Composition de la voix » (montré en mode assistant seulement). Le même
+contrôle est aussi dans **Avancé & Diagnostics › Architecture & compatibilité** (surface d'opérateur, cachée par
+certaines éditions) : une seule implémentation, `JarvisVoiceProfiles.createComposition`
+(`control_center_voice_profiles.js`), montée aux deux endroits. Deux options décrites par le serveur
 (`assistant_containment.voice_composition.choices`), « Duplex GPT-Live (par défaut) » et « Continu (retour arrière) »,
-puis « Enregistrer ». La page envoie `POST /api/settings` `{"assistant_voice_composition": "continuous_brain"}` ; le
-Control Center écrit le réglage, `plan_voice_switch` demande **une** bascule de Voix, qui redémarre en
-`continuous_brain` (§ 5), et la section dit « Bascule demandée : la voix de Maestro redémarre » (`voice.switch.pending`).
-Choisir Duplex revient au défaut. Une valeur enregistrée illisible s'affiche comme problème, sans choix coché ; la
-choisir puis enregistrer la répare (depuis une valeur illisible la Voix ne démarrait pas : aucune bascule n'est
-demandée, elle prend la composition à son prochain démarrage). Simple et Front Brain restent verrouillés (fieldset
-désactivé). Sans Control Center : écrire la même clé dans `control-center-settings.json` et relancer la Voix. Rien
-d'autre n'est réécrit. Preuve : `tests/unit/test_voice_profiles_settings_browser.py::test_assistant_mode_composition_problem_keyboard_choice_save_and_restart`.
+en contrôle segmenté (`aria-pressed`), la phrase de l'option choisie dessous. Le choix s'enregistre **tout de suite**
+(pas de pied « Enregistrer ») : `POST /api/settings` `{"assistant_voice_composition": "continuous_brain"}`, seul champ
+envoyé ; le Control Center écrit le réglage, `plan_voice_switch` demande **une** bascule de Voix, qui redémarre en
+`continuous_brain` (§ 5), et le contrôle dit « Bascule demandée : la voix de Maestro redémarre » (`voice.switch.pending`).
+Sous Continu, le bloc voix dit que les voix originales sont inactives. Choisir Duplex revient au défaut. Une valeur
+enregistrée illisible s'affiche comme problème, sans option pressée ; en choisir une la répare (depuis une valeur
+illisible la Voix ne démarrait pas : aucune bascule n'est demandée, elle prend la composition à son prochain
+démarrage, ce que le contrôle dit). Simple et Front Brain restent verrouillés (fieldset désactivé dans Avancé). Sans
+Control Center : écrire la même clé dans `control-center-settings.json` et relancer la Voix. Rien d'autre n'est
+réécrit. Preuve : `tests/unit/test_voice_profiles_settings_browser.py::test_assistant_mode_composition_in_the_voice_block_and_in_advanced_saves_at_once`,
+`tests/unit/test_control_center_voice_profiles_js.py` (rendu du contrôle).
 
 **Démarrage.** `app._run_voice_v2` n'accepte en mode assistant que Duplex (orchestration cerveau, délégation client,
 pas de délégation Back Brain) ou `continuous_brain` ; journal `voice.assistant_mode.contained` : `composition`,
