@@ -26,6 +26,7 @@ from jarvis.runtime.control_center import ControlCenter
 from jarvis.runtime.journal import read_jsonl_tail
 from jarvis.runtime.realtime_audio import CLAUDE_TOOL, RealtimeConversationBridge
 from jarvis.runtime.realtime_tools import REALTIME_TOOLS
+from tests.unit.test_claude_debug_console import claude_local_sees_os
 
 
 # --------------------------------------------------------------------------
@@ -453,7 +454,7 @@ async def test_console_shows_the_voice_conversation_as_a_fork_while_the_agent_ru
     spawned: list[list[str]] = []
     agent = _running_agent(tmp_path)
     agent.session_id = "voice-session-1"
-    monkeypatch.setattr(claude_local.os, "name", "nt")
+    claude_local_sees_os(monkeypatch, "nt")
     monkeypatch.setattr(claude_local.subprocess, "Popen", lambda command, **kw: (spawned.append(list(command)), _FakeConsole())[1])
     monkeypatch.setattr(claude_local, "raise_console_window", lambda pid: True)
 
@@ -474,7 +475,7 @@ async def test_opening_the_console_no_longer_kills_the_running_task(tmp_path, mo
 
     spawned: list[list[str]] = []
     agent = _running_agent(tmp_path)
-    monkeypatch.setattr(claude_local.os, "name", "nt")
+    claude_local_sees_os(monkeypatch, "nt")
     monkeypatch.setattr(claude_local.subprocess, "Popen", lambda command, **kw: (spawned.append(list(command)), _FakeConsole())[1])
     monkeypatch.setattr(claude_local, "raise_console_window", lambda pid: True)
 
@@ -506,7 +507,7 @@ async def test_the_console_resumes_the_last_session_when_the_agent_is_idle(tmp_p
     agent = _running_agent(tmp_path)
     agent.process = None  # type: ignore[assignment]
     agent.session_id = "sess-42"
-    monkeypatch.setattr(claude_local.os, "name", "nt")
+    claude_local_sees_os(monkeypatch, "nt")
     monkeypatch.setattr(claude_local.subprocess, "Popen", lambda command, **kw: (spawned.append(list(command)), _FakeConsole())[1])
     monkeypatch.setattr(claude_local, "raise_console_window", lambda pid: True)
 
