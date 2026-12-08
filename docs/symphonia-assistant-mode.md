@@ -361,6 +361,10 @@ point 1), relayée comme toute réponse.
 la même Maestro Session et le même fil du PA. Le tour d'une séance fermée continue chez le PA ; sa réponse est dite
 par la séance suivante, en contexte de session (la nouvelle séance fournisseur ne connaît pas l'ancienne délégation).
 Une délégation dont la séance s'est fermée **avant** l'envoi n'est jamais soumise.
+Une délégation **sans demande** (aucune transcription reçue) n'est jamais soumise au PA : GPT-Live reçoit sur cette
+délégation `NOT_HEARD_NOTICE` (« La demande n'a pas été entendue… il faut la répéter. »), une seule fois même si
+l'événement est répété, et les règles de Maestro lui font demander à la personne de répéter (traces `empty_request`,
+puis `empty_request_notice_appended` / `_unconfirmed` / `_failed`).
 
 **Interruption et correction.** GPT-Live n'a pas d'annulation de délégation ; couper la parole de Maestro coupe
 l'audio (verrou `suppress_playback_until_session_end`), pas le travail du PA. En Duplex la personne peut parler
@@ -376,7 +380,8 @@ l'ordonnanceur n'est jamais dite (`turn_abandoned`, même règle qu'en `continuo
 dit ou reçu en commentary sans rien ajouter, dire qu'une demande déléguée attend la réponse ; **délégation
 obligatoire** : données privées, état du monde, toute action, outils, calcul ou raisonnement, demande incertaine,
 correction ou annulation d'une demande ; jamais un fait, un résultat ou une confirmation qui n'est pas arrivé par un
-`commentary.append`, jamais « c'est fait » sans lui ; indisponibilité dite telle quelle. L'ajout de la personne
+`commentary.append`, jamais « c'est fait » sans lui ; indisponibilité dite telle quelle ; demande non entendue :
+la faire répéter, puis déléguer la demande répétée. L'ajout de la personne
 (`live.duplex.addition`) reste appliqué après. **Un prompt est probabiliste** : il réduit les réponses de fond
 autonomes, il ne les empêche pas. Les gardes sont la voie de délégation, le refus par Core de toute voie locale
 (§ 3) et les traces qui rendent une réponse non déléguée visible.
@@ -391,10 +396,12 @@ autonomes, il ne les empêche pas. Les gardes sont la voie de délégation, le r
 | `… pa_result` | première parole de Core pour ce tour | `pa_result_ms` (délégation → réponse du PA), `speech_kind`, `delegation_scoped` |
 | `… first_audio` | premier audio audible après la délégation (`phase=ack`) puis après la réponse (`phase=result`) | `first_audio_ms`, `inferred: true` (le fil ne relie pas l'audio à une délégation) |
 | `… rejected` / `core_stopping` / `submission_unknown` (`warning`) | Core n'a pas pris le tour | `http_status`, `code`, `exception_type`, `certain` ; puis `unavailable_notice_appended` / `_unconfirmed` / `_failed` |
-| `… empty_request` (`warning`) | aucune demande à envoyer | `delegation_id` |
+| `… empty_request` (`warning`) | aucune demande à envoyer : aucun tour, avis `NOT_HEARD_NOTICE` sur la délégation | `delegation_id` ; puis `empty_request_notice_appended` / `_unconfirmed` / `_failed` |
 | `voice.live.exchange` | fin d'un échange (la personne reparle après Maestro, un commentary va être dit, fin de séance) | `kind` (`reflex`, `delegated`, `relayed`, `unanswered`, `spontaneous`), `answered_without_delegation`, `reflex_count` (compteur de la séance), `delegation_ids`, `user_text`, `model_text` (bornés à 2 000 caractères), `response_ms`, `first_audio_ms`, `duration_ms` |
 
-Q3 : un échange `reflex` **ne part pas au PA** ; il reste dans le journal local et, comme toute la transcription, dans
+`voice.live.exchange` porte le texte des deux côtés **quel que soit `JARVIS_VOICE_TRACE_TEXT`** (qui garde sinon le
+texte généré hors du journal) : la décision Q3 fait de cette trace locale le seul endroit où une réponse réflexe est
+gardée et peut être jugée, et elle ne quitte jamais le poste. Q3 : un échange `reflex` **ne part pas au PA** ; il reste dans le journal local et, comme toute la transcription, dans
 le registre vocal de Core (`VoiceObservationDispatcher`). Aucun faux message de la personne n'est jamais injecté au
 PA. Un `reflex` ou `spontaneous` dont le texte affirme un fait est exactement ce que la Slice 05 doit chercher.
 

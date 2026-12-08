@@ -31,6 +31,10 @@ UNAVAILABLE_NOTICE = "L'assistant personnel est indisponible pour le moment : la
 #: Same, when the submission outcome is unknown (timeout, connection lost after sending): say so, never guess.
 UNCERTAIN_NOTICE = ("La liaison avec l'assistant personnel a échoué pendant l'envoi : on ne sait pas si la demande "
                     "lui est parvenue.")
+#: Commentary appended on a delegation that carried no request text (transcript lost or not yet arrived): nothing went
+#: to the assistant, and without this notice GPT-Live would wait for an answer that never comes. A speakable fact; the
+#: Maestro prompt tells GPT-Live to ask the person to repeat.
+NOT_HEARD_NOTICE = "La demande n'a pas été entendue, elle n'a pas été transmise à l'assistant : il faut la répéter."
 
 
 def delegation_correlation_id(conversation_id: str, delegation_id: str) -> str:
@@ -207,6 +211,8 @@ class LiveDelegationController:
                 # qu'inventer une demande que l'utilisateur n'a pas faite.
                 self._trace("empty_request", offset_ms=trigger.offset_ms, delegation_id=trigger.delegation_id,
                             level="warning")
+                # GPT-Live attend une réponse sur cette délégation : lui dire qu'il n'y en aura pas, jamais un tour PA.
+                await self._notify(trigger, NOT_HEARD_NOTICE, "empty_request_notice")
                 return
             correlation_id = self._correlation(trigger.delegation_id)
             try:
@@ -225,7 +231,7 @@ class LiveDelegationController:
                             correlation_id=correlation_id, http_status=getattr(failure, "status", None),
                             code=getattr(failure, "code", None), exception_type=type(failure).__name__,
                             certain=certain)
-                await self._tell_unavailable(trigger, UNAVAILABLE_NOTICE if certain else UNCERTAIN_NOTICE)
+                await self._notify(trigger, UNAVAILABLE_NOTICE if certain else UNCERTAIN_NOTICE, "unavailable_notice")
                 return
             timing = self._timings.get(correlation_id)
             self._trace("brain_turn_submitted", offset_ms=trigger.offset_ms, delegation_id=trigger.delegation_id,
@@ -237,7 +243,7 @@ class LiveDelegationController:
             # Avant l'envoi (journal durable, lecture de la demande) : le tour n'est pas parti.
             self._trace("submission_unknown", offset_ms=trigger.offset_ms, level="warning",
                         delegation_id=trigger.delegation_id, exception_type=type(failure).__name__)
-            await self._tell_unavailable(trigger, UNAVAILABLE_NOTICE)
+            await self._notify(trigger, UNAVAILABLE_NOTICE, "unavailable_notice")
         finally:
             # Ce que l'utilisateur a dit pendant l'envoi reste pour la demande
             # suivante : seul le verrou tombe.
@@ -246,18 +252,22 @@ class LiveDelegationController:
             if callable(release):
                 release()
 
-    async def _tell_unavailable(self, trigger: _Trigger, notice: str) -> None:
-        """Dire à GPT-Live, sur CETTE délégation, que le PA n'a pas reçu la demande : il le dit, rien n'est simulé."""
+    async def _notify(self, trigger: _Trigger, notice: str, trace: str) -> None:
+        """Dire à GPT-Live, sur CETTE délégation, que le PA n'a pas reçu la demande : il le dit, rien n'est simulé.
+
+        Commentary (un fait à dire), comme toute issue d'une délégation ; trace `<trace>_appended`, `_unconfirmed`
+        (accusé absent ou séance close) ou `_failed` (exception de l'adaptateur).
+        """
 
         try:
             acknowledged = await self._append("commentary", notice, trigger)
         except asyncio.CancelledError:
             raise
         except Exception as failure:  # noqa: BLE001 - captured: traced here, the session goes on
-            self._trace("unavailable_notice_failed", level="warning", delegation_id=trigger.delegation_id,
+            self._trace(f"{trace}_failed", level="warning", delegation_id=trigger.delegation_id,
                         exception_type=type(failure).__name__)
             return
-        self._trace("unavailable_notice_appended" if acknowledged else "unavailable_notice_unconfirmed",
+        self._trace(f"{trace}_appended" if acknowledged else f"{trace}_unconfirmed",
                     level="warning", delegation_id=trigger.delegation_id)
 
     async def _append(self, channel: str, text: str, trigger: _Trigger) -> bool:

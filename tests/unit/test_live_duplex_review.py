@@ -9,7 +9,7 @@ from jarvis.domain.v2 import SpeechRequest
 from jarvis.ports.v2 import supports_reflex
 from jarvis.domain.voice_events import VoiceDelegationRequested
 from jarvis.domain.voice_frontend import VoiceCorrelation, VoiceOperationKind, VoiceOperationStatus
-from jarvis.runtime.live_delegation import LiveDelegationController
+from jarvis.runtime.live_delegation import NOT_HEARD_NOTICE, LiveDelegationController
 from jarvis.runtime.live_frontend_session import (
     MAX_APPEND_CHUNK_UTF8, LiveFrontendSession, append_segments,
 )
@@ -402,12 +402,35 @@ async def test_delegation_without_request_text_never_submits_an_empty_turn(tmp_p
         await asyncio.wait_for(session.close(), 3)
         await asyncio.wait_for(reader, 1)
     rows = [row for row in read_jsonl_tail(journal.trace_path) if row["kind"] == "voice.live.delegation"]
-    # `offered` (Slice 02 maestro-duplex : chaque délégation est datée dès sa réception), puis le refus du tour vide.
-    assert [row["data"]["status"] for row in rows] == ["offered", "empty_request"]
+    # `offered` (Slice 02 maestro-duplex : chaque délégation est datée dès sa réception), puis le refus du tour vide
+    # et l'avis dit à GPT-Live sur cette délégation (il n'attend pas une réponse qui ne viendra jamais).
+    assert [row["data"]["status"] for row in rows] == ["offered", "empty_request", "empty_request_notice_appended"]
     assert rows[1]["data"]["offset_ms"] == 40 and rows[1]["data"]["delegation_id"] == "item-c"
     # Le repli spéculatif trace `unavailable` sur ce même flux : la voie doit
     # rester lisible sans confondre les deux échecs.
     assert rows[1]["data"]["path"] == "brain_turn"
+    notices = [message for message in wire.sent if message["type"] == "session.commentary.append"]
+    assert [(item["delegation_id"], item["content"]) for item in notices] == [("item-c", NOT_HEARD_NOTICE)]
+
+
+async def test_a_repeated_empty_delegation_gets_one_notice_and_no_turn():
+    wire, core = LiveWire(), BrainCore()
+    session = await live_session(wire, core)
+    reader = drain(session)
+    try:
+        for _ in range(2):
+            wire.push({"type": "session.delegation.created", "event_id": "d1", "offset_ms": 40,
+                       "delegation": {"id": "item-empty", "type": "delegation", "target": "client"}})
+        async with asyncio.timeout(2):
+            while not any(m["type"] == "session.commentary.append" for m in wire.sent) or session._delegations._tasks:
+                await asyncio.sleep(0)
+        await asyncio.sleep(.05)
+    finally:
+        await asyncio.wait_for(session.close(), 3)
+        await asyncio.wait_for(reader, 1)
+    assert core.turns == []
+    notices = [message for message in wire.sent if message["type"] == "session.commentary.append"]
+    assert [(item["delegation_id"], item["content"]) for item in notices] == [("item-empty", NOT_HEARD_NOTICE)]
 
 
 async def test_disabled_brain_orchestration_keeps_the_speculative_submission():

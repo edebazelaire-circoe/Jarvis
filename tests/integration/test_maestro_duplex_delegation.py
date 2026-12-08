@@ -37,7 +37,7 @@ from jarvis.domain.symphonia_assistant import (
 from jarvis.domain.v2 import BrainTurnInput, BrainTurnSource, SpeechKind, SpeechRequest
 from jarvis.protocol.client import CoreProtocolError, LocalCoreClient
 from jarvis.protocol.server import LocalProtocolServer
-from jarvis.runtime.live_delegation import UNAVAILABLE_NOTICE, UNCERTAIN_NOTICE
+from jarvis.runtime.live_delegation import NOT_HEARD_NOTICE, UNAVAILABLE_NOTICE, UNCERTAIN_NOTICE
 from jarvis.runtime.live_frontend_session import LiveFrontendSession
 from jarvis.runtime.voice_composition import resolve_voice_composition
 from jarvis.v2_config import DEFAULT_LIVE_MODEL
@@ -329,6 +329,24 @@ async def test_a_repeated_delegation_event_is_one_pa_turn(maestro):
     assert len(dispatches(maestro.symphonia)) == 1
     assert len(live.journal.delegation("offered")) == 1 and len(live.journal.delegation("duplicate")) == 1
     assert len(live.journal.delegation("brain_turn_submitted")) == 1
+
+
+async def test_a_delegation_with_no_words_is_never_sent_and_gpt_live_is_told_once(maestro):
+    live = await open_live(maestro)
+    try:
+        live.delegate("deleg-empty")  # aucune transcription : rien à transmettre
+        live.delegate("deleg-empty")
+        await until(lambda: live.appends())
+        await live.settle()
+        await asyncio.sleep(0.2)
+    finally:
+        await live.close()
+
+    assert dispatches(maestro.symphonia) == []
+    assert not await maestro.core.conversations.list_turns(maestro.conversation_id)
+    assert [(item["delegation_id"], item["content"]) for item in live.appends()] == [("deleg-empty", NOT_HEARD_NOTICE)]
+    assert [data["status"] for data in live.journal.of("voice.live.delegation")] == [
+        "offered", "duplicate", "empty_request", "empty_request_notice_appended"]
 
 
 class FailingCore:
