@@ -1418,12 +1418,14 @@ async def _run_voice_v2() -> int:
     # deux horloges ne divergent plus (cartes du 7 décembre 2026, docs/voice-lifecycle.md). Hors mode assistant, rien
     # ne change : délai réglé et fenêtre de 30 s.
     engagement_window_s = 30.0
+    # Said to the journal once it exists (below): the journal is created after the session factory, and emitting here
+    # crashed every Maestro start with an UnboundLocalError (2026-12-08).
+    sleep_timer_note: dict | None = None
     if assistant_mode.is_symphonia:
         from jarvis.runtime.assistant_containment import MAESTRO_SLEEP_TIMEOUT_S, maestro_sleep_timeout
         active_timeout = maestro_sleep_timeout(overrides)
         engagement_window_s = active_timeout if active_timeout > 0 else MAESTRO_SLEEP_TIMEOUT_S
-        journal.emit("voice.assistant_mode.sleep_timer", "Minuteur de veille de Maestro",
-                     data={"sleep_after_s": active_timeout, "engagement_window_s": engagement_window_s})
+        sleep_timer_note = {"sleep_after_s": active_timeout, "engagement_window_s": engagement_window_s}
 
     # Une voix vide enregistree (possible si le champ a ete vide a la main)
     # ferait refuser la session par le fournisseur : on retombe sur le defaut
@@ -1540,6 +1542,8 @@ async def _run_voice_v2() -> int:
             return session
 
     journal = RuntimeJournal(settings.runtime_root)
+    if sleep_timer_note is not None:
+        journal.emit("voice.assistant_mode.sleep_timer", "Minuteur de veille de Maestro", data=sleep_timer_note)
     # Mot d'éveil de repos en SIMPLE : la touche manuelle, plus AU PLUS UN
     # détecteur vocal selon le bloc `wake_word` (`simple_wake_word` porte la
     # politique : Porcupine comme avant par défaut, openWakeWord si le Human
