@@ -947,7 +947,11 @@ holds the background pills only, so a recording is never read as a counter.
 the Studio explorer covers the page at rank 9000 and makes it inert, except
 what carries `data-keep-live`: the host carries `data-keep-live="run"` and
 rises to rank 9150 (`html.jvx-run #recIndicators`, explorer sheet), like the
-Board card. The chips (and the refusal note, inside the host) stay visible,
+Board card, and goes back to the **top-left** corner, first row, chips
+left-aligned: over Variantes' title, never over its header actions (at the
+page's top-right place the chips covered « Plein écran » and « Fermer »; one
+row lower, which the GPT-Live chip asks for on the page, they would cover
+« N / M variantes »; both banners are under Variantes during a run). The chips (and the refusal note, inside the host) stay visible,
 reachable and stoppable over Variantes, windowed (Studio left of the rail) as
 at full width (rail hidden); stopping a recording from its chip neither closes
 Variantes nor pauses the run. Measured at 1280×720, 1920×1032 and 600×800:

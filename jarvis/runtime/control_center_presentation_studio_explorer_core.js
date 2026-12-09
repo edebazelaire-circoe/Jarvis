@@ -457,10 +457,14 @@
    column; its panel opens above it, right-aligned (\`place\` in control_center_boards.js). */
 html.jvx-run #boardsHud{z-index:9150}
 html.jvx-run #boardsPanel{z-index:9150}
-/* QA S04 B1 (jarvis-board-ui-wheel-dossier-refactor) : les indicateurs d'enregistrement du haut-gauche
-   (\`#recIndicators\`, \`data-keep-live="run"\`) restent visibles et cliquables au-dessus de Variantes pendant
-   une lecture : un enregistrement d'écran ou audio se voit et s'arrête sans fermer ni mettre en pause la lecture. */
-html.jvx-run #recIndicators{z-index:9150}
+/* QA S04 B1 (jarvis-board-ui-wheel-dossier-refactor) : les indicateurs d'enregistrement (\`#recIndicators\`,
+   \`data-keep-live="run"\`) restent visibles et cliquables au-dessus de Variantes pendant une lecture : un
+   enregistrement d'écran ou audio se voit et s'arrête sans fermer ni mettre en pause la lecture. Ils reviennent au
+   HAUT-GAUCHE, sur le titre de Variantes : sur la page ils sont au haut-droit depuis le 2026-10-29, où ils
+   couvriraient « Plein écran » et « Fermer » de l'en-tête de Variantes. Toujours à la première rangée : le chip GPT-Live
+   et la bannière Symphonia, qui les descendent d'une rangée sur la page (\`body:has(#liveBanner…) #recIndicators\`, plus
+   spécifique), restent sous Variantes ; une rangée plus bas, les puces couvriraient « N / M variantes ». */
+html.jvx-run #recIndicators{z-index:9150;top:var(--shell-gutter)!important;left:var(--shell-gutter);right:auto;max-width:calc(100vw - 2 * var(--shell-gutter));align-items:flex-start}
 html.jvx-run.jvr-studio #boardsHud{left:auto;right:12px;align-items:flex-end}
 html.jvx-run.jvr-studio #boardsHud .bd-btn{min-width:0;max-width:166px;gap:8px;padding:8px 9px}
 html.jvx-run.jvr-studio #boardsHud .bd-eyebrow,html.jvx-run.jvr-studio #boardsHud .bd-sub,html.jvx-run.jvr-studio #boardsHud .bd-pres{letter-spacing:.04em}
