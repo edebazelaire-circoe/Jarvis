@@ -266,7 +266,7 @@ def test_claude_refuses_an_add_dir_with_a_cmd_metacharacter_through_a_shim_once(
 
     from jarvis.runtime.journal import read_jsonl_tail
     agent = ClaudeLocalAgent(runtime_root=tmp_path, cwd=tmp_path)
-    risky = Path("C:/Users/a&b/data/sessions")
+    risky = tmp_path / "a&b" / "data" / "sessions"  # absolu sur ce système (`C:/...` ne l'est que sous Windows)
     agent.add_dirs = (risky,)
     assert agent._add_dir_args("C:/tools/claude.exe") == (risky,)  # binaire natif : rien à craindre
     assert agent._add_dir_args("C:/tools/claude.cmd") == ()
