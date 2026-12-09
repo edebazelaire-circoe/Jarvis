@@ -163,6 +163,9 @@ const SERVER=`(()=>{
     /* V1.2 Slice 06 : la projection des réglages (\`settings\`, celle que sert ControlCenter._settings_payload). */
     if(url==='/api/settings'&&method==='GET'&&S.settings)return json(200,S.settings);
     if(url.split('?')[0]==='/api/agent/tasks'&&method==='GET'&&S.agentTasks)return json(200,S.agentTasks);
+    /* Voix de Maestro (maestro-duplex-live11-custom-voices Slice 04) : l'inventaire que la page relit en ouvrant
+       Voix & transcription (\`voices\`, celui que sert ControlCenter.voice_profile_routes.payload). */
+    if(url==='/api/voices'&&method==='GET'&&S.voices)return json(200,S.voices);
     /* Raccourcis d'interface (valeurs par défaut de jarvis/runtime/shortcuts.py). */
     if(url==='/api/shortcuts')return json(200,{values:{ui_settings:'s',ui_close:'Escape',ui_panel_errors:'e',ui_panel_trace:'t',ui_panel_agents:'a'}});
     if(url.startsWith('/api/background?'))return json(200,{ok:true,seq:S.seq,acknowledged:0,unread:1,counts:S.counts,events:eventsOf().filter(e=>S.counts[e.category]>0)});
