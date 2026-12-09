@@ -133,6 +133,7 @@ async def test_delete_trashes_instead_of_erasing():
 
 @pytest.mark.asyncio
 async def test_writes_are_idempotent():
+    pytest.importorskip("googleapiclient")  # l'envoi (`MediaIoBaseUpload`) : extra facultatif `drive-google`
     backend, service = _backend()
     first = await backend.create_file("a.txt", content="x", mime_type="text/plain", parent_id=None, idempotency_key="same")
     second = await backend.create_file("b.txt", content="y", mime_type="text/plain", parent_id=None, idempotency_key="same")

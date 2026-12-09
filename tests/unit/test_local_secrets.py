@@ -360,6 +360,12 @@ FULL_DRIVE = {"token": "t", "refresh_token": "r", "client_id": "c", "client_secr
 MINIMAL_DRIVE = ("https://www.googleapis.com/auth/drive.readonly", "https://www.googleapis.com/auth/drive.file")
 
 
+def _google_auth_or_skip() -> None:
+    """`load_credentials` exige l'extra facultatif `calendar-google`/`drive-google` (pyproject)."""
+    pytest.importorskip("google.auth")
+    pytest.importorskip("google_auth_oauthlib")
+
+
 def test_token_covers_reads_the_scopes_recorded_in_the_token():
     from jarvis.adapters.google_oauth import granted_scopes, token_covers
 
@@ -369,6 +375,7 @@ def test_token_covers_reads_the_scopes_recorded_in_the_token():
 
 
 def test_a_full_scope_token_requires_a_new_consent_for_minimal_scopes(tmp_path):
+    _google_auth_or_skip()
     from jarvis.adapters.google_oauth import GoogleAuthorizationRequired, load_credentials
 
     token = tmp_path / "drive-token.json"
@@ -382,6 +389,7 @@ def test_a_full_scope_token_requires_a_new_consent_for_minimal_scopes(tmp_path):
 
 
 def test_no_token_in_product_mode_is_an_authorization_requirement(tmp_path):
+    _google_auth_or_skip()
     from jarvis.adapters.google_oauth import GoogleAuthorizationRequired, load_credentials
 
     with pytest.raises(GoogleAuthorizationRequired):
