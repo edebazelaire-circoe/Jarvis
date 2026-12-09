@@ -20,7 +20,8 @@ from jarvis.adapters.symphonia_brain import SymphoniaCallError
 from jarvis.adapters.symphonia_brain_roles import BrainRolesRefused, SymphoniaBrainRoles
 from jarvis.domain.brain_config import BrainConfigError
 from jarvis.domain.maestro_brain_graph import (
-    LINK_SPEECH_BRIEFING, LINK_TASK_REPORTS, LINK_UI_REQUESTS, activity_targets, agent_editor_url, overlay_brains,
+    LINK_CORE_SPEECH, LINK_QUIET_CONTEXT, LINK_SPEECH_PUBLICATIONS, LINK_TASK_REPORTS, LINK_UI_REQUESTS,
+    LINK_VOICE_OBSERVATIONS, activity_targets, agent_editor_url, overlay_brains,
 )
 from jarvis.domain.maestro_brains import BrainActivity
 from jarvis.domain.symphonia_assistant import DegradedReason, RefusalReaction
@@ -36,6 +37,22 @@ from jarvis.runtime.tool_brain_ownership import JARVIS_DEFAULT
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 ASSISTANT = {"JARVIS_ASSISTANT_MODE": "symphonia", "JARVIS_SYMPHONIA_URL": "http://127.0.0.1:4806"}
 ORIGIN = "http://127.0.0.1:4806"
+
+
+@pytest.fixture(autouse=True)
+def speech_bridge(monkeypatch):
+    """Le pont Voice / Speech de la Slice 03 est présent (la tâche intègre les deux Slices) ; un test qui veut l'absence
+    le dit (`speech_bridge.absent()`). Indépendant de la branche où le test tourne."""
+
+    import jarvis.runtime.architecture_graph as graph_module
+
+    class Bridge:
+        @staticmethod
+        def absent() -> None:
+            monkeypatch.setattr(graph_module, "speech_bridge_built", lambda: False)
+
+    monkeypatch.setattr(graph_module, "speech_bridge_built", lambda: True)
+    return Bridge
 
 
 def brains_read() -> dict:
@@ -99,18 +116,32 @@ def test_assistant_mode_projects_speech_task_and_ui_on_the_existing_node_ids(tmp
     assert {i: nodes[i]["details"]["brain_role"] for i in ("voice", "luna", "core", "tool_brain")} == {
         "voice": "voice", "luna": "speech", "core": "task", "tool_brain": "ui"}
     links = {c["id"]: c for c in snap["connections"]}
-    for link, node in ((LINK_TASK_REPORTS, "luna"), (LINK_SPEECH_BRIEFING, "luna"), (LINK_UI_REQUESTS, "tool_brain")):
+    for link, node in ((LINK_TASK_REPORTS, "luna"), (LINK_SPEECH_PUBLICATIONS, "luna"), (LINK_VOICE_OBSERVATIONS, "luna"),
+                       (LINK_UI_REQUESTS, "tool_brain")):
         assert links[link]["mutability"] == "governed" and links[link]["enabled"] is False
         assert links[link]["governed_by"] == {"kind": "brain_config", "node": node, "field": "role_enabled"}
+    # Pont de la Slice 03 : le contexte discret de Speech, Core → Voice, chemin du code (verrouillé, effet immédiat).
+    quiet = links[LINK_QUIET_CONTEXT]
+    assert quiet["mutability"] == "required_locked" and quiet["binding"] == "fixed:brain.context.requested"
+    assert quiet["applies"] == "live" and quiet["enabled"] is True and quiet["purpose"].startswith("Contexte discret")
+    assert links[LINK_VOICE_OBSERVATIONS]["binding"] == "fixed:maestro.observations"
     # Duplex contenu : la voix délègue toujours au PA, le réglage enregistré n'est ni lu ni un interrupteur.
     assert links["voice.delegate->core.request"]["mutability"] == "required_locked"
+
+
+def test_without_the_slice_03_bridge_no_speech_voice_link_is_drawn(tmp_path, speech_bridge):
+    speech_bridge.absent()
+    ids = {c.id for c in _graph(tmp_path, ASSISTANT).snapshot().connections}
+    assert LINK_TASK_REPORTS in ids and LINK_UI_REQUESTS in ids
+    assert not {LINK_SPEECH_PUBLICATIONS, LINK_VOICE_OBSERVATIONS, LINK_QUIET_CONTEXT} & ids
 
 
 def test_local_mode_graph_is_unchanged(tmp_path):
     local = _graph(tmp_path, {}).snapshot()
     assert all("brain_role" not in (n.details or {}) for n in local.nodes)
     assert [n.label for n in local.nodes if n.id in ("core", "tool_brain")] == ["Core Brain", "Tool Brain"]
-    assert not {LINK_TASK_REPORTS, LINK_SPEECH_BRIEFING, LINK_UI_REQUESTS} & {c.id for c in local.connections}
+    assert not {LINK_TASK_REPORTS, LINK_SPEECH_PUBLICATIONS, LINK_UI_REQUESTS, LINK_QUIET_CONTEXT,
+                LINK_VOICE_OBSERVATIONS} & {c.id for c in local.connections}
     assert local.revision != _graph(tmp_path, ASSISTANT).snapshot().revision
 
 
@@ -128,7 +159,7 @@ def test_the_overlay_sets_each_role_node_from_the_symphonia_read(tmp_path):
     assert "l’écran reste à Maestro" in nodes["tool_brain"]["state_reason"]
     links = {c["id"]: c for c in out["connections"]}
     assert links[LINK_TASK_REPORTS]["enabled"] is True
-    assert links[LINK_SPEECH_BRIEFING]["enabled"] is False  # pont Live pas encore construit (Slice 03)
+    assert links[LINK_SPEECH_PUBLICATIONS]["enabled"] is True and links[LINK_VOICE_OBSERVATIONS]["enabled"] is True
     assert links[LINK_UI_REQUESTS]["enabled"] is False
     assert out["maestro_brains"] == {"status": "ok"}
 
@@ -155,7 +186,11 @@ def test_unreadable_roles_make_every_role_node_unavailable_never_guessed(tmp_pat
 
 @pytest.mark.parametrize(("payload", "node", "links", "tone"), [
     ({"role": "speech", "phase": "woken", "trigger": "event"}, "luna", [LINK_TASK_REPORTS], "ok"),
-    ({"role": "speech", "phase": "completed", "outcome": "published_speak"}, "luna", [LINK_SPEECH_BRIEFING], "ok"),
+    ({"role": "speech", "phase": "completed", "outcome": "published_speak"}, "luna",
+     [LINK_SPEECH_PUBLICATIONS, LINK_CORE_SPEECH], "ok"),
+    ({"role": "speech", "phase": "completed", "outcome": "published_silent_context"}, "luna",
+     [LINK_SPEECH_PUBLICATIONS, LINK_QUIET_CONTEXT], "ok"),
+    ({"role": "speech", "phase": "started", "trigger": "voice_observation"}, "luna", [LINK_VOICE_OBSERVATIONS], "ok"),
     ({"role": "speech", "phase": "completed", "outcome": "ignored"}, "luna", [], "ok"),
     ({"role": "ui", "phase": "started", "trigger": "event"}, "tool_brain", [LINK_UI_REQUESTS], "ok"),
     ({"role": "task", "phase": "failed", "error_code": "x_failed"}, "core", [], "bad"),
@@ -164,7 +199,8 @@ def test_unreadable_roles_make_every_role_node_unavailable_never_guessed(tmp_pat
 def test_activity_targets_name_the_node_and_the_link_a_step_travelled(payload, node, links, tone):
     activity = BrainActivity.from_payload({"activity_id": "bact_1", "event": f"maestro_brain.{payload['phase']}",
                                            "at": "2026-12-09T10:00:00Z", **payload})
-    present = {LINK_TASK_REPORTS, LINK_SPEECH_BRIEFING, LINK_UI_REQUESTS}
+    present = {LINK_TASK_REPORTS, LINK_SPEECH_PUBLICATIONS, LINK_UI_REQUESTS, LINK_QUIET_CONTEXT, LINK_CORE_SPEECH,
+               LINK_VOICE_OBSERVATIONS}
     assert activity_targets(activity, present) == {"node": node, "connections": links, "tone": tone}
     assert activity_targets(activity, set())["connections"] == []
 

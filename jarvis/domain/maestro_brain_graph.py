@@ -36,20 +36,33 @@ SWITCHABLE_ROLES = ("speech", "ui")
 #: Libellés des nœuds en mode assistant (décision H3 de la tâche).
 ROLE_LABELS: Mapping[str, str] = {"speech": "Speech Brain", "task": "Task Brain · PA", "ui": "UI Brain"}
 
-#: Les liaisons portées par les rôles de Symphonia en mode assistant. Chacune est **gouvernée** par l'activation du rôle
-#: (fenêtre du cerveau) : `enabled` = le rôle tourne (`bound`) selon la dernière lecture.
+#: Les liaisons portées par les rôles de Symphonia en mode assistant, **gouvernées** par l'activation du rôle (fenêtre
+#: du cerveau) : `enabled` = le rôle tourne (`bound`) selon la dernière lecture.
 LINK_TASK_REPORTS = "core.reports->luna.reports"
-LINK_SPEECH_BRIEFING = "luna.briefing->voice.briefing"
+#: Speech → Core : ses publications (`speech_publication`) arrivent sur le long-poll de la Maestro Session, que Core tient.
+LINK_SPEECH_PUBLICATIONS = "luna.publications->core.publications"
 LINK_UI_REQUESTS = "core.ui_requests->tool_brain.requests"
-ASSISTANT_LINKS: Mapping[str, str] = {LINK_TASK_REPORTS: "speech", LINK_SPEECH_BRIEFING: "speech",
-                                      LINK_UI_REQUESTS: "ui"}
-#: Le pont Live de Maestro qui reçoit les briefings de Speech (`speech_publication`) : construit par la Slice 03 de la
-#: tâche. Tant qu'il ne l'est pas, Maestro REFUSE ces annonces (`docs/maestro-brains.md` § Compatibilité) : la liaison
-#: Speech → Voice est montrée coupée avec cette raison, même quand Speech est lié. La Slice 03 (ou 07) passe ceci à
-#: `True` dans le même commit que le pont, avec le test qui le prouve.
-SPEECH_BRIEFING_BRIDGE_BUILT = False
-SPEECH_BRIDGE_MISSING = ("Le pont Live de Maestro ne reçoit pas encore les briefings de Speech (Slice 03 de la tâche "
-                         "maestro-brains-v1) : ils sont refusés, jamais dits.")
+#: Pont Voice / Speech de la Slice 03 (`jarvis/domain/speech_bridge.py`) : Voice → Speech, ce que Voice a réellement dit
+#: et entendu (`POST …/observations`, envoyé seulement tant que Speech est lié : gouvernée comme les autres) ; Core →
+#: Voice, le contexte discret d'une publication `silent_context` (`brain.context.requested`, verrouillée : chemin du code).
+LINK_VOICE_OBSERVATIONS = "voice.observations->luna.observations"
+LINK_QUIET_CONTEXT = "core.context->voice.context"
+#: Parole de Core vers Voice (liaison du mode local, inchangée) : un `speak` de Speech la prend.
+LINK_CORE_SPEECH = "core.speech->voice.speech_in"
+ASSISTANT_LINKS: Mapping[str, str] = {LINK_TASK_REPORTS: "speech", LINK_SPEECH_PUBLICATIONS: "speech",
+                                      LINK_VOICE_OBSERVATIONS: "speech", LINK_UI_REQUESTS: "ui"}
+#: Liaisons qui n'existent qu'avec le pont de la Slice 03 : sans lui, Maestro REFUSE les publications de Speech
+#: (`docs/maestro-brains.md` § Compatibilité) et n'envoie aucune observation ; elles ne sont alors pas projetées.
+BRIDGE_LINKS = frozenset({LINK_SPEECH_PUBLICATIONS, LINK_VOICE_OBSERVATIONS, LINK_QUIET_CONTEXT})
+
+
+def speech_bridge_built() -> bool:
+    """Le pont Voice / Speech (Slice 03) est-il dans ce Maestro ? Sonde du module qui le porte, pas un drapeau à tenir :
+    vrai dès que la branche de la Slice 03 est intégrée."""
+
+    from importlib.util import find_spec
+
+    return find_spec("jarvis.domain.speech_bridge") is not None
 
 STATE_WORDS: Mapping[str, str] = {
     "bound": "lié", "unbound": "aucun agent lié", "disabled": "désactivé", "unavailable": "indisponible",
@@ -206,10 +219,7 @@ def overlay_brains(snapshot: Mapping[str, Any], read: Mapping[str, Any] | None, 
         role = ASSISTANT_LINKS.get(conn.get("id"))
         if role is None:
             continue
-        on = running.get(role, False)
-        if conn["id"] == LINK_SPEECH_BRIEFING:
-            on = on and SPEECH_BRIEFING_BRIDGE_BUILT
-        conn["enabled"] = on
+        conn["enabled"] = running.get(role, False)
     return out
 
 
@@ -217,17 +227,22 @@ def overlay_brains(snapshot: Mapping[str, Any], read: Mapping[str, Any] | None, 
 def activity_targets(activity: BrainActivity, present_connections: set[str] | frozenset[str]) -> dict[str, Any]:
     """Le nœud et les liaisons qu'une étape d'activité a traversés : ce que le graphe fait pulser.
 
-    Lu du contrat (§ 6, producteurs des Slices 02, 04, 05) : un réveil de Speech par un événement passe par les
-    comptes rendus du PA ; une publication de Speech (`published_speak` / `published_silent_context`) part vers la
-    voix ; un réveil de l'UI Brain passe par une demande d'affichage du PA. Seules les liaisons présentes sont nommées.
+    Lu du contrat (§ 6, producteurs des Slices 02, 04, 05) et du pont de la Slice 03 : un réveil de Speech par un
+    événement passe par les comptes rendus du PA, par une observation par ce que Voice a dit ; une publication
+    `published_silent_context` passe par Core puis le contexte discret de Voice, `published_speak` par Core puis la
+    parole ; un réveil de l'UI Brain passe par une demande d'affichage du PA. Seules les liaisons présentes sont nommées.
     """
 
     node = MAESTRO_GRAPH_IDS[activity.role]
     links: list[str] = []
     if activity.role == "speech" and activity.phase in ("woken", "started") and activity.trigger == "event":
         links.append(LINK_TASK_REPORTS)
-    elif activity.role == "speech" and activity.phase == "completed" and activity.outcome.startswith("published_"):
-        links.append(LINK_SPEECH_BRIEFING)
+    elif activity.role == "speech" and activity.phase in ("woken", "started") and activity.trigger == "voice_observation":
+        links.append(LINK_VOICE_OBSERVATIONS)
+    elif activity.role == "speech" and activity.phase == "completed" and activity.outcome == "published_silent_context":
+        links += [LINK_SPEECH_PUBLICATIONS, LINK_QUIET_CONTEXT]
+    elif activity.role == "speech" and activity.phase == "completed" and activity.outcome == "published_speak":
+        links += [LINK_SPEECH_PUBLICATIONS, LINK_CORE_SPEECH]
     elif activity.role == "ui" and activity.phase in ("woken", "started"):
         links.append(LINK_UI_REQUESTS)
     tone = {"failed": "bad", "noop": "quiet"}.get(activity.phase, "ok")
@@ -253,9 +268,10 @@ def agent_editor_url(origin: str | None, agent_key: str | None) -> str | None:
 
 
 __all__ = [
-    "ASSISTANT_LINKS", "CONFIGURABLE_ROLES", "DEGRADED_WORDS", "FALLBACK_WORDS", "FORM_LABELS", "LINK_SPEECH_BRIEFING",
-    "LINK_TASK_REPORTS", "LINK_UI_REQUESTS", "REFUSAL_WORDS", "ROLE_LABELS", "ROLE_OF_NODE", "ROLE_SETTING_INPUTS",
-    "SPEECH_BRIDGE_MISSING", "SPEECH_BRIEFING_BRIDGE_BUILT", "STATE_WORDS", "SWITCHABLE_ROLES", "UI_FORMS",
+    "ASSISTANT_LINKS", "BRIDGE_LINKS", "CONFIGURABLE_ROLES", "DEGRADED_WORDS", "FALLBACK_WORDS", "FORM_LABELS",
+    "LINK_CORE_SPEECH", "LINK_QUIET_CONTEXT", "LINK_SPEECH_PUBLICATIONS", "LINK_TASK_REPORTS", "LINK_UI_REQUESTS",
+    "LINK_VOICE_OBSERVATIONS", "REFUSAL_WORDS", "ROLE_LABELS", "ROLE_OF_NODE", "ROLE_SETTING_INPUTS", "STATE_WORDS",
+    "SWITCHABLE_ROLES", "UI_FORMS", "speech_bridge_built",
     "activity_targets", "agent_editor_url", "binding_view", "overlay_brains", "refusal_words", "settings_inputs",
     "state_words",
 ]

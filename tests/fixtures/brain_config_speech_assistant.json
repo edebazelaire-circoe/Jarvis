@@ -131,14 +131,12 @@
           "field": "role_enabled"
         },
         "peer": "core"
-      }
-    ],
-    "outgoing": [
+      },
       {
-        "id": "luna.briefing->voice.briefing",
+        "id": "voice.observations->luna.observations",
         "channel": "event",
-        "purpose": "Briefings de Speech pour la voix (silent_context, speak) par le long-poll",
-        "enabled": false,
+        "purpose": "Ce que Voice a dit et entendu (observations)",
+        "enabled": true,
         "mutability": "governed",
         "locked_reason": "",
         "applies": null,
@@ -149,6 +147,24 @@
           "field": "role_enabled"
         },
         "peer": "voice"
+      }
+    ],
+    "outgoing": [
+      {
+        "id": "luna.publications->core.publications",
+        "channel": "event",
+        "purpose": "Publications de Speech (silent_context, speak) par le long-poll de Core",
+        "enabled": true,
+        "mutability": "governed",
+        "locked_reason": "",
+        "applies": null,
+        "pending": null,
+        "governed_by": {
+          "kind": "brain_config",
+          "node": "luna",
+          "field": "role_enabled"
+        },
+        "peer": "core"
       }
     ]
   },

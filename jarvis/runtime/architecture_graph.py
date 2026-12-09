@@ -42,7 +42,7 @@ from jarvis.domain.architecture_graph import (
     port_incompatibility, topology_revision, validate_snapshot,
 )
 from jarvis.domain.brain_config import DEFAULT_DELEGATION, DelegationTendency
-from jarvis.domain.maestro_brain_graph import ROLE_LABELS, SPEECH_BRIDGE_MISSING
+from jarvis.domain.maestro_brain_graph import ROLE_LABELS, speech_bridge_built
 from jarvis.domain.symphonia_assistant import resolve_assistant_mode
 from jarvis.domain.errors import ConfigurationError
 from jarvis.domain.voice_architecture import DuplexVoiceConfig, FrontBrainVoiceConfig, VoiceConfigError
@@ -319,8 +319,10 @@ def project_architecture(settings: Mapping[str, Any], *, environ: Mapping[str, s
         voice_ports.append(("delegate", OUT, delegate_channel, delegate_family))
     if arch == "front_brain":
         voice_ports += [("transcripts", OUT, Channel.EVENT, "transcript"), ("hints", IN, Channel.EVENT, "voice_hint")]
-    if assistant:
-        voice_ports.append(("briefing", IN, Channel.EVENT, "speech_briefing"))
+    bridge = bool(assistant) and speech_bridge_built()
+    if bridge:
+        voice_ports += [("context", IN, Channel.EVENT, "quiet_context"),
+                        ("observations", OUT, Channel.EVENT, "voice_observation")]
     surface_label = {"live": "GPT-Live", "realtime": "OpenAI Realtime", "gemini_live": "Gemini Live"}.get(voice.surface, "")
     nodes: list[Node] = [
         Node("mic", NodeKind.ENDPOINT, "Micro", endpoint_state, _ports(("audio_out", OUT, Channel.AUDIO, "audio")),
@@ -335,7 +337,9 @@ def project_architecture(settings: Mapping[str, Any], *, environ: Mapping[str, s
     if assistant:
         nodes.append(Node(
             "luna", NodeKind.BRAIN, ROLE_LABELS["speech"], NodeState.INACTIVE,
-            _ports(("reports", IN, Channel.EVENT, "task_report"), ("briefing", OUT, Channel.EVENT, "speech_briefing")),
+            _ports(("reports", IN, Channel.EVENT, "task_report"),
+                   *((("publications", OUT, Channel.EVENT, "speech_publication"),
+                      ("observations", IN, Channel.EVENT, "voice_observation")) if bridge else ())),
             Activation(False, "Rôle de Symphonia : agent et activation dans la fenêtre du cerveau."),
             "État lu dans Symphonia.", brain_type="speech_brain", process="symphonia", system=False, configurable=True,
             details={"brain_role": "speech"}))
@@ -354,6 +358,9 @@ def project_architecture(settings: Mapping[str, Any], *, environ: Mapping[str, s
                   ("agents", OUT, Channel.TOOL_CALL, "subagent_spawn")]
     if assistant:
         core_ports += [("reports", OUT, Channel.EVENT, "task_report"), ("ui_requests", OUT, Channel.EVENT, "ui_request")]
+    if bridge:
+        core_ports += [("publications", IN, Channel.EVENT, "speech_publication"),
+                       ("context", OUT, Channel.EVENT, "quiet_context")]
     nodes.append(Node(
         "core", NodeKind.BRAIN, ROLE_LABELS["task"] if assistant else "Core Brain", core_state,
         _ports(*core_ports),
@@ -459,6 +466,15 @@ def project_architecture(settings: Mapping[str, Any], *, environ: Mapping[str, s
         "Parole demandée par Core (rappels, résultats de travail)", True, Mutability.REQUIRED_LOCKED,
         "fixed:brain.speech.requested", Applies.LIVE,
         locked_reason="La parole de Core passe toujours par la surface vocale."))
+    if bridge:
+        # Pont Voice / Speech (maestro-brains-v1 Slice 03, `jarvis/domain/speech_bridge.py`) : une publication
+        # `silent_context` de Speech devient `brain.context.requested`, injecté par l'ordonnanceur de Voice (`thinking`
+        # de GPT-Live) ; jamais dit. Chemin du code, sans interrupteur.
+        connections.append(Connection(
+            ref("core", "context"), ref("voice", "context"), Channel.EVENT,
+            "Contexte discret de Speech (à savoir, jamais dit)", True, Mutability.REQUIRED_LOCKED,
+            "fixed:brain.context.requested", Applies.LIVE,
+            locked_reason="Le contexte discret de Speech passe toujours par l'ordonnanceur de la voix."))
 
     tool_enabled_persisted = tool_mode.value != "off"
     if live_mode is None:
@@ -484,7 +500,7 @@ def project_architecture(settings: Mapping[str, Any], *, environ: Mapping[str, s
         impact_when_disabled="Gouvernée par la tendance de délégation du cerveau Core (fenêtre du cerveau)."))
 
     if assistant:
-        connections += _assistant_links()
+        connections += _assistant_links(bridge=bridge)
 
     inputs = _revision_inputs(settings, env, delegation)
     if assistant:
@@ -497,7 +513,7 @@ def project_architecture(settings: Mapping[str, Any], *, environ: Mapping[str, s
     return snapshot
 
 
-def _assistant_links() -> list[Connection]:
+def _assistant_links(*, bridge: bool) -> list[Connection]:
     """Les liaisons des rôles de Symphonia (Slice 06) : gouvernées par l'activation du rôle (fenêtre du cerveau),
     coupées ici ; `overlay_brains` les allume d'après la lecture des rôles (jamais supposé)."""
 
@@ -509,13 +525,19 @@ def _assistant_links() -> list[Connection]:
         governed(PortRef("core", "reports"), PortRef("luna", "reports"), "luna", "symphonia:maestro_speech",
                  "Comptes rendus de tâche du PA vers Speech (assistant.task.reported.v1)",
                  "Speech ne tourne pas : le PA dit lui-même ses comptes rendus (annonces telles quelles)."),
-        governed(PortRef("luna", "briefing"), PortRef("voice", "briefing"), "luna", "symphonia:maestro_speech",
-                 "Briefings de Speech pour la voix (silent_context, speak) par le long-poll",
-                 "Speech ne tourne pas, ou " + SPEECH_BRIDGE_MISSING[0].lower() + SPEECH_BRIDGE_MISSING[1:]),
-        governed(PortRef("core", "ui_requests"), PortRef("tool_brain", "requests"), "tool_brain", "symphonia:maestro_ui",
-                 "Demandes d'affichage du PA vers l'UI Brain (maestro.ui.requested.v1)",
-                 "L'UI Brain ne tourne pas : personne ne décide de l'écran à la place de Maestro."),
     ]
+    if bridge:
+        links += [
+            governed(PortRef("luna", "publications"), PortRef("core", "publications"), "luna", "symphonia:maestro_speech",
+                     "Publications de Speech (silent_context, speak) par le long-poll de Core",
+                     "Speech ne tourne pas : aucune publication ; les annonces du PA restent dites telles quelles."),
+            governed(PortRef("voice", "observations"), PortRef("luna", "observations"), "luna", "fixed:maestro.observations",
+                     "Ce que Voice a dit et entendu (observations)",
+                     "Speech ne tourne pas : Maestro n'envoie aucune observation (jamais un tour, jamais au PA)."),
+        ]
+    links.append(governed(PortRef("core", "ui_requests"), PortRef("tool_brain", "requests"), "tool_brain",
+                          "symphonia:maestro_ui", "Demandes d'affichage du PA vers l'UI Brain (maestro.ui.requested.v1)",
+                          "L'UI Brain ne tourne pas : personne ne décide de l'écran à la place de Maestro."))
     return links
 
 

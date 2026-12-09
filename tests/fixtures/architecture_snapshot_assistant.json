@@ -71,10 +71,16 @@
           "family": "brain_request"
         },
         {
-          "id": "briefing",
+          "id": "context",
           "direction": "in",
           "channel": "event",
-          "family": "speech_briefing"
+          "family": "quiet_context"
+        },
+        {
+          "id": "observations",
+          "direction": "out",
+          "channel": "event",
+          "family": "voice_observation"
         }
       ],
       "details": {
@@ -127,10 +133,16 @@
           "family": "task_report"
         },
         {
-          "id": "briefing",
+          "id": "publications",
           "direction": "out",
           "channel": "event",
-          "family": "speech_briefing"
+          "family": "speech_publication"
+        },
+        {
+          "id": "observations",
+          "direction": "in",
+          "channel": "event",
+          "family": "voice_observation"
         }
       ],
       "details": {
@@ -241,6 +253,18 @@
           "direction": "out",
           "channel": "event",
           "family": "ui_request"
+        },
+        {
+          "id": "publications",
+          "direction": "in",
+          "channel": "event",
+          "family": "speech_publication"
+        },
+        {
+          "id": "context",
+          "direction": "out",
+          "channel": "event",
+          "family": "quiet_context"
         }
       ],
       "details": {
@@ -471,6 +495,27 @@
       "binding": "fixed:brain.speech.requested"
     },
     {
+      "id": "core.context->voice.context",
+      "source": {
+        "node": "core",
+        "port": "context"
+      },
+      "target": {
+        "node": "voice",
+        "port": "context"
+      },
+      "channel": "event",
+      "purpose": "Contexte discret de Speech (à savoir, jamais dit)",
+      "enabled": true,
+      "mutability": "required_locked",
+      "locked_reason": "Le contexte discret de Speech passe toujours par l'ordonnanceur de la voix.",
+      "impact_when_disabled": "",
+      "applies": "live",
+      "pending": null,
+      "governed_by": null,
+      "binding": "fixed:brain.context.requested"
+    },
+    {
       "id": "core.events->tool_brain.wake",
       "source": {
         "node": "core",
@@ -542,21 +587,21 @@
       "binding": "symphonia:maestro_speech"
     },
     {
-      "id": "luna.briefing->voice.briefing",
+      "id": "luna.publications->core.publications",
       "source": {
         "node": "luna",
-        "port": "briefing"
+        "port": "publications"
       },
       "target": {
-        "node": "voice",
-        "port": "briefing"
+        "node": "core",
+        "port": "publications"
       },
       "channel": "event",
-      "purpose": "Briefings de Speech pour la voix (silent_context, speak) par le long-poll",
-      "enabled": false,
+      "purpose": "Publications de Speech (silent_context, speak) par le long-poll de Core",
+      "enabled": true,
       "mutability": "governed",
       "locked_reason": "",
-      "impact_when_disabled": "Speech ne tourne pas, ou le pont Live de Maestro ne reçoit pas encore les briefings de Speech (Slice 03 de la tâche maestro-brains-v1) : ils sont refusés, jamais dits.",
+      "impact_when_disabled": "Speech ne tourne pas : aucune publication ; les annonces du PA restent dites telles quelles.",
       "applies": null,
       "pending": null,
       "governed_by": {
@@ -565,6 +610,31 @@
         "field": "role_enabled"
       },
       "binding": "symphonia:maestro_speech"
+    },
+    {
+      "id": "voice.observations->luna.observations",
+      "source": {
+        "node": "voice",
+        "port": "observations"
+      },
+      "target": {
+        "node": "luna",
+        "port": "observations"
+      },
+      "channel": "event",
+      "purpose": "Ce que Voice a dit et entendu (observations)",
+      "enabled": true,
+      "mutability": "governed",
+      "locked_reason": "",
+      "impact_when_disabled": "Speech ne tourne pas : Maestro n'envoie aucune observation (jamais un tour, jamais au PA).",
+      "applies": null,
+      "pending": null,
+      "governed_by": {
+        "kind": "brain_config",
+        "node": "luna",
+        "field": "role_enabled"
+      },
+      "binding": "fixed:maestro.observations"
     },
     {
       "id": "core.ui_requests->tool_brain.requests",

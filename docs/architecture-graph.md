@@ -193,14 +193,21 @@ Le mode local garde le graphe d'avant (aucun `brain_role`, mêmes nœuds, même 
 ### 8.1 Projection et état
 
 `project_architecture(..., assistant=)` (lu par le résolveur unique) ajoute les ports et les liaisons que les rôles
-portent, toutes **gouvernées** par la fenêtre du cerveau (`governed_by = {"kind": "brain_config", "node", "field":
-"role_enabled"}`), `binding = symphonia:<role_key>` :
+portent. Celles d'un rôle sont **gouvernées** par la fenêtre du cerveau (`governed_by = {"kind": "brain_config",
+"node", "field": "role_enabled"}`), allumées quand le rôle tourne (`bound`, lecture de Symphonia) ; celles du pont
+Voice / Speech (Slice 03, `jarvis/domain/speech_bridge.py`) ne sont projetées que si ce pont est dans ce Maestro
+(`maestro_brain_graph.speech_bridge_built`, sonde du module) — sans lui Maestro refuse les publications et n'envoie
+aucune observation :
 
-| Liaison | But | Allumée quand |
-| --- | --- | --- |
-| `core.reports->luna.reports` | comptes rendus de tâche du PA (`assistant.task.reported.v1`) | Speech `bound` |
-| `luna.briefing->voice.briefing` | briefings de Speech (`silent_context`, `speak`) | Speech `bound` **et** pont Live construit (`SPEECH_BRIEFING_BRIDGE_BUILT`, Slice 03) |
-| `core.ui_requests->tool_brain.requests` | demandes d'affichage du PA (`maestro.ui.requested.v1`) | UI `bound` |
+| Liaison | But | Mutabilité, `binding` | Allumée quand |
+| --- | --- | --- | --- |
+| `core.reports->luna.reports` | comptes rendus de tâche du PA (`assistant.task.reported.v1`) | gouvernée, `symphonia:maestro_speech` | Speech `bound` |
+| `luna.publications->core.publications` (pont) | publications de Speech (`silent_context`, `speak`) sur le long-poll que Core tient | gouvernée, `symphonia:maestro_speech` | Speech `bound` |
+| `core.context->voice.context` (pont) | contexte discret de Speech, à savoir, jamais dit (`brain.context.requested` → `thinking` de GPT-Live) | `required_locked`, `fixed:brain.context.requested`, `live` | toujours (chemin du code) |
+| `voice.observations->luna.observations` (pont) | ce que Voice a dit et entendu (`POST …/observations`) | gouvernée, `fixed:maestro.observations` | Speech `bound` (la Slice 03 n'envoie que dans ce cas) |
+| `core.ui_requests->tool_brain.requests` | demandes d'affichage du PA (`maestro.ui.requested.v1`) | gouvernée, `symphonia:maestro_ui` | UI `bound` |
+
+Un `speak` de Speech prend la liaison de parole existante `core.speech->voice.speech_in` (inchangée).
 
 La liaison Duplex `voice.delegate->core.request` y est `required_locked` (`fixed:assistant_containment.duplex`) : la
 composition contenue délègue toujours au PA, le réglage enregistré n'est ni lu ni un interrupteur (avant la Slice 06,
@@ -238,8 +245,11 @@ Center → Core), `maestro_brain_activity_unsupported` 501 (Symphonia sans le fi
 La page sonde `GET /api/maestro/brains/activity?after=` (3 s ; 15 s après un échec, 60 s si Symphonia ne sert pas le
 fil ; en pause quand la page est cachée), relais du fil de Symphonia (`maestro-brains.md` § 6.1). Chaque étape arrive
 avec `targets = {node, connections, tone}` calculé côté serveur (`activity_targets`) : un réveil de Speech par un
-événement traverse `core.reports->luna.reports`, une publication de Speech `luna.briefing->voice.briefing`, un réveil de
-l'UI Brain `core.ui_requests->tool_brain.requests` ; `failed` → ton `bad`, `noop` → ton calme. La page fait pulser ce
+événement traverse `core.reports->luna.reports`, un réveil de
+l'UI Brain `core.ui_requests->tool_brain.requests` ; avec le pont, un réveil par observation traverse
+`voice.observations->luna.observations`, `published_silent_context` `luna.publications->core.publications` puis
+`core.context->voice.context`, `published_speak` la publication puis `core.speech->voice.speech_in` ; `failed` → ton
+`bad`, `noop` → ton calme. La page fait pulser ce
 nœud et ces liaisons (1,8 s ; contour fixe sous `prefers-reduced-motion`), annonce la dernière étape (`aria-live`), la
 liste dans le panneau État (« Activité des cerveaux »), puis relit le graphe sans indicateur (l'état a pu changer). La
 première lecture (et un fil remis à zéro, `reset`) s'affiche sans pulser : ce n'est pas « maintenant ». Aucune
