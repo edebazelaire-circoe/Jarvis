@@ -1424,3 +1424,39 @@ The Tool Brain never executes the `jarvis-remotion` tools: they are `registratio
 | Who may touch a stage object of the playback? | Unchanged: `studio_owned` in `tool_brain_executor.py` (section 16); none of the new verbs writes the scene. |
 | Who acknowledges the unsandboxed Studio scene, a licence, or picks the engine? | The user, in the page. No tool has these arguments; Core also refuses `licence_ack` from any actor but `user`. |
 | Where is it proven? | `tests/unit/test_remotion_mcp_tools.py`, `test_remotion_mcp_server.py`, `test_remotion_mcp_ownership.py`; real-model traces in the handoff `evidence/` index. |
+
+## 20. Migration to the Symphonia UI Brain: Tool Brain pieces as UI capability handlers (maestro-brains-v1, Slice 05)
+
+Human decision H4 (Symphonia task `maestro-brains-v1`): the UI Brain is a **full Symphonia agent** (the one bound to the
+`maestro_ui` role, graph node `tool_brain`). It perceives and acts on Maestro's screen through seven Maestro actions on
+the existing long-poll (Symphonia `maestro-interface.md` § 8.7, `maestro-brains.md` § 12). This contract's pieces become
+the **Maestro-side handlers** of those capabilities (`jarvis/runtime/maestro_ui_capabilities.py`); fresh validation before
+any mutation stays here. Client-side doc: `docs/maestro-brains.md` § UI Brain.
+
+| UI capability | Built on (this contract) | Notes |
+| --- | --- | --- |
+| `ui_perceive` | `read_ui_state` + `build_perception` (§9), `StateRef` (§8) as `state` | `include` drops `scene` / `board` / `surfaces`; `focus_id` adds `get_information_on` within the byte budget; the local `queue` / `speech` seams are removed (not this path) |
+| `ui_inspect` | `INSPECTION_READS` (§9): `get_information_on`, `list_related`, `get_available_actions` | `actions` is projected onto UI capabilities and ops (`ACTION_PROJECTION`); irreversible tools (`scene_archive`, links) are not capabilities and are not listed; a refused read is `error` with its code (`unknown_id`…) |
+| `ui_prefabs` | Core `PrefabService.search` (the read behind `prefab_search`) | `{items[{prefab_id, version, title, data_keys}], total}` |
+| `ui_present` | NEW plans run by `run_scene_plan` (§14.4, `SceneService.apply_if`, actor `brain`): `upsert_object` window (text card or prefab window), artifact `upsert_object` / `attach_artifact` (`near_id`); `SurfaceAdapter("surface_open")` (§15) | `replaces_id` HIDES through `SceneUpdateObjectAdapter`, never archives; a failed hide after a successful creation is `error` `replaced_not_hidden` naming both ids |
+| `ui_arrange` | `SceneUpdateManyAdapter` (show/hide/fold/unfold, `selection_too_broad` kept), `ScenePinAdapter`, `SceneUpdateObjectAdapter` (move/resize: one object), a `raise` plan (`patch_selection` to the top layer) | never deletes |
+| `ui_focus` | `browser_surface.plan_bring_forward` (extracted from `plan_focus`: object focus / reveal), `SurfaceAdapter("surface_focus")`, `BoardSwitchAdapter` (`board_switch`), `attach_signal` (attention) | attention on a Board is `invalid_arguments` |
+| `ui_surface` | `SurfaceAdapter`: `surface_open` (in place), `surface_scroll`, `surface_history`, `surface_zoom` | `direction` carries the zoom action |
+
+Every mutator runs the executor's step 4 (§14.4) without the queue: fresh `read_ui_state`; scene not served →
+`unavailable` `scene_unavailable`; `observed` vs fresh state (`stale_scene_epoch`, `stale_active_board`; an older
+revision is NOT a refusal); `validate_call` of the owner tool (state-constrained ids, owner codes); then the adapter.
+`REFUSED` → action `error` with the owner's code; `UNAVAILABLE` → `unavailable`. Results are exactly the contract's
+(`{outcome, …, state}` with the fresh `StateRef` after the write).
+
+**What does NOT migrate.** The local Claude CLI decider (§13), the action queue and its triggers (§14.2-14.3), the speech
+coupling (S4) and the destructive guard (§16.3) are not on the Brain path: the UI Brain decides in Symphonia, one call at
+a time, and Symphonia bounds its mutations per run (`max_mutations_per_run`). The local Tool Brain stays under its legacy
+`off|shadow|active` mode until the Symphonia Slice 07 decides its retirement.
+
+**One owner (amends §16).** While Symphonia's brains read model says the UI role is `bound` (published by the Symphonia
+connection in `runtime/maestro-ui-brain.json`, TTL 120 s, fail-safe to "not bound"): `decide(...)` answers
+`jarvis_direct` / `ui_brain_bound` for the local Tool Brain (its executor stays closed; not a fallback), and
+`DelegationGate` refuses `ui_delegated` EVERY Jarvis screen-writing tool (`ui_brain_write_tools`: `ui_surface` set and
+side effect other than `read`, content creation included — the UI Brain owns presentation, D011). Reads stay. Tests:
+`tests/unit/test_maestro_ui_capabilities.py`, `tests/unit/test_maestro_ui_ownership.py`.

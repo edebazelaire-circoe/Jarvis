@@ -311,6 +311,13 @@ Scene mutation result shapes (Slice 04 types, Slice 05 fills the batch ones):
   `description` + `input_schema` (what the Messages API tool definition carries).
   Slice 04 records the baseline per server; Slice 05 and 08 must not exceed the
   baseline of `jarvis-display` without a written reason.
+- A native tool's description is its function docstring, which Python 3.13+
+  compiles without the common indentation and Python 3.11/3.12 keep. Every native
+  server's `list_tools` passes it through `mcp_tool_meta.model_visible_description`
+  (the CPython 3.13 algorithm, a no-op on 3.13+), so the model reads the same text,
+  and the budgets measure the same bytes, on every supported interpreter. Without it
+  a 3.12 install sent about 970 B of spaces more over the declared surface.
+  Gate: `test_no_native_tool_sends_docstring_indentation_to_the_model`.
 - **Slice 04 measures now** whether the Claude CLI forwards `outputSchema` (and
   annotations) to the model: one brain turn with the current servers, the CLI's
   request / debug trace inspected for the tool definitions. If it forwards them,

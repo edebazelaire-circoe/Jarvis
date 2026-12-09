@@ -153,8 +153,18 @@ def test_the_posix_primitive_links_then_drops_the_old_name_and_never_replaces(tm
     with pytest.raises(FileExistsError):
         _rename_no_replace(source, other, posix=True)
     assert source.read_bytes() == b"B" and other.read_bytes() == b"other", "neither file was touched"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="os.rename refuses an existing target only on Windows (POSIX replaces it)")
+def test_the_windows_primitive_never_replaces(tmp_path):
+    from jarvis.adapters.file_presentation_studio_store import _rename_no_replace
+
+    source, other = tmp_path / "a.json", tmp_path / "c.json"
+    source.write_bytes(b"B")
+    other.write_bytes(b"other")
     with pytest.raises(FileExistsError):
         _rename_no_replace(source, other, posix=False)
+    assert source.read_bytes() == b"B" and other.read_bytes() == b"other", "neither file was touched"
 
 
 def test_the_posix_fallback_without_hard_links_still_refuses_an_existing_target(tmp_path, monkeypatch):

@@ -776,10 +776,15 @@ class VoiceStack:
         # Core itself (its internal subscribers), the caller's observer, the
         # process-lifetime interaction-mode follower while `run()` keeps it alive
         # (Slice 02 P1: it stays subscribed in background too), and the speech
-        # scheduler of the active session.
+        # scheduler of the active session. Plus the completion watcher
+        # (`CompletionWatcher`, fed71d4): `run()` keeps its own stream open in every
+        # state so the end of a whole task can reopen a resting voice
+        # (docs/voice-lifecycle.md, IDLE / SLEEP -> ACTIVE).
         follower = self.runtime._mode_follower
         following = 1 if follower is not None and not follower.done() else 0
-        return self.core_subscribers + 2 + following
+        watcher = getattr(self.runtime._completion_watcher, "_task", None)
+        watching = 1 if watcher is not None and not watcher.done() else 0
+        return self.core_subscribers + 2 + following + watching
 
     async def wait_background(self) -> None:
         """Wait for a **complete** return to background, `/v1/events` subscription included.

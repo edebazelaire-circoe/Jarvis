@@ -75,9 +75,9 @@ VOICE_PREFERENCE_UNREADABLE = "voice_preference_unreadable"
 MESSAGES: Mapping[str, str] = {
     VOICE_OFF: "Voix coupée : aucun micro n'est ouvert. Le chat reste disponible.",
     VOICE_PROVIDER_KEY_MISSING: ("La voix ne peut pas démarrer : la clé du fournisseur vocal manque. Ajoutez-la dans "
-                                 "Réglages › Connexions ; le chat fonctionne sans."),
-    VOICE_CONFIGURATION_INVALID: ("La voix ne peut pas démarrer : sa configuration est illisible. Vérifiez Réglages › "
-                                  "Avancé & diagnostic ; le chat fonctionne sans."),
+                                 "{keys_page} ; le chat fonctionne sans."),
+    VOICE_CONFIGURATION_INVALID: ("La voix ne peut pas démarrer : sa configuration est illisible. Vérifiez "
+                                  "Réglages › Avancé & Diagnostics ; le chat fonctionne sans."),
     VOICE_CRASH_LOOP: ("La voix s'est arrêtée plusieurs fois de suite et n'est plus relancée. Coupez-la puis "
                        "rallumez-la pour réessayer ; le détail est dans le journal."),
     VOICE_NOT_LAUNCHED: "La voix n'est pas lancée sur ce poste (JARVIS_LAUNCH_VOICE=0).",
@@ -89,6 +89,16 @@ MESSAGES: Mapping[str, str] = {
     VOICE_STARTING: "La voix démarre…",
     VOICE_STOPPING: "La voix s'arrête…",
 }
+
+def message_for(code: str | None) -> str:
+    """Le message d'un code ; `{keys_page}` devient la page des clés telle que l'édition de ce processus la nomme."""
+
+    text = MESSAGES.get(code or "", "")
+    if "{keys_page}" in text:
+        from jarvis.runtime.settings_pages import settings_destination
+        text = text.replace("{keys_page}", settings_destination("connections", "providers"))
+    return text
+
 
 WAKE_MESSAGES: Mapping[str, str] = {
     "wake_package_missing": ("Le moteur du mot de réveil (openWakeWord) n'est pas installé : seul F9 réveille "
@@ -325,7 +335,7 @@ def project(*, preference: str, voice_online: bool, runtime_state: str | None, l
         "preference": preference,
         "state": state,
         "code": code,
-        "message": MESSAGES.get(code or "", ""),
+        "message": message_for(code),
         "managed": managed,
         "voice_online": voice_online,
         "runtime_state": runtime_state if voice_online else None,

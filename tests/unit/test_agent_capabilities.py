@@ -28,6 +28,7 @@ from jarvis.runtime.claude_local import (
 from jarvis.runtime.journal import read_jsonl_tail
 from jarvis.runtime.settings_mcp import ConsoleMcpTarget
 from jarvis.runtime.tools_gateway_mcp import ToolsGatewayTarget
+from tests.unit.test_claude_debug_console import claude_local_sees_os
 
 PRESENTATION = {"JARVIS_PRODUCT_EDITION": "presentation"}
 FULL = {"JARVIS_PRODUCT_EDITION": "full"}
@@ -223,7 +224,7 @@ async def test_restricted_profiles_keep_their_own_stricter_launch(monkeypatch, t
 
 async def test_the_debug_console_is_refused_in_presentation(monkeypatch, tmp_path):
     monkeypatch.setenv("JARVIS_PRODUCT_EDITION", "presentation")
-    monkeypatch.setattr(claude_local.os, "name", "nt")
+    claude_local_sees_os(monkeypatch, "nt")
     spawned = []
     monkeypatch.setattr(claude_local.subprocess, "Popen", lambda *a, **k: spawned.append(a))
     agent = ClaudeLocalAgent(runtime_root=tmp_path, cwd=tmp_path)
@@ -314,6 +315,7 @@ async def test_the_console_route_answers_a_typed_conflict(monkeypatch, tmp_path)
     from aiohttp import web
     from jarvis.runtime.control_center import SETTINGS_ERROR_CODE_HEADER, ControlCenter
     monkeypatch.setenv("JARVIS_PRODUCT_EDITION", "presentation")
+    claude_local_sees_os(monkeypatch, "nt")  # hors Windows, la console est refusée avant l'édition (503, pas 409)
     fake = SimpleNamespace(agent=ClaudeLocalAgent(runtime_root=tmp_path, cwd=tmp_path))
     with pytest.raises(web.HTTPConflict) as refused:
         await ControlCenter.agent_console_open(fake, None)

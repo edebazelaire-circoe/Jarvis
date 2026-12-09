@@ -356,12 +356,13 @@ async def test_explicit_duplex_reaches_credential_gate_before_session(tmp_path, 
     assert "connect" not in captured
 
 
-async def test_explicit_duplex_factory_selects_live_session(tmp_path, monkeypatch):
+@pytest.mark.parametrize("model", ["gpt-live-1.1", "gpt-live-1"])  # a stored gpt-live-1 reaches the session as is
+async def test_explicit_duplex_factory_selects_live_session(tmp_path, monkeypatch, model):
     from jarvis.domain.voice_architecture import DuplexVoiceConfig, VoiceModelRef
     from jarvis.runtime.live_frontend_session import LiveFrontendSession
     from jarvis.runtime.voice_architecture_config import VoiceArchitectureSettings
 
-    config = DuplexVoiceConfig(VoiceModelRef("openai", "gpt-live-1"))
+    config = DuplexVoiceConfig(VoiceModelRef("openai", model))
     captured = _voice_startup(tmp_path, monkeypatch, env_arch=None, overrides={
         "voice_architecture": VoiceArchitectureSettings(config).to_dict(),
     })
@@ -530,11 +531,15 @@ async def test_the_control_center_receives_a_tools_gateway_target_built_from_cor
     import jarvis.v2_config as v2_config
     from jarvis.runtime.tools_gateway_mcp import ToolsGatewayTarget
 
+    # Les champs de `V2Settings` que lit `_run_control_center_v2` (`data_root` : contexte global et Boards).
     settings = SimpleNamespace(core_host="127.0.0.9", core_port=47123, token_file=tmp_path / "core.token",
-                               runtime_root=tmp_path / "runtime")
+                               runtime_root=tmp_path / "runtime", data_root=tmp_path / "data")
     monkeypatch.setattr(v2_config.V2Settings, "load", classmethod(lambda cls: settings))
     monkeypatch.setattr(feedback_sessions, "feedback_session_dir", lambda root: tmp_path / "feedback")
     monkeypatch.setenv("JARVIS_VISUALIZER_ENABLED", "0")
+    # L'édition du processus est aussi écrite dans la cible (Slice 05 presentation-edition) : posée ici pour que
+    # l'attendu ne dépende pas du poste (checkout ou produit installé).
+    monkeypatch.setenv("JARVIS_PRODUCT_EDITION", "full")
     received: dict = {}
 
     class Stop(Exception):
@@ -552,7 +557,7 @@ async def test_the_control_center_receives_a_tools_gateway_target_built_from_cor
         await app._run_control_center_v2()
     assert received["tools_mcp"] == ToolsGatewayTarget(core_host="127.0.0.9", core_port=47123,
                                                        token_file=tmp_path / "core.token",
-                                                       runtime_root=tmp_path / "runtime")
+                                                       runtime_root=tmp_path / "runtime", edition="full")
 
 
 @pytest.mark.parametrize("value", ["0", "off"])

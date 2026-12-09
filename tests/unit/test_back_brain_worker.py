@@ -9,7 +9,7 @@ from jarvis.domain.back_brain import BackBrainProvenance, BackBrainWorkPayload
 from jarvis.runtime.claude_local import launched_append_prompt
 from jarvis.domain.speech_presentation import SpeechSource
 from jarvis.domain.v2 import Job
-from jarvis.runtime import cli_catalog
+from jarvis.runtime import cli_catalog, owned_process_tree
 from jarvis.runtime.agent_settings import resolve_agent_execution, resolve_agent_settings
 from jarvis.runtime.back_brain_worker import BackBrainJobWorker, BackBrainWorkerError, create_job_agent
 from jarvis.runtime.claude_local import BRAIN_SYSTEM_PROMPT, JOB_RESULT_SYSTEM_PROMPT
@@ -150,6 +150,19 @@ def harness(tmp_path, monkeypatch):
     return controlled
 
 
+def spawned_as_owned_tree(kwargs) -> bool:
+    """The CLI was spawned with the owned tree's arguments of THIS platform (`owned_process_tree.spawn_kwargs`).
+
+    Windows: suspended and hidden until assigned to its job (`creationflags` 0x08000004); POSIX: its own session
+    (`creationflags` must stay 0 there, Popen refuses anything else). Both branches are pinned one by one in
+    `test_macos_portability.py::test_owned_cli_sites_pass_the_tree_spawn_arguments_of_their_platform`.
+    """
+
+    if owned_process_tree.IS_WINDOWS:
+        return kwargs.get("creationflags") == 0x08000004 and "start_new_session" not in kwargs
+    return kwargs.get("start_new_session") is True and "creationflags" not in kwargs
+
+
 def job(job_id="job-a"):
     provenance = BackBrainProvenance("conversation", SpeechSource("core-turn", "source-corr", "intent", 1),
                                      "voice-session", "canonical-turn", "transcript", 1, "provider-input", 1)
@@ -257,7 +270,7 @@ async def test_job_owns_a_fresh_wrapper_and_returns_only_full_terminal_result(ha
         process = harness.processes[0]
         argv, kwargs = harness.calls[0]
         assert kwargs["cwd"] == str(tmp_path)
-        assert kwargs["creationflags"] == 0x08000004  # Both CLIs are suspended and hidden until assigned.
+        assert spawned_as_owned_tree(kwargs)  # Both CLIs are isolated (Windows: suspended and hidden) until assigned.
         assert "chosen-model" in argv
         assert "--resume" not in argv and "resume" not in argv
         if provider == "claude":

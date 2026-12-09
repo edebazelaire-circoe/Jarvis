@@ -157,7 +157,7 @@
     const tone=pending?'busy':(LIFECYCLE_NOTES[state]||{tone:'unknown'}).tone||'on';
     const code=typeof lc.code==='string'?lc.code:'';
     /* QA S06 m5 : l'action proposée est celle qui aide (`actionKind`). Voix voulue mais indisponible : la clé manque →
-       « Ajouter la clé vocale » (Réglages › Connexions) ; voix non lancée sur ce poste ou configuration illisible →
+       « Ajouter la clé vocale » (page des clés des Réglages, `openSettingsLink('providers')`) ; voix non lancée sur ce poste ou configuration illisible →
        aucun bouton (le message dit pourquoi) ; plantages répétés ou erreur → « Couper la voix » reste le geste que le
        message demande (« coupez-la puis rallumez-la »). Ailleurs : couper / rallumer. */
     const NO_ACTION=['voice_not_launched','voice_configuration_invalid'];
@@ -405,7 +405,7 @@
       items:()=>jarvisItemsOf(facts),
       toggleVoice:source=>toggleVoice(source||'api'),
       voiceLine:()=>voiceLineOf(facts,powerPending),
-      /* Le geste de la ligne Voix (`actionKind`) : interrupteur, ou Réglages › Connexions pour la clé. */
+      /* Le geste de la ligne Voix (`actionKind`) : interrupteur, ou la page des clés des Réglages. */
       voiceLineAct(source){
         const line=voiceLineOf(facts,powerPending);
         if(!line||!line.actionKind)return undefined;

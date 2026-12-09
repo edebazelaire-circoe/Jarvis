@@ -151,6 +151,23 @@ class LocalCoreClient:
         async with session.get(self.base_url + "/v1/health", headers=self.headers) as response:
             return await self._json(response)
 
+    # Rôles des cerveaux de Symphonia (maestro-brains-v1 Slice 06, `jarvis/protocol/maestro_brain_routes.py`) : le
+    # graphe de Maestro les lit et les écrit par Core, seul détenteur du cookie de Symphonia.
+
+    async def maestro_brains(self) -> dict[str, Any]:
+        session = await self._http()
+        async with session.get(self.base_url + "/v1/maestro/brains", headers=self.headers) as response:
+            return await self._json(response)
+
+    async def update_maestro_brain(self, role: str, body: Mapping[str, Any]) -> dict[str, Any]:
+        session = await self._http()
+        async with session.put(self.base_url + "/v1/maestro/brains/" + quote(role, safe=""), headers=self.headers,
+                               json=dict(body)) as response:
+            return await self._json(response)
+
+    async def maestro_brain_activity(self, after: str | None = None) -> dict[str, Any]:
+        return await self._get_json("/v1/maestro/brains/activity", {"after": after})
+
     async def create_conversation(self, *, device_id: str = "windows-desktop") -> dict[str, Any]:
         session = await self._http()
         async with session.post(self.base_url + "/v1/conversations", headers=self.headers, json={"device_id": device_id}) as response:

@@ -36,6 +36,7 @@ from jarvis.runtime.mcp_tool_meta import (
     MAX_LABEL_CHARS,
     SERVERS,
     annotation_hints,
+    model_visible_description,
     server_meta,
     tool_names,
 )
@@ -53,6 +54,27 @@ def catalog():
     import asyncio
 
     return asyncio.run(build_catalog())
+
+
+# ------------------------------------------------------------------ même texte pour le modèle sous tout interprète
+
+
+def test_a_docstring_description_reads_as_python_313_compiles_it():
+    """Python 3.11/3.12 gardent l'indentation des docstrings, 3.13+ la retirent : le modèle doit lire la même chose."""
+
+    indented = "Lire la scène.\n\n        Détail :\n          - un point\n    \n        Fin.\n        "
+    assert model_visible_description(indented) == "Lire la scène.\n\nDétail :\n  - un point\n\nFin.\n"
+    assert model_visible_description(model_visible_description(indented)) == model_visible_description(indented)
+    assert model_visible_description("Une ligne.") == "Une ligne." and model_visible_description(None) is None
+
+
+def test_no_native_tool_sends_docstring_indentation_to_the_model(catalog):
+    """Sous 3.12 les budgets mesurés sous Windows (3.14) étaient dépassés d'environ 970 o d'espaces (contrat §5.3)."""
+
+    natives = {meta.server for meta in SERVERS if meta.server != "jarvis-tools"}
+    indented = [entry["name"] for entry in catalog["tools"] if entry["server"] in natives
+                and model_visible_description(entry["description"]) != entry["description"]]
+    assert indented == []
 
 
 # ------------------------------------------------------------------ une seule source

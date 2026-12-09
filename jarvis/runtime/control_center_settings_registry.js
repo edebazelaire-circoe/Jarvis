@@ -178,6 +178,14 @@
         c.surface==='developer'?{supportOnly:true}:{}));
     return hide?shown.sort((a,b)=>productRank(a)-productRank(b)):shown;
   }
+  /* Le libellé qu'une catégorie porte pour la personne dans cette édition (`options` et `registry` comme
+     `categoriesFor`) ; une catégorie que l'édition cache garde son libellé de l'édition complète. Les messages qui
+     envoient vers une page le prennent ici, jamais recopié (`jarvis/runtime/settings_pages.py` en est le pendant
+     serveur, comparé à ce registre par `test_settings_message_destinations_browser.py`). */
+  function categoryLabel(id,options,registry){
+    const c=categoriesFor(options,registry).find(item=>item.id===id)||category(id);
+    return c?c.label:'';
+  }
   /* Une section est cachée quand sa catégorie l'est, ou quand elle se déclare elle-même `developer`. */
   function sectionHidden(entry,options){
     if(!hidesDeveloper(options))return false;
@@ -266,7 +274,7 @@
   }
 
   const api=Object.freeze({CATEGORIES,CATEGORY_IDS,CATEGORY_GROUPS,DEFAULT_CATEGORY,LEGACY_TAB_ALIASES,ERROR_CODES,SAVE_POLICIES,APPLIES,
-    category,groups:groupsOf,cycleCategory,legacyAlias,createRegistry,shellNavigation,shellTarget,categoriesFor,targetShown,SURFACES,
+    category,groups:groupsOf,cycleCategory,legacyAlias,createRegistry,shellNavigation,shellTarget,categoriesFor,categoryLabel,targetShown,SURFACES,
     categoryHidden,sectionHidden,
     /* L'instance de la page, où les modules enregistrent leurs sections. */
     page:createRegistry()});

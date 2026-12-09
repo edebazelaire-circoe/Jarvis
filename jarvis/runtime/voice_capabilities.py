@@ -9,7 +9,7 @@ from jarvis.domain.voice_architecture import (
     VoiceAdapterStatus, VoiceArchitectureId, VoiceConfigError, VoiceModeConfig,
     VoiceModelCapabilities, VoiceModelDescriptor, VoiceModelRef,
 )
-from jarvis.v2_config import DEFAULT_CONTINUOUS_SURFACE_MODEL, DEFAULT_REALTIME_MODEL
+from jarvis.v2_config import DEFAULT_CONTINUOUS_SURFACE_MODEL, DEFAULT_REALTIME_MODEL, LIVE_MODELS
 from jarvis.runtime.voice_stack import OPENAI_REALTIME
 
 
@@ -165,16 +165,24 @@ def default_voice_registry(*, google_models: Iterable[Mapping[str, object]] = ()
         ), "https://developers.openai.com/api/docs/models/gpt-5.6-luna (verified 2026-09-12)",
             adapter_status=VoiceAdapterStatus.READY,
             reasoning_efforts=("none", "low", "medium", "high", "xhigh", "max")),
-        VoiceModelDescriptor(VoiceModelRef("openai", "gpt-live-1"), VoiceModelCapabilities(
-            supports_audio_input=True, supports_audio_output=True, supports_realtime_conversation=True,
-            supports_full_duplex=True, supports_transcript_deltas=True, supports_native_interruptions=False,
-            supports_backend_delegation=True, supports_quiet_context_injection=True,
-            supports_spoken_result_injection=True, supports_usage_events=True, supports_prompt_update=True,
-            billable_session_time=True,
-        ), "https://developers.openai.com/api/docs/guides/live-delegation (verified 2026-09-12)",
-            adapter_status=VoiceAdapterStatus.READY,
-            frontend_architectures=(VoiceArchitectureId.DUPLEX,)),
     ))
+    # Same wire contract for every LIVE_MODELS entry; registration order is newest
+    # first, so the Duplex settings default (first selectable option) is DEFAULT_LIVE_MODEL.
+    live = VoiceModelCapabilities(
+        supports_audio_input=True, supports_audio_output=True, supports_realtime_conversation=True,
+        supports_full_duplex=True, supports_transcript_deltas=True, supports_native_interruptions=False,
+        supports_backend_delegation=True, supports_quiet_context_injection=True,
+        supports_spoken_result_injection=True, supports_usage_events=True, supports_prompt_update=True,
+        billable_session_time=True,
+    )
+    live_evidence = {
+        "gpt-live-1.1": "https://developers.openai.com/api/docs/models/gpt-live-1.1 (verified 2026-12-08)",
+        "gpt-live-1": "https://developers.openai.com/api/docs/guides/live-delegation (verified 2026-09-12)",
+    }
+    entries.extend(VoiceModelDescriptor(VoiceModelRef("openai", model), live, live_evidence[model],
+                                        adapter_status=VoiceAdapterStatus.READY,
+                                        frontend_architectures=(VoiceArchitectureId.DUPLEX,))
+                   for model in LIVE_MODELS)
     seen: set[str] = set()
     for model in google_models:
         methods = model.get("methods")

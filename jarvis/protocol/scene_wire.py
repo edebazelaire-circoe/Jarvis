@@ -98,7 +98,9 @@ def parse_patch_query(query: Any) -> PatchQuery:
     borne (`MAX_REVISION_WAIT_S`), le Control Center applique sa propre borne.
     """
 
-    keys = list(query.keys())
+    # `items()`, pas `keys()` : depuis multidict 7, `keys()` ne rend chaque
+    # clé qu'une fois, et une clé répétée passerait inaperçue.
+    keys = [key for key, _ in query.items()]
     unknown = set(keys) - _PATCH_QUERY_KEYS
     if unknown:
         raise ValueError(f"unexpected query parameter(s): {sorted(unknown)[:4]}")

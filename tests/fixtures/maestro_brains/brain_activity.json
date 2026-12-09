@@ -1,0 +1,56 @@
+[
+  {
+    "activity_id": "bact_0000000000000000000000000000000b",
+    "event": "maestro_brain.woken",
+    "role": "speech",
+    "phase": "woken",
+    "at": "2026-12-08T09:30:00Z",
+    "agent_key": "speech_brain",
+    "trigger": "event"
+  },
+  {
+    "activity_id": "bact_0000000000000000000000000000000c",
+    "event": "maestro_brain.started",
+    "role": "speech",
+    "phase": "started",
+    "at": "2026-12-08T09:30:00Z",
+    "agent_key": "speech_brain",
+    "run_id": "run_speech_1",
+    "trigger": "event"
+  },
+  {
+    "activity_id": "bact_0000000000000000000000000000000d",
+    "event": "maestro_brain.noop",
+    "role": "speech",
+    "phase": "noop",
+    "at": "2026-12-08T09:30:00Z",
+    "agent_key": "speech_brain",
+    "run_id": "run_speech_1",
+    "reason_code": "already_known_by_user",
+    "duration_ms": 640
+  },
+  {
+    "activity_id": "bact_0000000000000000000000000000000e",
+    "event": "maestro_brain.completed",
+    "role": "speech",
+    "phase": "completed",
+    "at": "2026-12-08T09:30:00Z",
+    "agent_key": "speech_brain",
+    "run_id": "run_speech_2",
+    "trigger": "voice_observation",
+    "outcome": "published_speak",
+    "duration_ms": 2100
+  },
+  {
+    "activity_id": "bact_0000000000000000000000000000000f",
+    "event": "maestro_brain.failed",
+    "role": "ui",
+    "phase": "failed",
+    "at": "2026-12-08T09:30:00Z",
+    "agent_key": "ui_brain",
+    "run_id": "run_ui_1",
+    "trigger": "maestro_request",
+    "error_code": "maestro_action_timeout",
+    "duration_ms": 20000
+  }
+]

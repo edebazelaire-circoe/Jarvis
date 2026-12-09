@@ -14,7 +14,7 @@ from jarvis.domain.voice_event_codec import encode_voice_event
 from jarvis.domain.voice_events import UserTranscriptDelta, UserTranscriptRevised
 from jarvis.domain.voice_frontend import VoiceCorrelation
 from tests.fakes.voice_frontend import FakeVoiceFrontend
-from tests.unit.test_back_brain_worker import harness, until
+from tests.unit.test_back_brain_worker import harness, spawned_as_owned_tree, until
 from tests.unit.test_back_brain_tasks import settle
 
 
@@ -119,7 +119,7 @@ async def test_malicious_provisional_data_cannot_select_tools_permissions_hook_o
         assert argv[argv.index("--permission-prompts") + 1] == "none"
         assert argv[argv.index("--permission-mode") + 1] == "dontAsk"
         assert argv[argv.index("--model") + 1] == "chosen-model"
-        assert argv[0] == "claude.exe" and options["creationflags"] == 0x08000004
+        assert argv[0] == "claude.exe" and spawned_as_owned_tree(options)
         assert not set(argv) & {"--settings", "--chrome", "--resume", "--mcp-config", "--plugin-dir", "--agents"}
         assert all(poison not in str(value) for value in argv)
         message = json.loads(harness.processes[0].input.decode())

@@ -1,0 +1,264 @@
+{
+  "actions": [
+    {
+      "action": {
+        "action_id": "mact_00000000000000000000000000000001",
+        "capability": "ui_perceive",
+        "arguments": {
+          "include": [
+            "scene",
+            "board",
+            "browser"
+          ]
+        },
+        "deadline": "2026-12-08T21:00:20.000Z",
+        "issued_at": "2026-12-08T21:00:00.000Z"
+      },
+      "result": {
+        "status": "ok",
+        "result": {
+          "schema": "tool_brain.perception/1",
+          "state": {
+            "scene_id": "scene-main",
+            "epoch": "e-7f3a",
+            "revision": 42,
+            "active_board_id": "default"
+          },
+          "board": {
+            "active": "default",
+            "items": [
+              {
+                "id": "default",
+                "title": "Accueil"
+              }
+            ]
+          },
+          "scene": {
+            "counts": {
+              "objects": 2
+            },
+            "objects": [
+              {
+                "id": "brain-window-1a2b3c4d5e6f",
+                "kind": "window",
+                "label": "Météo",
+                "shape": "window"
+              }
+            ]
+          },
+          "surfaces": {
+            "status": "available",
+            "total": 0,
+            "items": []
+          },
+          "truncated": false
+        }
+      }
+    },
+    {
+      "action": {
+        "action_id": "mact_00000000000000000000000000000002",
+        "capability": "ui_inspect",
+        "arguments": {
+          "id": "brain-window-1a2b3c4d5e6f",
+          "view": "information"
+        },
+        "deadline": "2026-12-08T21:00:20.000Z",
+        "issued_at": "2026-12-08T21:00:00.000Z"
+      },
+      "result": {
+        "status": "ok",
+        "result": {
+          "schema": "tool_brain.inspection/1",
+          "ok": true,
+          "id": "brain-window-1a2b3c4d5e6f",
+          "kind": "window",
+          "title": "Météo",
+          "summary": "Prévisions de demain"
+        }
+      }
+    },
+    {
+      "action": {
+        "action_id": "mact_00000000000000000000000000000003",
+        "capability": "ui_prefabs",
+        "arguments": {
+          "query": "chart",
+          "limit": 5
+        },
+        "deadline": "2026-12-08T21:00:20.000Z",
+        "issued_at": "2026-12-08T21:00:00.000Z"
+      },
+      "result": {
+        "status": "ok",
+        "result": {
+          "items": [
+            {
+              "prefab_id": "jarvis.chart",
+              "version": 1,
+              "title": "Graphique",
+              "data_keys": [
+                "kind",
+                "labels",
+                "series"
+              ]
+            }
+          ],
+          "total": 1
+        }
+      }
+    },
+    {
+      "action": {
+        "action_id": "mact_00000000000000000000000000000004",
+        "capability": "ui_present",
+        "arguments": {
+          "observed": {
+            "scene_id": "scene-main",
+            "epoch": "e-7f3a",
+            "revision": 42,
+            "active_board_id": "default"
+          },
+          "form": "chart",
+          "title": "Ventes T3",
+          "prefab": {
+            "prefab_id": "jarvis.chart",
+            "data": {
+              "kind": "bar",
+              "labels": [
+                "Juil",
+                "Août",
+                "Sept"
+              ],
+              "series": [
+                {
+                  "name": "Ventes",
+                  "values": [
+                    12,
+                    15,
+                    9
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        "deadline": "2026-12-08T21:00:20.000Z",
+        "issued_at": "2026-12-08T21:00:00.000Z"
+      },
+      "result": {
+        "status": "ok",
+        "result": {
+          "outcome": "done",
+          "object_id": "brain-window-9f8e7d6c5b4a",
+          "surface_id": null,
+          "state": {
+            "scene_id": "scene-main",
+            "epoch": "e-7f3a",
+            "revision": 43,
+            "active_board_id": "default"
+          }
+        }
+      }
+    },
+    {
+      "action": {
+        "action_id": "mact_00000000000000000000000000000005",
+        "capability": "ui_arrange",
+        "arguments": {
+          "observed": {
+            "scene_id": "scene-main",
+            "epoch": "e-7f3a",
+            "revision": 42,
+            "active_board_id": "default"
+          },
+          "object_ids": [
+            "brain-window-1a2b3c4d5e6f"
+          ],
+          "op": "hide"
+        },
+        "deadline": "2026-12-08T21:00:20.000Z",
+        "issued_at": "2026-12-08T21:00:00.000Z"
+      },
+      "result": {
+        "status": "ok",
+        "result": {
+          "outcome": "done",
+          "object_ids": [
+            "brain-window-1a2b3c4d5e6f"
+          ],
+          "state": {
+            "scene_id": "scene-main",
+            "epoch": "e-7f3a",
+            "revision": 43,
+            "active_board_id": "default"
+          }
+        }
+      }
+    },
+    {
+      "action": {
+        "action_id": "mact_00000000000000000000000000000006",
+        "capability": "ui_focus",
+        "arguments": {
+          "observed": {
+            "scene_id": "scene-main",
+            "epoch": "e-7f3a",
+            "revision": 42,
+            "active_board_id": "default"
+          },
+          "target_kind": "scene_object",
+          "target_id": "brain-window-9f8e7d6c5b4a",
+          "mode": "focus"
+        },
+        "deadline": "2026-12-08T21:00:20.000Z",
+        "issued_at": "2026-12-08T21:00:00.000Z"
+      },
+      "result": {
+        "status": "ok",
+        "result": {
+          "outcome": "done",
+          "target_id": "brain-window-9f8e7d6c5b4a",
+          "state": {
+            "scene_id": "scene-main",
+            "epoch": "e-7f3a",
+            "revision": 43,
+            "active_board_id": "default"
+          }
+        }
+      }
+    },
+    {
+      "action": {
+        "action_id": "mact_00000000000000000000000000000007",
+        "capability": "ui_surface",
+        "arguments": {
+          "observed": {
+            "scene_id": "scene-main",
+            "epoch": "e-7f3a",
+            "revision": 42,
+            "active_board_id": "default"
+          },
+          "surface_id": "surf_0a1b2c3d4e5f",
+          "action": "scroll",
+          "direction": "down"
+        },
+        "deadline": "2026-12-08T21:00:20.000Z",
+        "issued_at": "2026-12-08T21:00:00.000Z"
+      },
+      "result": {
+        "status": "ok",
+        "result": {
+          "outcome": "done",
+          "surface_id": "surf_0a1b2c3d4e5f",
+          "state": {
+            "scene_id": "scene-main",
+            "epoch": "e-7f3a",
+            "revision": 43,
+            "active_board_id": "default"
+          }
+        }
+      }
+    }
+  ]
+}

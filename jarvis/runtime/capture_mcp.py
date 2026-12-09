@@ -35,7 +35,7 @@ from urllib.parse import quote
 import aiohttp
 
 from jarvis.runtime.journal import RuntimeJournal
-from jarvis.runtime.mcp_tool_meta import tool_annotations, tool_names
+from jarvis.runtime.mcp_tool_meta import model_visible_description, tool_annotations, tool_names
 from jarvis.runtime.settings_mcp import ConsoleMcpTarget
 
 SERVER_NAME = "jarvis-capture"
@@ -518,6 +518,7 @@ def build_server(target: ConsoleMcpTarget | None = None, *, tools: CaptureTools 
             listed = await super().list_tools()
             for tool in listed:
                 tool.inputSchema = {**tool.inputSchema, "additionalProperties": False}
+                tool.description = model_visible_description(tool.description)  # §5.3 : même texte en 3.12/3.14
             return listed
 
         async def call_tool(self, name: str, arguments: dict[str, Any]):  # noqa: ANN201 - type de FastMCP

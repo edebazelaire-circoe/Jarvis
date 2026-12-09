@@ -73,11 +73,13 @@ async def test_the_trace_is_efficient(rehearsal) -> None:
 
 async def test_no_ambient_utterance_text_reaches_any_trace_row(rehearsal) -> None:
     """Every row of the Voice trace, the Core diagnostics, the wire log and the bus. The ONE exception is what the existing
-    realtime bridge writes for a sentence the user ADDRESSED to Jarvis (step 3: `voice.transcript` and
-    `voice.brain_turn_submitted`): not ambient, not ours, and pre-existing behaviour of the explicit-address path."""
+    realtime bridge writes for a sentence the user ADDRESSED to Jarvis (step 3: `voice.transcript`,
+    `voice.brain_turn_submitted`, and `voice.turn_evidence`, the local evidence of each turn Core accepted, written for
+    sent turns only and never for dropped room speech - docs/voice-lifecycle.md "Phantom sentences"): not ambient, not
+    ours, and behaviour of the explicit-address path."""
 
     rows = rehearsal["voice_trace_all"]
-    explicit = ("voice.transcript", "voice.brain_turn_submitted")
+    explicit = ("voice.transcript", "voice.brain_turn_submitted", "voice.turn_evidence")
     ours = [r for r in rows if r["kind"] not in explicit]
     blob = json.dumps([ours, rehearsal["core_trace"], rehearsal["calls"], rehearsal["bus"]], ensure_ascii=False, default=repr)
     folded = _words(blob)
@@ -85,7 +87,8 @@ async def test_no_ambient_utterance_text_reaches_any_trace_row(rehearsal) -> Non
         for word in _words(text):
             assert word not in folded, f"the speech word {word!r} reached a trace row"
         assert text not in blob
-    said = [r["message"] for r in rows if r["kind"] in explicit]
+    said = [r["message"] for r in rows if r["kind"] in explicit[:2]]
+    said += [r["data"]["text"] for r in rows if r["kind"] == "voice.turn_evidence"]
     assert said and set(said) == {SCRIPT[2][0]}  # only the addressed sentence, by the existing path
     assert "psc_" in blob and "whole_phrase" in blob  # what IS recorded: ids and the rule
 

@@ -30,7 +30,8 @@ def _selection(config: dict) -> dict:
     return {"voice_architecture": {"schema_version": 1, "config": config, "compatibility": None}}
 
 
-DUPLEX = _selection({"architecture": "duplex", "conversation_model": {"provider_id": "openai", "model_id": "gpt-live-1"}})
+DUPLEX = _selection({"architecture": "duplex", "conversation_model": {"provider_id": "openai", "model_id": "gpt-live-1.1"}})
+DUPLEX_LIVE_1 = _selection({"architecture": "duplex", "conversation_model": {"provider_id": "openai", "model_id": "gpt-live-1"}})
 FRONT = _selection({"architecture": "front_brain", "reflex_model": {"provider_id": "openai", "model_id": "gpt-realtime-2.1"},
                     "analysis_model": {"provider_id": "openai", "model_id": "gpt-5.6-luna"}})
 SIMPLE = _selection({"architecture": "simple", "conversation_model": {"provider_id": "openai", "model_id": "gpt-realtime-2.1"}})
@@ -57,7 +58,8 @@ CATALOG = {
               reason="Modèle retiré par le fournisseur."),
         _item("subagents", "openai", "", agent="codex", selectable=False, reason="CLI Codex introuvable."),
     ],
-    ("voice", "duplex"): [_item("voice", "openai", "gpt-live-1"), _item("voice", "openai", "gpt-live-2")],
+    ("voice", "duplex"): [_item("voice", "openai", "gpt-live-1.1"), _item("voice", "openai", "gpt-live-1"),
+                          _item("voice", "openai", "gpt-live-2")],
     ("voice", "realtime"): [_item("voice", "openai", "gpt-realtime-2.1"), _item("voice", "openai", "gpt-realtime-2.1-mini")],
     ("voice", "analysis"): [_item("voice", "openai", "gpt-5.6-luna"), _item("voice", "openai", "gpt-5.7-luna")],
 }
@@ -296,6 +298,21 @@ async def test_a_catalog_model_the_voice_runtime_cannot_run_is_refused_before_an
         await service.patch("voice", {"base_revision": config["revision"], "model": "gpt-live-2"})
     assert caught.value.code == "brain_config_model_unavailable" and "rien n'a été écrit" in caught.value.reason
     assert store.read()["voice_architecture"] == DUPLEX["voice_architecture"] and switches == []
+
+
+async def test_a_stored_gpt_live_1_is_shown_as_is_and_both_live_models_stay_writable(tmp_path):
+    service, store, switches, _ = _service(tmp_path, DUPLEX_LIVE_1)
+    config = await service.describe("voice")
+    assert config["fields"]["model"]["value"] == "gpt-live-1"  # respected, never rewritten to the 1.1 default
+    assert store.read()["voice_architecture"] == DUPLEX_LIVE_1["voice_architecture"] and switches == []
+    result = await service.patch("voice", {"base_revision": config["revision"], "model": "gpt-live-1.1"})
+    assert result["changed"] is True and result["applies"] == "voice_restart"
+    assert store.read()["voice_architecture"]["config"]["conversation_model"] == {"provider_id": "openai",
+                                                                                   "model_id": "gpt-live-1.1"}
+    config = await service.describe("voice")
+    await service.patch("voice", {"base_revision": config["revision"], "model": "gpt-live-1"})
+    assert store.read()["voice_architecture"]["config"]["conversation_model"]["model_id"] == "gpt-live-1"
+    assert len(switches) == 2
 
 
 async def test_a_failed_voice_switch_restores_the_previous_model(tmp_path):

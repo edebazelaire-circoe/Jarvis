@@ -758,6 +758,13 @@ html[data-developer-surfaces="hidden"] #${HOST_ID} .jvx-stage-note>[data-act="vi
   #${HOST_ID} .jvx-rowmeta{display:none}
   #${HOST_ID} .jvx-row{--row-pad:6px}
 }
+/* Hors fenêtre courte (au-dessus du mode compact ci-dessous), l'aperçu a sa taille lisible par la mise en page, pas par le reste :
+   au moins 520 px de large (292,5 px de haut en 16:9), ou toute la largeur de sa colonne si elle est plus étroite. Quand la fiche
+   de la variante prend une ligne de plus (police plus large que Segoe UI), c'est elle qui défile de quelques pixels dans le volet,
+   jamais l'aperçu qui rétrécit. Sous Windows à 1280x720 l'aperçu dépasse déjà ce seuil : rien ne bouge. */
+@media (min-height:641px){
+  #${HOST_ID} .jvx-stagewrap{min-height:min(292.5px,100cqw * 9 / 16)}
+}
 @media (max-height:640px){
   #${HOST_ID} .jvx-hint-keys{padding:3px 16px 4px;font-size:11.5px}   /* Slice 10 rework (P3): compact, never hidden: the « ? » key stays discoverable */
   #${HOST_ID} .jvx-rationale{display:none}

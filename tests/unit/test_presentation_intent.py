@@ -179,8 +179,11 @@ async def test_intent_never_authorizes_actions():
         # `ClassVar` : `replace` ne peut pas le retourner.
         with pytest.raises(TypeError):
             dataclasses.replace(intent, authorizes_actions=True)
-    with pytest.raises(dataclasses.FrozenInstanceError):
+    # Nom hors champs d'une dataclass `frozen=True, slots=True` : FrozenInstanceError, ou TypeError sous les
+    # CPython dont le `__setattr__` généré vise la classe d'avant `slots` (3.12, 3.14.4). Refusé dans les deux cas.
+    with pytest.raises((dataclasses.FrozenInstanceError, TypeError)):
         intents[0].authorizes_actions = True  # type: ignore[misc]
+    assert intents[0].authorizes_actions is False
 
 
 # ==========================================================================

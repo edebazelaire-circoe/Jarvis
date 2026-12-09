@@ -55,6 +55,16 @@ DEFAULT_REALTIME_MODEL = "gpt-realtime-2.1"
 # capacité, et le modèle recommandé change — c'est un défaut, pas une exigence.
 DEFAULT_CONTINUOUS_SURFACE_MODEL = "gpt-realtime-2.1-mini"
 
+# Modèles GPT-Live que l'adaptateur Duplex (`jarvis/adapters/openai_live_frontend.py`)
+# parle : même endpoint `v1/live/sessions`, même jeu d'événements. Liste exacte, du
+# plus récent au plus ancien, et seule source de vérité pour l'adaptateur, le
+# registre de capacités, le catalogue fournisseur et la composition : un
+# `gpt-live-2` inconnu n'est jamais pris pour du Duplex par préfixe. Le premier est
+# le défaut des nouvelles configurations Duplex ; un modèle déjà enregistré (par
+# exemple `gpt-live-1`) est respecté et jamais réécrit.
+LIVE_MODELS = ("gpt-live-1.1", "gpt-live-1")
+DEFAULT_LIVE_MODEL = LIVE_MODELS[0]
+
 # The Realtime timbres offered by gpt-realtime, lowest and most level first.
 REALTIME_VOICES = ("cedar", "ash", "verse", "ballad", "echo", "sage", "alloy", "marin", "coral", "shimmer")
 

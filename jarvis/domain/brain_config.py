@@ -16,7 +16,9 @@ from collections.abc import Mapping
 from enum import StrEnum
 
 #: Identités des cerveaux : celles des nœuds du graphe (`jarvis/runtime/architecture_graph.py`), pas un second
-#: registre. `luna` n'existe que dans l'architecture Front Brain.
+#: registre. `luna` est le Front Brain dans l'architecture Front Brain (mode local) et le **Speech Brain** en mode
+#: assistant Symphonia (décision H3 de maestro-brains-v1 : Speech prend la place de Luna ; même identifiant, donc
+#: aucune disposition, aucun fichier d'architecture ni réglage à migrer — docs/brain-config.md § 7).
 BRAIN_IDS = ("voice", "luna", "core", "tool_brain")
 
 
@@ -119,6 +121,9 @@ DELEGATION_INVALID = "brain_config_delegation_invalid"
 MODEL_UNAVAILABLE = "brain_config_model_unavailable"
 CATALOG_UNAVAILABLE = "brain_config_catalog_unavailable"
 ACTIVATION_INVALID = "brain_config_activation_invalid"
+#: Mode assistant (maestro-brains-v1 Slice 06) : le rôle de Symphonia d'un cerveau n'a pas pu être lu ou écrit. Un refus
+#: de Symphonia garde SON code et son statut ; celui-ci dit que Maestro n'a pas pu le joindre (Core, Symphonia).
+SYMPHONIA_UNAVAILABLE = "brain_config_symphonia_unavailable"
 STORE_UNREADABLE = "brain_config_store_unreadable"
 WRITE_FAILED = "brain_config_write_failed"
 SNAPSHOT_FAILED = "brain_config_snapshot_failed"
@@ -132,7 +137,7 @@ ERROR_STATUS: Mapping[str, int] = {
     REQUEST_INVALID: 400,
     FIELD_UNSUPPORTED: 422, DELEGATION_INVALID: 422, MODEL_UNAVAILABLE: 422, ACTIVATION_INVALID: 422,
     FIELD_LOCKED: 423,
-    CATALOG_UNAVAILABLE: 503,
+    CATALOG_UNAVAILABLE: 503, SYMPHONIA_UNAVAILABLE: 503,
     STORE_UNREADABLE: 500, WRITE_FAILED: 500, SNAPSHOT_FAILED: 500,
 }
 
@@ -159,4 +164,20 @@ BRAIN_MISSIONS: Mapping[str, str] = {
              "pour le travail, tient les Boards, la mémoire et les outils, et fait dire les résultats par la voix."),
     "tool_brain": ("Tool Brain : décide de ce que l'écran montre (scène, Boards) pendant la conversation, à partir "
                    "des intentions d'interface de Maestro. Ne parle pas et ne lance aucun sous-agent."),
+}
+
+#: Mode assistant Symphonia (maestro-brains-v1, Slice 06) : la mission de chaque rôle, par rôle (contrat Symphonia
+#: `docs/concepts/maestro-brains.md`, décisions D003, D004, D010, D011). Le cerveau est un agent de Symphonia : ses
+#: instructions, son modèle et ses outils se règlent dans Symphonia, jamais ici.
+ASSISTANT_BRAIN_MISSIONS: Mapping[str, str] = {
+    "speech": ("Speech Brain : agent de Symphonia qui décide de ce que la voix doit savoir et de ce qui mérite d'être "
+               "dit (rappels, questions ouvertes, résultats importants). Il briefe la voix sans écrire ses phrases."),
+    "task": ("Task Brain : votre assistant personnel dans Symphonia. Il exécute, délègue et suit les tâches, et rend "
+             "compte de ce qui a été fait."),
+    "ui": ("UI Brain : agent de Symphonia qui décide de ce que l'écran de Maestro montre et sous quelle forme "
+           "(fenêtre, navigateur, image, Board), à la demande du PA."),
+}
+ASSISTANT_NO_DELEGATION_REASON: Mapping[str, str] = {
+    "speech": "Speech ne lance pas de sous-agents : il trie et briefe ; le travail reste au Task Brain.",
+    "ui": "L'UI Brain agit sur l'écran par les capacités de Maestro ; il ne lance aucun sous-agent.",
 }

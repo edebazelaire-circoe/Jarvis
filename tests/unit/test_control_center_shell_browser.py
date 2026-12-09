@@ -277,12 +277,16 @@ AUDIT = r"""(keys=>{
   const name=el=>el.id?'#'+el.id:'.'+el.classList[0];
   /* Le panneau latéral s'ouvre sur le rail (33 > 30, registre) ; le bandeau GPT-Live passe sur un panneau (35). */
   const allowed=[['#panel','#presentationRail']];
+  /* Ce qui prend le pointeur : la commande, ou, pour un hôte qui le laisse passer (`pointer-events:none`, les indicateurs
+     d'enregistrement), ses parties qui le reprennent (puces, note) ; le vide d'une rangée repliée ne couvre rien. */
+  const parts=c=>getComputedStyle(c).pointerEvents!=='none'?[box(c)]:[...c.querySelectorAll('*')]
+    .filter(e=>vis(e)&&getComputedStyle(e).pointerEvents!=='none'&&getComputedStyle(e.parentElement).pointerEvents==='none').map(box);
   const overlaps=[];
   for(let i=0;i<controls.length;i+=1)for(let j=i+1;j<controls.length;j+=1){
     const a=name(controls[i]),b=name(controls[j]);
     if(controls[i].contains(controls[j])||controls[j].contains(controls[i]))continue;
     if(allowed.some(([x,y])=>(x===a&&y===b)||(x===b&&y===a)))continue;
-    if(overlap(box(controls[i]),box(controls[j])))overlaps.push([a,b]);
+    if(parts(controls[i]).some(x=>parts(controls[j]).some(y=>overlap(x,y))))overlaps.push([a,b]);
   }
   const keyEls=keys.map(k=>document.querySelector(k));
   const inKey=el=>keyEls.some(k=>k&&k.contains(el));
@@ -850,6 +854,16 @@ def test_axe_when_available(tmp_path):
         assert seen == 11, (theme, results.keys())
 
 
+#: Points de l'aperçu sous la boîte des indicateurs mais hors de leurs puces : aucun ne doit atteindre les indicateurs.
+PASS_THROUGH = r"""(()=>{const I=document.getElementById('recIndicators'),P=document.getElementById('screenshotPreview');
+  if(!I||I.hidden||!P||P.hidden)return [];const a=I.getBoundingClientRect(),b=P.getBoundingClientRect();
+  const chips=[...I.querySelectorAll('.ri-chip,.ri-note')].map(c=>c.getBoundingClientRect());const out=[];
+  for(let x=Math.max(a.left,b.left)+2;x<Math.min(a.right,b.right)-1;x+=6)for(let y=Math.max(a.top,b.top)+2;y<Math.min(a.bottom,b.bottom)-1;y+=6){
+    if(chips.some(c=>x>=c.left&&x<=c.right&&y>=c.top&&y<=c.bottom))continue;
+    const hit=document.elementFromPoint(x,y);if(hit&&I.contains(hit))out.push([x,y])}
+  return out.slice(0,5)})()"""
+
+
 def test_zoom_200(tmp_path):
     """200 % : une fenêtre 1440×900 zoomée laisse 720×450 px CSS à l'échelle 2
     (émulation fidèle du zoom du navigateur, les points d'arrêt étroits
@@ -863,12 +877,14 @@ def test_zoom_200(tmp_path):
             *WHEEL_OPEN, ["eval", "open", _audit("#toolWheel .tw-panel"), 50],
             ["key", "v", "ArrowDown", 120], ["key", "s", "ArrowDown", 120], ["key", "tree", "Enter", 500], ["key", "shoot", "Enter", 1600],
             ["eval", "shot_audit", _audit("#screenshotPreview"), 50],
+            ["eval", "pass_through", PASS_THROUGH, 0],
             ["shot", "shot", str(shots / f"zoom-200-{theme}.png"), 50]]} for theme in THEMES])
     for theme, step in zip(THEMES, steps):
         r = step["results"]
         for name in ("rest", "open", "shot_audit"):
             _clean(r[name], f"zoom-{theme}-{name}")
         _focus_ring(r["open"], f"zoom-{theme}")
+        assert r["pass_through"] == [], (theme, "le vide des indicateurs prend le pointeur au-dessus de l'aperçu", r["pass_through"])
         assert _errors(step) == [], _errors(step)
 
 

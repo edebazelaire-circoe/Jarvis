@@ -950,8 +950,11 @@ async def test_a_real_core_hands_its_tool_router_to_the_backend_and_executes_mem
         await core.stop()
         await backend.close()
 
-    assert [c["name"] for c in symphonia.registrations[0]["capabilities"]] == ["memory_search"]
-    assert journal.of("action.manifest") == [{"capabilities": ["memory_search"]}]  # probed after the journal exists
+    # maestro-brains-v1 S05 : Core branche aussi sa scène (`attach_ui_scene`) -> les sept capacités d'interface suivent.
+    ui = ["ui_perceive", "ui_inspect", "ui_prefabs", "ui_present", "ui_arrange", "ui_focus", "ui_surface"]
+    assert [c["name"] for c in symphonia.registrations[0]["capabilities"]] == ["memory_search", *ui]
+    assert journal.of("action.manifest") == [{"capabilities": ["memory_search"]},  # probed after the journal exists
+                                             {"capabilities": ["memory_search", *ui]}]
     body = symphonia.results[0]["body"]
     assert body["status"] == "ok" and body["result"]["items"][0]["title"] == "Budget Atlas"
     assert body["result"]["calls_left"] == 2 and body["result"]["degraded"] == []
@@ -1018,7 +1021,7 @@ async def test_run_core_v2_starts_the_connection_after_core_and_publishes_its_st
     assert await app._run_core_v2() == 0
     assert calls == ["core.start", "start_connection", "server.start", "core.stop", "backend.close"]
     assert servers[0]["assistant_status"] is status
-    rows = [row for row in map(json.loads, RuntimeJournal(tmp_path / "runtime").trace_path.read_text().splitlines())
+    rows = [row for row in map(json.loads, RuntimeJournal(tmp_path / "runtime").trace_path.read_text(encoding="utf-8").splitlines())
             if row["kind"] == "brain.backend"]
     assert rows[-1]["message"] == "Cerveau relié à l'Assistant personnel de Symphonia"
 

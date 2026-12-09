@@ -180,6 +180,10 @@ def default_prompt_registry() -> PromptRegistry:
                     apply_policy="read_only"),
         _descriptor("live.duplex.addition", _THIS_MODULE, "LIVE_DUPLEX_ADDITION", LIVE_DUPLEX_ADDITION,
                     editable=True, apply_policy="next_session"),
+        # Mode assistant Symphonia (D04 révisée, `docs/symphonia-assistant-mode.md` § 3) : Maestro, réflexes seulement,
+        # le PA seul Core. Le mode local garde `live.duplex.instructions`.
+        _descriptor("live.assistant.instructions", live_prompt, "MAESTRO_LIVE_OPERATING_RULES",
+                    live_prompt.MAESTRO_LIVE_OPERATING_RULES, apply_policy="read_only"),
         # Rendu par `_brain_system` (docs/brain-config.md) : la tendance de délégation du cerveau Core remplace
         # une seule phrase ; sans variable ou en `standard`, le texte rendu est `BRAIN_SYSTEM_PROMPT` tel quel.
         _descriptor("backend.claude.conversation.system", claude_local, "BRAIN_SYSTEM_PROMPT",
@@ -380,6 +384,14 @@ def default_prompt_registry() -> PromptRegistry:
         PromptProgram("voice.duplex.openai.session",
                       PromptTarget("conversation", "duplex", "openai", None, "explicit", "session"), (
                           PromptStep("live.duplex.instructions", "session.instructions", PromptOperation.REPLACE),
+                          PromptStep("live.duplex.addition", "session.instructions", separator="\n"),
+                          PromptStep("voice.initial_context", "session.initial_context", PromptOperation.MESSAGE),
+                      )),
+        # Même programme, règles de Maestro : l'ajout de la personne (« instructions » de la voix) reste appliqué.
+        PromptProgram("voice.duplex.openai.assistant.session",
+                      PromptTarget("conversation", "duplex", "openai", None, live_prompt.ASSISTANT_PROMPT_COMPATIBILITY,
+                                   "session"), (
+                          PromptStep("live.assistant.instructions", "session.instructions", PromptOperation.REPLACE),
                           PromptStep("live.duplex.addition", "session.instructions", separator="\n"),
                           PromptStep("voice.initial_context", "session.initial_context", PromptOperation.MESSAGE),
                       )),

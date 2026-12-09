@@ -21,14 +21,14 @@ class LiveWire:
     sent: list[dict] = field(default_factory=list)
     closed: bool = False
 
-    def __post_init__(self):
-        self.push({"type": "session.started", "event_id": "started", "session": {
-            "id": "provider-live", "model": "gpt-live-1", "status": "active"}})
-
     async def send_json(self, value):
         self.sent.append(value)
         kind = value["type"]
-        if kind.startswith("session.") and kind.endswith(".append"):
+        if kind == "session.start":
+            # Like the provider, echo the model the client asked for (gpt-live-1 or gpt-live-1.1).
+            self.push({"type": "session.started", "event_id": "started", "session": {
+                "id": "provider-live", "model": value["session"]["model"], "status": "active"}})
+        elif kind.startswith("session.") and kind.endswith(".append"):
             channel = kind.removeprefix("session.").removesuffix(".append")
             self.push({"type": f"session.{channel}.appended", "client_event_id": value["event_id"],
                        "start_ms": 1, "end_ms": 2})
@@ -69,6 +69,21 @@ class CoreClient:
 
     async def back_brain_task_status(self, conversation_id, job_id):
         return await self.core.back_brain.status(conversation_id, job_id)
+
+
+@pytest.mark.parametrize("config,expected", [(None, "gpt-live-1.1"), (SPECULATIVE, "gpt-live-1")])
+async def test_session_starts_on_the_default_live_1_1_or_on_the_stored_model(config, expected):
+    """Sans configuration, Duplex démarre sur gpt-live-1.1 ; un gpt-live-1 enregistré est envoyé tel quel."""
+    wire = LiveWire()
+    session = await LiveFrontendSession.connect(api_key="unused", voice="marin", context={},
+                                                connector=lambda: asyncio.sleep(0, result=wire),
+                                                architecture_config=config)
+    try:
+        start = wire.sent[0]
+        assert start["type"] == "session.start" and start["session"]["model"] == expected
+    finally:
+        await session.close()
+    assert wire.closed
 
 
 async def test_first_live_deltas_drive_restricted_job_without_blocking_second_turn(harness, tmp_path):

@@ -609,6 +609,24 @@ class SideEffect(StrEnum):
     #: n'agit que sur l'ordinateur où tourne Maestro. Symphonia ne l'accepte que pour une table fermée de noms
     #: (`barehands`) ; Jarvis ne l'annonce que pour la capacité `barehands` (`symphonia_capabilities.py`).
     LOCAL_CONTROL = "local_control"
+    #: Tâche maestro-brains-v1, Slice 05 (contrat Symphonia `maestro-interface.md` § 8.4/§ 8.7) : un changement réversible
+    #: de ce que l'écran de Maestro présente (scène, Boards, surfaces), validé par Maestro contre son état frais. Admis par
+    #: Symphonia pour les seuls noms de `UI_CAPABILITIES`, sous cette classe-là exactement.
+    UI_PRESENTATION = "ui_presentation"
+
+
+#: La table fermée des capacités d'interface (contrat Symphonia `contracts.UI_CAPABILITIES`) : nom -> SA classe d'effet.
+#: Seul le run de l'UI Brain de Symphonia les appelle ; Jarvis les annonce quand sa scène est branchée
+#: (`jarvis/runtime/maestro_ui_capabilities.py`).
+UI_CAPABILITIES: Mapping[str, SideEffect] = {
+    "ui_perceive": SideEffect.READ,
+    "ui_inspect": SideEffect.READ,
+    "ui_prefabs": SideEffect.READ,
+    "ui_present": SideEffect.UI_PRESENTATION,
+    "ui_arrange": SideEffect.UI_PRESENTATION,
+    "ui_focus": SideEffect.UI_PRESENTATION,
+    "ui_surface": SideEffect.UI_PRESENTATION,
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -685,7 +703,8 @@ class CapabilityDescriptor:
         try:
             side_effect = SideEffect(data["side_effect"])
         except ValueError as exc:
-            raise WireError("capability.side_effect must be read, write, destructive or local_control") from exc
+            raise WireError("capability.side_effect must be read, write, destructive, local_control or "
+                            "ui_presentation") from exc
         return cls(data["name"], data["title"], data["description"], side_effect, data["input_schema"],
                    data["output_example"], data.get("timeout_seconds", DEFAULT_CAPABILITY_TIMEOUT_S))
 
@@ -953,6 +972,10 @@ class ActionsPoll:
     `announcements` (§ 6.5, additive, protocole 1 inchangé) : la clé est ABSENTE quand il n'y en a pas, jamais `[]`.
     Une annonce hors forme est écartée seule (`rejected_announcements`) : elle ne coûte ni le long-poll ni la
     connexion — seulement sa parole, comme une réponse perdue (le serveur garde la ligne de conversation).
+
+    `publications` (maestro-brains-v1, Slice 03) : les annonces de genre `speech_publication`, lues par
+    `maestro_brains.SpeechAnnouncement` (objet fermé, avec `publication`) au lieu d'être rejetées ; jamais rangées
+    dans `announcements`, qui reste la voie historique de la prose (`delegated_mission_report`).
     """
 
     session_id: str
@@ -961,6 +984,7 @@ class ActionsPoll:
     actions: tuple[ActionRequest, ...] = ()
     announcements: tuple[Announcement, ...] = ()
     rejected_announcements: int = 0
+    publications: tuple[Any, ...] = ()  # `maestro_brains.SpeechAnnouncement` (import circulaire évité)
 
     def __post_init__(self) -> None:
         _match(self.session_id, "poll.session_id", _OPAQUE_ID)
@@ -981,18 +1005,26 @@ class ActionsPoll:
                        required=frozenset({"ok", "session_id", "state", "lease_expires_at", "actions"}))
         if data["ok"] is not True or not isinstance(data["actions"], list):
             raise WireError("actions poll must be ok with an actions list")
+        # Import local : `maestro_brains` lit ses instants et ses erreurs ici (sens unique au chargement).
+        from jarvis.domain.maestro_brains import SpeechAnnouncement, is_speech_announcement
+
         raw = data.get("announcements")
         announcements: list[Announcement] = []
+        publications: list[SpeechAnnouncement] = []
         rejected = 0
         for item in raw if isinstance(raw, list) else ():
             try:
-                announcements.append(Announcement.from_payload(item))
+                if is_speech_announcement(item):
+                    publications.append(SpeechAnnouncement.from_payload(item))
+                else:
+                    announcements.append(Announcement.from_payload(item))
             except WireError:
                 rejected += 1
         if raw is not None and not isinstance(raw, list):
             rejected += 1
         return cls(data["session_id"], data["state"], parse_instant(data["lease_expires_at"], "poll.lease_expires_at"),
-                   tuple(ActionRequest.from_payload(item) for item in data["actions"]), tuple(announcements), rejected)
+                   tuple(ActionRequest.from_payload(item) for item in data["actions"]), tuple(announcements), rejected,
+                   tuple(publications))
 
 
 @dataclass(frozen=True, slots=True)
@@ -1417,7 +1449,7 @@ __all__ = [
     "RETRY_POLICY", "Refusal", "RefusalReaction", "RefusedCapability", "RegistrationResponse", "RetryPolicy",
     "SYMPHONIA_URL_ENV", "SessionCookie", "SessionRegistration", "SideEffect", "TURN_FAILURE_SPEECH",
     "TURN_KINDS", "TURN_KIND_GREETING", "TURN_KIND_MESSAGE",
-    "TurnDispatch", "TurnDispatched", "TurnFailure", "TurnOutcome", "TurnStatus", "TurnStop", "WireError",
+    "TurnDispatch", "TurnDispatched", "TurnFailure", "TurnOutcome", "TurnStatus", "TurnStop", "UI_CAPABILITIES", "WireError",
     "backoff_delay", "classify_refusal", "client_request_id", "failure_speech", "format_instant",
     "greeting_correlation_id", "greeting_launch_id", "login_link_inbox", "login_link_token", "new_launch_id",
     "normalize_symphonia_origin", "parse_instant", "parse_launch_id", "parse_session_cookie", "redemption_url",

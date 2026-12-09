@@ -70,6 +70,14 @@ BRAIN_TURN_UNPROMOTED = "brain.turn.unpromoted"
 VERDICT_REVALIDATED = "revalidated_as"
 VERDICT_NOT_REVALIDATED = "not_revalidated"
 BRAIN_EVENT_PREFIX = "brain."
+# Contexte discret de Speech (maestro-brains-v1, Slice 03, `docs/maestro-brains.md` § Pont Voice / Speech) : Core le
+# publie (`BrainOrchestrator.announce_context`) ; il entre dans la séance par `append_briefing`, jamais par la parole.
+BRAIN_CONTEXT_REQUESTED = "brain.context.requested"
+SPEECH_BRIEFING_APPENDED = "voice.speech.briefing_appended"
+SPEECH_BRIEFING_FAILED = "voice.speech.briefing_failed"
+SPEECH_BRIEFING_UNSUPPORTED = "voice.speech.briefing_unsupported"
+#: Borne d'un contexte discret accepté (même borne qu'un `VoiceTextUpdate`).
+MAX_BRIEFING_TEXT = 8192
 
 # Télémétrie de livraison (docs/05, section « Voice delivery telemetry »).
 # Journal local uniquement : Core n'a pas besoin de savoir ce que le
@@ -439,6 +447,9 @@ class SpeechScheduler:
         #: soit pas ramassée avant d'avoir fini (`asyncio` ne garde qu'une
         #: référence faible), et vidées par leur propre rappel.
         self._addressed_tasks: set[asyncio.Task] = set()
+        #: Contextes discrets de Speech en cours d'injection (un à la fois, dans l'ordre : `_briefing_lock`).
+        self._briefing_tasks: set[asyncio.Task] = set()
+        self._briefing_lock = asyncio.Lock()
         # Mode d'interaction (Slice 02) : cet ordonnanceur est le **seul**
         # abonné de `/v1/events` du processus Voice, donc le seul endroit où
         # `interaction.mode.changed` peut arriver. Il ne décide rien avec — il
@@ -656,6 +667,8 @@ class SpeechScheduler:
         # révélation de scène qui reviendrait après l'arrêt montrerait un écran
         # pour un tour que l'utilisateur a déjà quitté.
         addressed, self._addressed_tasks = self._addressed_tasks, set()
+        addressed |= self._briefing_tasks  # un briefing en vol vise la séance qui s'arrête : la suivante l'a au démarrage
+        self._briefing_tasks = set()
         for task in addressed:
             task.cancel()
         if addressed:
@@ -1718,6 +1731,11 @@ class SpeechScheduler:
             )
             return
 
+        if message_type == BRAIN_CONTEXT_REQUESTED:
+            # Avant le réarmement de l'activité : un briefing n'est ni un tour ni du travail du cerveau, il ne garde pas
+            # une séance ouverte (une séance Live ouverte est facturée).
+            self._start_briefing(payload)
+            return
         # Décision 32 : le cerveau qui travaille est de l'activité utile. Le
         # délai repart du **dernier** évènement, donc un cerveau muet finit
         # quand même par rendre la session au fond.
@@ -1805,6 +1823,41 @@ class SpeechScheduler:
         # (Décision 13) ; en fabriquer une ici remettrait de la politique de
         # parole dans la surface.
         await self._track_busy_work(message_type, payload)
+
+    def _start_briefing(self, payload: dict) -> None:
+        """Injecter un contexte discret de Speech dans la séance, hors du fil des évènements (un append Live attend son
+        accusé). Jamais une parole : aucune `SpeechRequest`, rien dans la file de la bouche."""
+
+        text = payload.get("text")
+        refs = payload.get("refs") if isinstance(payload.get("refs"), dict) else {}
+        data = {"conversation_id": self.conversation_id, "chars": len(text) if isinstance(text, str) else 0,
+                **{key: refs[key] for key in ("announcement_ids", "candidate_ids") if key in refs}}
+        if not isinstance(text, str) or not text.strip() or len(text) > MAX_BRIEFING_TEXT:
+            self._trace(SPEECH_BRIEFING_FAILED, "Contexte discret de Speech hors forme : écarté", level="warning",
+                        data={**data, "code": "briefing_invalid"})
+            return
+        append = getattr(self.session, "append_briefing", None)
+        if not callable(append):
+            # Jamais `send_context` à la place : sur Realtime il demande une réponse, le briefing serait dit.
+            self._trace(SPEECH_BRIEFING_UNSUPPORTED, "Séance vocale sans contexte discret : briefing non injecté",
+                        level="warning", data={**data, "code": "briefing_unsupported"})
+            return
+        task = asyncio.create_task(self._append_briefing(append, text, data), name="jarvis-speech-briefing")
+        self._briefing_tasks.add(task)
+        task.add_done_callback(self._briefing_tasks.discard)
+
+    async def _append_briefing(self, append: Callable[[str], object], text: str, data: dict[str, object]) -> None:
+        async with self._briefing_lock:
+            try:
+                await append(text)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - one lost briefing must not stop the voice; captured with its cause
+                self._trace(SPEECH_BRIEFING_FAILED, "Contexte discret de Speech non injecté", level="error",
+                            data={**data, "code": "briefing_append_failed", "exception_type": type(exc).__name__,
+                                  "error": str(exc)[:300]})
+                return
+        self._trace(SPEECH_BRIEFING_APPENDED, "Contexte discret de Speech injecté dans la séance", data=data)
 
     async def _track_busy_work(self, message_type: str, payload: dict) -> None:
         """Suivre le travail du cerveau en cours, pour l'affichage seulement.

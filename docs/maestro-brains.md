@@ -1,0 +1,195 @@
+# Cerveaux de Maestro — face client
+
+**Source de vérité : le contrat Symphonia `docs/concepts/maestro-brains.md`** (dépôt Symphonia, tâche
+`maestro-brains-v1`). Cette page ne fait que situer la face client ; elle ne redit pas le fil.
+
+## Ce qui existe (Slice 01)
+
+- `jarvis/domain/maestro_brains.py` — domaine pur, objets fermés, mêmes bornes que Symphonia :
+  - `BrainsSnapshot` / `BrainBinding` : la lecture de `GET /api/maestro/brains`, les quatre rôles dans l'ordre
+    `voice`, `speech`, `task`, `ui`, chacun avec le nœud du graphe qu'il est (`maestro_brain_id` : `voice`, `luna`,
+    `core`, `tool_brain` — **Speech remplace `luna`**, Task est le PA, UI est `tool_brain`), son agent Symphonia, son
+    état (`bound`, `unbound`, `disabled`, `unavailable`, `client_owned`) et son `fallback` ;
+  - `SpeechAnnouncement` / `SpeechPublication` : une annonce du long-poll de genre `speech_publication`
+    (`mode` `silent_context` ou `speak`, `verbatim` exceptionnel, `supersedes`) ;
+  - lecture des raisons de disponibilité (Slices 02 et 05 : `events_module_missing`, `speech_module_missing`,
+    `task_reports_not_subscribed`, `ui_failures_not_subscribed`, `ui_requests_not_subscribed`, `maestro_session_absent`,
+    `maestro_ui_capabilities_missing`) et des clés de réglages par rôle (`ROLE_SETTING_KEYS` : Speech
+    `rebrief_max_items`, UI `max_mutations_per_run`, `preferred_forms` ; nommées, jamais revalidées ici) ;
+  - `VoiceObservation` + `observations_request` : ce que Voice a réellement dit ou entendu (`confirmed` /
+    `estimated`), à envoyer par `POST /api/maestro/sessions/<id>/observations` (route bâtie par la Slice 02).
+- `tests/fixtures/maestro_brains/` — copies conformes des fixtures Symphonia ; `tests/unit/test_maestro_brains_wire.py`.
+
+## Compatibilité
+
+`symphonia_assistant.Announcement` reste un objet fermé : une annonce qui porte `publication` n'y entre jamais. Depuis
+la Slice 03, `ActionsPoll` range les annonces `speech_publication` à part (`publications`, lues par
+`SpeechAnnouncement`) ; elles ne rejoignent donc jamais la voie historique de la prose. Une publication hors forme est
+écartée seule (`rejected_announcements`). Les annonces `delegated_mission_report` sont inchangées (voie de
+compatibilité, ci-dessous).
+
+## Pont Voice / Speech (Slice 03) — [construit] [éprouvé sur un vrai Speech Brain, GPT-Live simulé]
+
+Contrat : Symphonia `docs/concepts/maestro-brains.md` § 5.2 (sémantique client), § 5.4 / § 5.7 (observations), § 5.8
+(re-briefing). Décisions D003 (Voice formule), D005 (trois issues), D006 (corrections explicites), D007 (pas de
+compacteur : Speech re-briefe), D009 (Speech observe ce que Voice a vécu). Voice n'exécute rien ; aucun échange réflexe
+ne monte au PA (décision Duplex Q3) : une observation va à la Speech Projection, jamais au fil du PA.
+
+### Chaque publication, une seule voie
+
+| Publication | Côté Core (`SymphoniaPersonalAssistantBrainBackend.next_notices`) | Côté Voice, Duplex (GPT-Live) | Côté Voice, `continuous_brain` (Realtime) |
+| --- | --- | --- | --- |
+| `silent_context` | notice `channel: quiet_context` → `BrainOrchestrator.announce_context` → `brain.context.requested` (jamais `brain.speech.requested`) ; rendue **aussitôt**, même pendant un tour | `SpeechScheduler` → `LiveFrontendSession.append_briefing` → `session.thinking.append` (rien n'est dit) | `RealtimeFrontendSession.append_briefing` → message de contexte **sans** `response.create` |
+| `speak` | une parole `result` (même ordonnanceur, même garde, même coupure qu'une réponse du PA), texte = les faits en phrases ; `work_id = speech_publication:speak:<announcement_id>`, `supersedes_key = speech:<candidate>` ; échéance = `expires_at` | `session.commentary.append` encadré par `LIVE_SPEAK_FRAME` (« avec tes propres mots… ce n'est pas un texte à lire ») | dit tel quel (Realtime lit la parole du cerveau) |
+| `speak` + `verbatim` | idem, texte = `content` exact, `work_id = speech_publication:verbatim:…` | commentary encadré par `LIVE_VERBATIM_FRAME` (« mot pour mot ») | dit tel quel |
+
+Un `speak` de Speech part sur GPT-Live **en contexte de session** (`delegation_id: null`), jamais sur la délégation
+du dernier tour de la personne que Core lui donne pour source : ce tour peut parler d'autre chose (E2E de la Slice 07 :
+le rapport d'une facture partait comme mise à jour de « ajoute du sucre vanillé »). Il ne compte pas non plus comme
+résultat de cette délégation (`LiveFrontendSession.speak`).
+
+Règles de la boîte (`jarvis/domain/speech_bridge.PublicationInbox`, domaine pur) :
+
+- **`supersedes`** : les candidats nommés encore en attente sont retirés ; la correction **hérite de leur emplacement
+  de parole** (`supersedes_key`) — l'ordonnanceur remplace alors la parole pas encore commencée (règle existante) ; la
+  ligne de briefing dit « corrige et remplace : « ancien sujet » » (le contexte du fournisseur ne s'efface pas).
+- **`expires_at`** : passée à la réception ou à la remise → jamais remise (`speech.dropped expired` / `speech.expired`) ;
+  sinon l'échéance de la parole (`ttl_s`, bornée à 1 h).
+- **Doublons** : même `announcement_id` → ignoré ; même candidat, même voie, même contenu → pas redit (`duplicate`) ;
+  version que Voice a **confirmé** avoir dite en entier → `already_spoken`.
+- **Ordre** : les contextes discrets passent même pendant un tour de la personne chez le PA ; les paroles attendent
+  sa réponse (comme les annonces historiques). Un lot de contextes discrets (re-briefing) devient **un** contexte
+  discret de ≤ 4 000 caractères par texte, aucune ligne perdue — jamais un monologue.
+
+### Une séance neuve démarre briefée
+
+GPT-Live se compacte seul et une séance fermée (veille) perd son contexte. La boîte garde un **briefing permanent**
+(≤ 24 sujets encore valables, corrigés retirés, échus oubliés) ; Core l'ajoute au contexte de conversation
+(`GET /v1/conversations/<id>/context`, clé `speech_briefing`) et `selected_voice_context` le place en premier message
+`developer` de la séance (≤ 3 000 octets, lignes entières ; avec lui, les tours récents partagent le budget de 8 192
+octets du démarrage GPT-Live). Une Voice au repos ne reçoit pas `brain.context.requested` : la séance suivante l'a au
+démarrage. Le re-briefing de Symphonia (§ 5.8, à chaque nouvelle Maestro Session) arrive, lui, comme contexte discret.
+
+### Ce que Voice a vécu repart à Speech (observations)
+
+`SpeechObservationFeed` (`jarvis/core/speech_observations.py`) lit le registre vocal canonique de Core
+(`VoiceLedgerService.add_observer`, branché par la capacité `attach_voice_ledger`) — la même évidence que l'historique :
+
+- `voice_output` à la clôture d'une parole : texte confirmé (Realtime) ou transcription de sortie du fournisseur
+  (GPT-Live) → `confirmed` ; coupée (`VoiceLedgerService.speech_was_cut`, la règle de `interrupted_speeches`) →
+  `interrupted: true`, texte entendu estimé au prorata (`estimated`) ; sinon texte voulu (`estimated`). Une parole de
+  publication porte `announcement_id` + `candidate_id` : Speech la marque `spoken` (confirmée, non coupée) et ne la
+  republie pas ; la boîte locale la note aussi (`already_spoken`).
+- `user_heard` à la clôture d'une transcription de la personne (validée, suivie d'une autre, ou séance arrêtée).
+- Seulement la séance vocale courante, une fois par énoncé ; regroupées 1 s, **≤ 32 par envoi**
+  (`POST /api/maestro/sessions/<id>/observations`) ; refus ou perte → `observation.post_failed`, abandonnées (route
+  idempotente) ; file bornée à 256.
+- **Rien ne part tant que le rôle Speech n'est pas `bound`** (relu à chaque enregistrement puis toutes les 30 s ;
+  `brains.speech_role`) : le texte de la personne ne quitte pas le poste sans destinataire.
+
+« Remplacée » (`superseded`) et « échue » ne voyagent pas : Speech les connaît déjà (c'est lui qui les décide) ; une
+parole retirée par l'ordonnanceur de Voice n'est simplement jamais rapportée comme dite.
+
+### Journal (jamais un fait ni un texte)
+
+Core : `core.brain.symphonia.speech.received` / `dropped` (`outcome` : `queued`, `revised`, `expired`, `duplicate`,
+`already_spoken` ; `withdrawn`), `speech.relayed` (voie, emplacement), `speech.expired`, `speech.duplicate`,
+`observation.posted` (`accepted`) / `post_failed` / `dropped`, `brains.speech_role` ; `core.brain.context_relayed` /
+`context_dropped`. Voice : `voice.speech.briefing_appended` / `briefing_failed` / `briefing_unsupported`. Registre :
+`voice.ledger.observer_failed`.
+
+### Preuves
+
+`tests/unit/test_speech_bridge.py` : chaque voie, correction + emplacement, échéance, doublon / déjà dit, cadre Live,
+ordonnanceur (injecté, jamais dit ; séance sans contexte discret ; échec), budget du briefing de démarrage, observations
+(confirmée, coupée, entendue, Speech non lié, lots de 32), lecteur fautif du registre, long-poll → notices pendant un
+tour, rafale de re-briefing, envoi des observations seulement lié, vrai Core de bout en bout, Realtime sans réponse.
+**Trace réelle (2026-12-09)** : un vrai Speech Brain (Haiku, Symphonia de la tâche) réveillé par un vrai
+`assistant.task.reported.v1` `needs_user` a publié `SPEAK` (`open_question`) ; le vrai client l'a remis comme parole
+`result` portant la publication, l'ordonnanceur l'a confiée à la séance Live (fournisseur simulé) en commentary
+encadré ; l'observation `confirmed` est revenue et Speech a marqué l'item `spoken` ; une nouvelle Maestro Session a
+reçu le re-briefing en `thinking` seulement. **Non prouvé ici** : le comportement du vrai GPT-Live face au cadre
+« avec tes mots » / « mot pour mot » et au `thinking` (recette Windows de la tâche Duplex).
+
+### Un affichage qui échoue est dit, une fois (Issue I-06)
+
+Symphonia abonne toujours Speech à `maestro.ui.failed.v1` (intention requise, contrat § 3.4 et § 5.9) : quand l'UI
+Brain (ou son filet `ui_brain_no_report`) n'a pas pu montrer ce que la personne a demandé, Speech publie `SPEAK` une
+fois (`ui:<request_id>` : ce qui n'a pas pu s'afficher, l'échec portant le `subject` de la demande, et le repli —
+Voice le dit de vive voix), sauf si Voice l'a déjà dit. Côté Maestro, **rien de neuf** : c'est une publication comme
+les autres, remise par la même voie (Core → Voice `commentary`). Seule la lecture des rôles connaît une raison de plus,
+`ui_failures_not_subscribed` (« L’agent n’est pas encore abonné aux affichages qui échouent »), lue par
+`maestro_brains.READINESS_REASONS` et dite par le graphe (`maestro_brain_graph.DEGRADED_WORDS`). Fixtures
+`brain_states.json` (cet état) et `ui_events.json` (l'échec porte `subject` et `origin`) : copies à l'octet de Symphonia.
+
+### Migration (historique → Speech)
+
+- Speech **non lié** : Symphonia produit la prose `delegated_mission_report`, dite telle quelle par la voie de
+  compatibilité `SymphoniaPersonalAssistantBrainBackend._legacy_report_notices`
+  ([docs/legacy/prose-mission-report-announcements.md](legacy/prose-mission-report-announcements.md)).
+- Speech **lié** : Symphonia n'en produit plus (Slice 04) ; seules les publications arrivent.
+- Un Maestro d'avant la Slice 03 rejette les publications (objet fermé) : un briefing n'est jamais lu à voix haute.
+
+## Graphe d'architecture (Slice 06) — [construit]
+
+Les quatre rôles sont les cerveaux du graphe en mode assistant : Speech sur `luna` (même identifiant, aucune migration),
+Task sur `core`, UI sur `tool_brain`. La personne y lie un agent de Symphonia, coupe ou rallume Speech et UI, règle les
+réglages déclarés du rôle et ouvre l'agent dans Symphonia ; le graphe montre l'état de chaque rôle et pulse au fil
+d'activité de Symphonia. Contrat : [architecture-graph.md](architecture-graph.md) § 8 (projection, chemin Core,
+pulsations, `luna`), [brain-config.md](brain-config.md) § 7 (fenêtre, écriture). Domaine :
+`jarvis/domain/maestro_brain_graph.py`.
+
+## UI Brain (Slice 05) — [construit]
+
+Contrat : Symphonia `maestro-brains.md` § 12 et `maestro-interface.md` § 8.7 (décision H4). L'UI Brain est un agent
+**complet de Symphonia** (celui que la personne lie au rôle `maestro_ui`, nœud `tool_brain` du graphe) ; Maestro lui
+prête ses mains : sept **capacités d'interface** remises comme actions Maestro sur le long-poll existant.
+
+| Pièce | Où |
+| --- | --- |
+| Table fermée `UI_CAPABILITIES` (nom → classe d'effet), classe `SideEffect.UI_PRESENTATION` (`ui_presentation`) | `jarvis/domain/symphonia_assistant.py` |
+| Descripteurs (`UI_DESCRIPTORS`, copie de `ui_brain.UI_CAPABILITY_SPECS`, testés à l'octet contre `ui_capabilities_registration.json`) et exécuteur `MaestroUiCapabilities` | `jarvis/runtime/maestro_ui_capabilities.py` |
+| Annonce et aiguillage (`attach_ui_scene`, sondée par Core après `attach_core_tools`) ; manifeste = capacités locales puis les sept capacités d'interface | `SymphoniaConnection` (`jarvis/adapters/symphonia_brain.py`), `jarvis/core/v2_app.py` |
+| Lecture du rôle UI (`GET /api/maestro/brains`, `BrainsSnapshot`) et publication `runtime/maestro-ui-brain.json` | `SymphoniaConnection.refresh_brains`, `tool_brain_ownership.write_ui_brain` / `read_ui_brain` |
+| Un seul propriétaire de l'écran | `tool_brain_ownership.DelegationGate`, `decide(..., ui_brain_bound=)` |
+
+**Annonce.** Les sept capacités sont déclarées à l'enregistrement dès que Core a branché sa scène (le cas de tout Core
+réel) ; sans scène, aucune. Symphonia les admet sous LEUR classe seulement, et ne les offre qu'au run de l'UI Brain.
+Une scène branchée mais pas servie au moment de l'action répond `unavailable` `scene_unavailable`.
+
+**Exécution** (correspondance détaillée : `docs/tool-brain-contracts.md` § 20). Chaque mutateur relit l'état faisant
+autorité, compare `observed` (`stale_scene_epoch` : autre scène ou époque ; `stale_active_board` : autre Board actif ;
+une révision plus ancienne n'est PAS un refus), passe `validate_call` du propriétaire (`unknown_object`,
+`object_archived`, `unknown_surface`, `unsafe_url`, `board_archived`…), puis écrit par l'adaptateur du Tool Brain
+(`SceneService.apply_if` acteur `brain`, `BoardService.switch(origin="brain")`). Résultats exactement ceux du contrat :
+`ui_present` → `{outcome, object_id, surface_id, state}`, `ui_arrange` → `{outcome, object_ids, state}`, `ui_focus` →
+`{outcome, target_id, state}`, `ui_surface` → `{outcome, surface_id, state}` ; `outcome` = `done` | `unchanged`
+(| `scheduled` pour une bascule de Board différée par Core) ; `state` = la référence fraîche après écriture. Refus :
+`error` + code du propriétaire ; `unavailable` pour `scene_unavailable` et `ui_form_unsupported` ; défaut de Jarvis :
+`error` `local_capability_failed` (type journalisé). Rien n'est jamais archivé : `replaces_id` et `hide` MASQUENT.
+
+Choix de présentation propres à Maestro (le contrat laisse la forme à l'UI Brain) :
+
+| Forme | Écrit |
+| --- | --- |
+| `text` | une fenêtre (`kind window`, catégorie `note`) : `title` + `text` en résumé (≤ 2 000 caractères, borne du domaine ; au-delà `invalid_arguments` qui indique `jarvis.document`) |
+| `chart`, `table`, `prefab` | une fenêtre prefab (`prefab {prefab_id, version?, data?}` ; version absente = la dernière, épinglée ; données validées par Core) ; sans `prefab`, une forme dont le catalogue n'a aucun prefab est `unavailable` `ui_form_unsupported` (V1 : pas de prefab de graphique), sinon `invalid_arguments` qui nomme le prefab à utiliser |
+| `image`, `file`, `folder` | un artefact (capsule) de catégorie = la forme, chemin LOCAL absolu vérifié (`path_not_found`, `path_kind_mismatch`) en entrée de charge ; `file` suit aussi son fichier (`source_path`) ; avec `near_id`, `attach_artifact` (lien `explains`) |
+| `browser` | une surface (`surface_open`, adresse publique http/https seulement) |
+
+`near_id` pose une fenêtre à droite de son voisin (même taille, écart 24) ou y rattache un artefact ; `ui_focus`
+`attention` pose un signal (`attach_signal`, id dérivé de la cible : le redemander le ranime, n'en empile pas un second).
+
+**Un seul propriétaire de l'écran.** La connexion relit les rôles à chaque enregistrement puis toutes les 30 s au plus
+(`BRAINS_REFRESH_S`, entre deux long-polls) et publie l'état du rôle UI (valide 120 s). Tant que le rôle UI est `bound` :
+les outils d'écran de Jarvis qui écrivent (tous ceux à `ui_surface` sans effet `read`, création comprise) sont refusés
+`ui_delegated` ; le Tool Brain local (décideur Claude CLI, mode historique `off|shadow|active`, jamais sur le chemin du
+Brain) ne possède jamais l'écran (`ui_brain_bound`). Lecture des rôles en échec : journalisée
+(`core.brain.symphonia.brains.read_failed` / `read_invalid`), sans effet sur la connexion ; la publication vieillit puis
+ne vaut plus — l'écran revient à Jarvis (fail-safe). Core arrêté : la publication dit `shutdown`, non lié.
+
+Journal : `core.brain.symphonia.ui.done` (capacité, issue, ids), `ui.refused` (code), `ui.failed` (défaut),
+`brains.ui_role` (changement d'état du rôle). Tests : `tests/unit/test_maestro_ui_capabilities.py` (chaque capacité :
+chemin heureux, `observed` périmé, refus du propriétaire, indisponible ; descripteurs = fixture),
+`tests/unit/test_maestro_ui_ownership.py` (publication, refus `ui_delegated`, Tool Brain local effacé, lecture des rôles,
+vrai Core servant `ui_perceive` / `ui_present`).

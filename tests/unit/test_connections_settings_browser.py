@@ -38,7 +38,10 @@ OPEN = [
     click("#dockMore"), *open_settings(),
     wait("!!document.getElementById('voiceSection_conversation')"),
     click("#settingsCategories [data-category=connections]"),
-    wait("!!document.querySelector('#connection_openai')"),
+    # La catégorie s'ouvre sur sa première section, « Plugins MCP » (generic-mcp-plugin-runtime, Slice 06) : les
+    # cartes des fournisseurs sont dans l'onglet suivant.
+    click("#modalTabs [data-section=providers]"),
+    wait("!!document.querySelector('#connection_openai .conn-add>summary')"),
 ]
 #: Tout ce qui pourrait porter un secret dans la page : le HTML et la valeur de chaque champ.
 LEAK = """(()=>{const s=%s,html=document.documentElement.outerHTML,

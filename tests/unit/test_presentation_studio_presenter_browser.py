@@ -83,11 +83,19 @@ async def test_a_jarvis_run_the_speech_stack_cannot_take_is_a_visible_pause_and_
 async def test_a_locked_sequence_shows_its_progress_and_the_users_escape_leaves_it(tmp_path):
     async with Core(tmp_path) as core:
         url = await boot(core, tmp_path, lambda revision: locked_score(revision, duration_ms=30_000), role="user_presenter")
-        status, moved, _ = await core.stack.call("POST", f"{PLAYBACK_ROUTE}/next", json={})
-        assert status == 200 and moved["state"]["owner"] == "sequence"
+        # The sequence runs on Core's real clock: it starts once the page is ready (the `shot` marker), not before Chrome
+        # boots. Started earlier, a cold Chrome on a loaded host (over 20 s here) let it reach its second step first.
+        marker = tmp_path / "presenter-ready.png"
+
+        async def enter_sequence():
+            while not marker.exists():
+                await asyncio.sleep(0.05)
+            return await core.stack.call("POST", f"{PLAYBACK_ROUTE}/next", json={})
+
+        entered = asyncio.ensure_future(enter_sequence())
         try:
             result = await drive(url, [
-                {"wait": 600}, READY,
+                {"wait": 600}, READY, {"shot": str(marker)},
                 _until(f"{BAND}.querySelector('.jvx-presenter-seq') && !{BAND}.querySelector('.jvx-presenter-seq').hidden", 10000),
                 {"value": "first", "expr": f"{BAND}.querySelector('.jvx-presenter-seq span').textContent"},
                 {"value": "role", "expr": f"{BAND}.querySelector('.jvx-presenter-seqbar').getAttribute('role')"},
@@ -101,6 +109,8 @@ async def test_a_locked_sequence_shows_its_progress_and_the_users_escape_leaves_
             ])
         finally:
             await core.stack.center.scene_view.aclose()
+        status, moved, _ = await asyncio.wait_for(entered, 30)
+        assert status == 200 and moved["state"]["owner"] == "sequence"
         reads = result["reads"]
         assert "failed" not in reads, reads
         assert reads["first"].startswith("Séquence 1/2 · ") and "/ 30,0 s" in reads["first"] and reads["role"] == "progressbar"

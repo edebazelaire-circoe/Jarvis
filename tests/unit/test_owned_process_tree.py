@@ -44,7 +44,11 @@ class Kernel:
 def test_assignment_precedes_resume_and_termination_does_not_fabricate_empty_membership():
     api = Kernel()
     tree = OwnedProcessTree(api=api)
-    assert tree.creationflags == CREATE_SUSPENDED | CREATE_NO_WINDOW
+    # Windows : suspendu puis rattaché au Job avant reprise ; POSIX : `Popen` exige 0 (isolé par `start_new_session`).
+    if os.name == "nt":
+        assert tree.creationflags == CREATE_SUSPENDED | CREATE_NO_WINDOW and not tree.start_new_session
+    else:
+        assert tree.creationflags == 0 and tree.start_new_session
     tree.attach_and_resume(456)
     assert api.calls == ["create", ("assign", 123, 456), ("resume", 456)]
     tree.terminate()

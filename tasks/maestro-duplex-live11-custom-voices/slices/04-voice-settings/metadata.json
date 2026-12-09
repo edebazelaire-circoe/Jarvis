@@ -1,0 +1,8 @@
+{
+  "slice_id": "04-voice-settings",
+  "depends_on": [
+    "03-prompt-voice-profiles"
+  ],
+  "task_type": null,
+  "task_type_note": "Workspace Task Type not verified; resolve before dispatch."
+}

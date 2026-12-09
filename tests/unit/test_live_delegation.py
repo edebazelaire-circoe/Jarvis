@@ -51,7 +51,7 @@ class Session:
 
 
 async def ready(frontend):
-    await frontend.start(VoiceFrontendConfig(DuplexVoiceConfig(VoiceModelRef("openai", "gpt-live-1"))),
+    await frontend.start(VoiceFrontendConfig(DuplexVoiceConfig(VoiceModelRef("openai", "gpt-live-1.1"))),
                          operation=VoiceOperation("start", VoiceCorrelation("live-session")))
 
 

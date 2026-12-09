@@ -268,9 +268,16 @@ class VirtualExecutor:
 
     @staticmethod
     def utterance(tag: str) -> str:
-        """A bounded synthetic sentence standing for an opaque tag (a tag carries no words)."""
+        """A bounded synthetic sentence standing for an opaque tag (a tag carries no words).
+
+        Never shorter than three words: a segment of one or two words is judged by the
+        phantom-sentence filter on a local voice measure (`turn_filters.short_turn_reason`,
+        docs/voice-lifecycle.md "Phantom sentences"), which the virtual profile cannot
+        supply (no acoustics). A tag's word count means nothing, so its stand-in must not
+        fall under that rule by accident: "hello" would read as a two-word phantom.
+        """
         words = str(tag).replace("_", " ").replace("-", " ").strip() or "contenu"
-        return f"scenario {words}"[:240]
+        return f"scenario turn {words}"[:240]
 
     def _live_handle(self) -> BrainTurnHandle | None:
         for handle in reversed(self.handles):

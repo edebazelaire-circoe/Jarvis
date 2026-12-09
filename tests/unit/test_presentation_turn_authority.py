@@ -701,7 +701,7 @@ async def test_duplex_architecture_refuses_presentation_visibly_once() -> None:
     assert runtime.continuous, "Duplex est continu : la seule raison du refus est sa sortie autonome"
     task = asyncio.create_task(runtime.run())
     try:
-        await until(lambda: core.listening == 1 and core.snapshot_reads == 1)
+        await until(lambda: core.follower_listening == 1 and core.snapshot_reads == 1)
         core.publish(mode_changed("presentation", 1))
         await until(lambda: coordinator.entry_failures == 1)
         core.publish(mode_changed("presentation", 1))

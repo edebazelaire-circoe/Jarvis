@@ -1,0 +1,349 @@
+"""Pont Voice / Speech : ce que Voice fait d'une publication de Speech (tâche maestro-brains-v1, Slice 03).
+
+Contrat : Symphonia `docs/concepts/maestro-brains.md` § 5.2 (sémantique client) et § 5.4 (observations) ; face client :
+`docs/maestro-brains.md` § Pont Voice / Speech. Domaine pur : aucune E/S ; l'horloge est passée en argument.
+
+Une publication de Speech (`SpeechAnnouncement`) n'est PAS un texte à lire. Trois voies, jamais une autre :
+
+- `silent_context` → **contexte discret** (`thinking` de GPT-Live ; message de contexte sans réponse sur Realtime) :
+  Voice le sait, ne le dit pas de lui-même. Il entre aussi au **briefing permanent** (`PublicationInbox.standing`),
+  que chaque nouvelle séance vocale reçoit au démarrage : une séance qui se rouvre ne repart pas à vide (D007) ;
+- `speak` → **à communiquer maintenant**, avec les mots de Voice : une parole `result` du cerveau (même ordonnanceur,
+  même garde quand la personne parle, même coupure), que GPT-Live reformule (`live_commentary`) ;
+- `speak` + `verbatim` → **mot pour mot** : le `content` exact, seulement là.
+
+`supersedes` retire les candidats nommés encore en attente et hérite de leur emplacement de parole (`slot`) : une
+correction remplace dans la file de Voice la parole pas encore commencée qu'elle corrige. Une publication échue
+(`expires_at` passé) n'est jamais remise. Une remise à l'identique (même candidat, même voie, même contenu) n'est pas
+redite. Rien ici ne parle au PA : une publication n'est jamais un tour.
+"""
+
+from __future__ import annotations
+
+from collections import OrderedDict
+from dataclasses import dataclass
+from datetime import datetime
+from enum import StrEnum
+import hashlib
+import re
+
+from jarvis.domain.maestro_brains import SpeechAnnouncement, SpeechPublication
+
+#: Message Core → Voice d'un contexte discret (`brain.*` : l'ordonnanceur de Voice le reçoit déjà, § 5.2 SPEC).
+BRAIN_CONTEXT_REQUESTED = "brain.context.requested"
+#: Clé optionnelle d'une notice de `next_notices` qui la route vers le contexte discret au lieu de la parole.
+NOTICE_CHANNEL_KEY = "channel"
+NOTICE_CHANNEL_QUIET = "quiet_context"
+#: Clé du contexte de conversation (`GET /v1/conversations/<id>/context`) qui porte le briefing permanent.
+CONTEXT_BRIEFING_KEY = "speech_briefing"
+#: Borne du briefing permanent remis à une séance neuve (même borne que le contexte de bascule, `conversation_context`).
+MAX_BRIEFING_CHARS = 4000
+#: Borne d'un contexte discret envoyé en une fois (Voice le découpe ensuite en appends de 450 octets).
+MAX_CONTEXT_CHARS = 4000
+
+_WORK_PREFIX = "speech_publication:"
+_ANNOUNCEMENT_ID = re.compile(r"mann_[0-9a-f]{32}")
+
+
+class Delivery(StrEnum):
+    """La voie d'une publication côté Voice."""
+
+    QUIET = "quiet"
+    SPEAK = "speak"
+    VERBATIM = "verbatim"
+
+    @classmethod
+    def of(cls, publication: SpeechPublication) -> Delivery:
+        if publication.mode == "silent_context":
+            return cls.QUIET
+        return cls.VERBATIM if publication.verbatim else cls.SPEAK
+
+
+def publication_work_id(delivery: Delivery, announcement_id: str) -> str:
+    """Le `work_id` d'une parole qui porte une publication : il traverse Core et Voice sans être réécrit
+    (`SpeechRequest.work_id` → `VoiceCorrelation.backend_work_id`), ce qui relie l'observation de la voix à
+    l'annonce, et dit à GPT-Live s'il doit reformuler ou dire mot pour mot."""
+
+    if delivery is Delivery.QUIET or not _ANNOUNCEMENT_ID.fullmatch(announcement_id):
+        raise ValueError("a spoken publication work id needs speak/verbatim and an announcement id")
+    return f"{_WORK_PREFIX}{delivery.value}:{announcement_id}"
+
+
+def parse_publication_work_id(work_id: object) -> tuple[Delivery, str] | None:
+    """`(voie, announcement_id)` d'un `work_id` de publication ; `None` pour tout autre travail."""
+
+    if not isinstance(work_id, str) or not work_id.startswith(_WORK_PREFIX):
+        return None
+    delivery, _, announcement_id = work_id[len(_WORK_PREFIX):].partition(":")
+    if delivery not in (Delivery.SPEAK.value, Delivery.VERBATIM.value) or not _ANNOUNCEMENT_ID.fullmatch(announcement_id):
+        return None
+    return Delivery(delivery), announcement_id
+
+
+# ---------------------------------------------------------------------- rendu (jamais un script, sauf verbatim)
+
+#: En-tête d'un contexte discret : ce n'est ni une consigne de parler, ni les mots de la personne (sur Realtime, le
+#: contexte est un message `user` sans réponse ; l'en-tête le dit au modèle).
+QUIET_HEADER = ("Briefing de Speech (contexte discret : à savoir, pas à dire de toi-même ; "
+                "ce ne sont pas les mots de la personne)")
+#: Entête d'un briefing permanent remis à une séance neuve.
+STANDING_HEADER = ("Briefing de Speech au début de cette séance (à savoir, pas à dire de toi-même ; "
+                   "ce ne sont pas les mots de la personne)")
+#: Cadre d'une parole `speak` sur GPT-Live : le fond est fixé, la formulation lui appartient (D003).
+LIVE_SPEAK_FRAME = ("Speech : point à communiquer maintenant à la personne, avec tes propres mots, brièvement "
+                    "(ce n'est pas un texte à lire) : ")
+#: Cadre d'une parole `verbatim` sur GPT-Live : le seul cas où le texte est imposé.
+LIVE_VERBATIM_FRAME = "Speech : à dire mot pour mot, sans rien changer ni ajouter : "
+
+
+def _sentence(text: str) -> str:
+    text = " ".join(text.split())
+    return text if text[-1:] in ".!?…" else text + "."
+
+
+def briefing_line(publication: SpeechPublication, *, corrects: tuple[str, ...] = ()) -> str:
+    """Une ligne de briefing : le sujet, les faits, et ce que Voice doit en savoir (déjà connu, corrige…)."""
+
+    marks = []
+    if publication.already_known_by_user is True:
+        marks.append("la personne le sait déjà")
+    if publication.open_loop:
+        marks.append("question encore ouverte")
+    if publication.freshness == "stale":
+        marks.append("possiblement dépassé")
+    if corrects:
+        marks.append("corrige et remplace : " + " ; ".join(f"« {subject} »" for subject in corrects))
+    suffix = f" ({' ; '.join(marks)})" if marks else ""
+    return f"{publication.subject} : {' '.join(_sentence(fact) for fact in publication.facts)}{suffix}"
+
+
+def quiet_context_text(lines: list[str], *, header: str = QUIET_HEADER, limit: int = MAX_CONTEXT_CHARS) -> str | None:
+    """UN texte de contexte discret : l'en-tête puis une ligne par publication, dans l'ordre, tant que `limit` tient
+    (le briefing permanent ; ce qui déborde n'y entre pas). `None` sans aucune ligne."""
+
+    out = header
+    for line in lines:
+        candidate = f"{out}\n- {line}"
+        if len(candidate) > limit:
+            break
+        out = candidate
+    return out if out != header else None
+
+
+def quiet_context_texts(items: list[tuple[str, str]], *, limit: int = MAX_CONTEXT_CHARS) -> list[tuple[str, list[str]]]:
+    """Les contextes discrets d'un lot `(clé, ligne)` : chaque texte ≤ `limit`, aucune ligne perdue ; rend
+    `(texte, clés)` par texte. Une ligne seule plus longue que `limit` (12 faits de 500 caractères) est coupée à la
+    borne : c'est du contexte pour le modèle, jamais lu à voix haute."""
+
+    room = limit - len(QUIET_HEADER) - 3
+    texts: list[tuple[str, list[str]]] = []
+    lines: list[str] = []
+    keys: list[str] = []
+    size = 0
+    for key, line in items:
+        line = line[:room]
+        if lines and size + len(line) + 3 > room:
+            texts.append((QUIET_HEADER + "".join(f"\n- {item}" for item in lines), keys))
+            lines, keys, size = [], [], 0
+        lines.append(line)
+        keys.append(key)
+        size += len(line) + 3
+    if lines:
+        texts.append((QUIET_HEADER + "".join(f"\n- {item}" for item in lines), keys))
+    return texts
+
+
+def spoken_text(publication: SpeechPublication, content: str) -> str:
+    """Le texte d'une parole : le `content` exact pour un verbatim ; sinon les faits, en phrases.
+
+    Ce texte part par `brain.speech.requested` : sur GPT-Live, il est encadré par `live_commentary` et reformulé ; sur
+    Realtime (`continuous_brain`), il est dit tel quel — d'où des phrases, pas la puce `subject` + `- fact`."""
+
+    if publication.verbatim:
+        return content
+    return " ".join(_sentence(fact) for fact in publication.facts)
+
+
+def live_commentary(work_id: object, text: str) -> str:
+    """Le commentary GPT-Live d'une parole : encadré si c'est une publication de Speech, inchangé sinon."""
+
+    parsed = parse_publication_work_id(work_id)
+    if parsed is None:
+        return text
+    return (LIVE_VERBATIM_FRAME if parsed[0] is Delivery.VERBATIM else LIVE_SPEAK_FRAME) + text
+
+
+# ---------------------------------------------------------------------- la boîte de réception des publications
+
+
+@dataclass(frozen=True, slots=True)
+class BridgeItem:
+    """Une publication prête à remettre à Voice."""
+
+    announcement_id: str
+    candidate_id: str
+    delivery: Delivery
+    text: str
+    slot: str
+    expires_at: datetime | None
+
+    @property
+    def work_id(self) -> str | None:
+        return None if self.delivery is Delivery.QUIET else publication_work_id(self.delivery, self.announcement_id)
+
+    def ttl_s(self, now: datetime) -> float | None:
+        if self.expires_at is None:
+            return None
+        return (self.expires_at - now).total_seconds()
+
+
+@dataclass(frozen=True, slots=True)
+class Receipt:
+    """Ce que la boîte a fait d'une publication reçue (pour le journal : jamais le texte)."""
+
+    outcome: str  # queued | revised | expired | duplicate | already_spoken
+    announcement_id: str
+    candidate_id: str
+    delivery: Delivery
+    withdrawn: tuple[str, ...] = ()  # candidats en attente retirés par `supersedes`
+
+
+@dataclass(slots=True)
+class _Standing:
+    line: str
+    expires_at: datetime | None
+
+
+def _instant(value: str | None) -> datetime | None:
+    if value is None:
+        return None
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def _fingerprint(delivery: Delivery, content: str) -> str:
+    return hashlib.sha256(f"{delivery.value}\0{content}".encode("utf-8")).hexdigest()[:32]
+
+
+class PublicationInbox:
+    """État de Voice vis-à-vis de Speech, pour UNE connexion de Core : file d'attente, briefing permanent, mémoire
+    bornée de ce qui a été remis (pour relier les observations aux publications).
+
+    Pas un second registre de Speech : la vérité reste dans la Speech Projection de Symphonia ; ceci ne retient que ce
+    que Voice doit savoir maintenant, et oublie au-delà des bornes."""
+
+    MAX_PENDING = 64
+    MAX_STANDING = 24
+    MAX_MEMORY = 256
+
+    def __init__(self) -> None:
+        self._pending: OrderedDict[str, BridgeItem] = OrderedDict()  # candidate_id -> item
+        self._standing: OrderedDict[str, _Standing] = OrderedDict()  # candidate_id -> ligne
+        self._announcements: OrderedDict[str, str] = OrderedDict()  # announcement_id -> candidate_id
+        self._fingerprints: OrderedDict[str, str] = OrderedDict()  # candidate_id -> dernière empreinte remise
+        self._slots: OrderedDict[str, str] = OrderedDict()  # candidate_id -> emplacement de parole
+        self._subjects: OrderedDict[str, str] = OrderedDict()  # candidate_id -> sujet
+        self._spoken: OrderedDict[str, None] = OrderedDict()  # empreintes confirmées dites par Voice
+
+    # -- réception ------------------------------------------------------------------------------------
+
+    def receive(self, announcement: SpeechAnnouncement, now: datetime) -> Receipt:
+        publication = announcement.publication
+        cid, aid = publication.candidate_id, announcement.announcement_id
+        delivery = Delivery.of(publication)
+        expires_at = _instant(publication.expires_at)
+        withdrawn: list[str] = []
+        corrects: list[str] = []
+        slot = self._slots.get(cid, f"speech:{cid}")
+        inherited = False
+        for old in publication.supersedes:
+            if self._pending.pop(old, None) is not None:
+                withdrawn.append(old)
+            self._standing.pop(old, None)
+            if old in self._subjects:
+                corrects.append(self._subjects[old])
+            # La correction occupe l'emplacement de parole de ce qu'elle corrige : l'ordonnanceur de Voice remplace
+            # alors la parole pas encore commencée (règle `supersedes_key`, existante, non dupliquée).
+            if not inherited and old in self._slots:
+                slot, inherited = self._slots[old], True
+        self._remember(self._subjects, cid, publication.subject)
+        self._remember(self._slots, cid, slot)
+        self._remember(self._announcements, aid, cid)
+        if expires_at is not None and expires_at <= now:
+            return Receipt("expired", aid, cid, delivery, tuple(withdrawn))
+        line = briefing_line(publication, corrects=tuple(corrects))
+        standing = line if delivery is Delivery.QUIET else f"{line} (Speech a demandé de l'annoncer à la personne)"
+        self._remember(self._standing, cid, _Standing(standing, expires_at))
+        while len(self._standing) > self.MAX_STANDING:
+            self._standing.popitem(last=False)
+        digest = _fingerprint(delivery, announcement.content)
+        if self._fingerprints.get(cid) == digest:
+            outcome = "already_spoken" if digest in self._spoken else "duplicate"
+            return Receipt(outcome, aid, cid, delivery, tuple(withdrawn))
+        self._remember(self._fingerprints, cid, digest)
+        text = line if delivery is Delivery.QUIET else spoken_text(publication, announcement.content)
+        revised = self._pending.pop(cid, None) is not None
+        self._pending[cid] = BridgeItem(aid, cid, delivery, text, slot, expires_at)
+        while len(self._pending) > self.MAX_PENDING:
+            self._pending.popitem(last=False)
+        return Receipt("revised" if revised else "queued", aid, cid, delivery, tuple(withdrawn))
+
+    def _remember(self, table: OrderedDict, key: str, value: object) -> None:
+        table.pop(key, None)
+        table[key] = value
+        while len(table) > self.MAX_MEMORY:
+            table.popitem(last=False)
+
+    # -- remise ---------------------------------------------------------------------------------------
+
+    @property
+    def has_pending(self) -> bool:
+        return bool(self._pending)
+
+    def first_pending_announcement(self) -> str | None:
+        return next(iter(self._pending.values())).announcement_id if self._pending else None
+
+    def take(self, now: datetime, *, include_spoken: bool) -> tuple[list[BridgeItem], list[BridgeItem]]:
+        """Retirer ce qui est prêt à remettre : `(prêts, échus)`, dans l'ordre d'arrivée.
+
+        Les contextes discrets passent toujours ; les paroles seulement avec `include_spoken` (le backend les retient
+        tant qu'un tour de la personne est en vol chez le PA, comme une annonce historique). Une publication échue
+        entre sa réception et sa remise sort dans `échus`, jamais dans `prêts`."""
+
+        ready: list[BridgeItem] = []
+        expired: list[BridgeItem] = []
+        for cid, item in list(self._pending.items()):
+            if item.delivery is not Delivery.QUIET and not include_spoken:
+                continue
+            del self._pending[cid]
+            (expired if item.expires_at is not None and item.expires_at <= now else ready).append(item)
+        return ready, expired
+
+    def standing(self, now: datetime) -> str | None:
+        """Le briefing permanent, pour une séance vocale neuve : ce qui vaut encore, les plus récents gardés."""
+
+        for cid, entry in list(self._standing.items()):
+            if entry.expires_at is not None and entry.expires_at <= now:
+                del self._standing[cid]
+        lines = [entry.line for entry in reversed(self._standing.values())]  # les plus récents d'abord
+        return quiet_context_text(lines, header=STANDING_HEADER, limit=MAX_BRIEFING_CHARS)
+
+    # -- observations ---------------------------------------------------------------------------------
+
+    def candidate_of(self, announcement_id: str) -> str | None:
+        return self._announcements.get(announcement_id)
+
+    def note_confirmed_spoken(self, candidate_id: str) -> None:
+        """Voice a confirmé (transcription du fournisseur, non coupée) avoir dit la version remise de ce candidat : une
+        remise identique ne sera pas redite (`already_spoken`)."""
+
+        digest = self._fingerprints.get(candidate_id)
+        if digest is not None:
+            self._remember(self._spoken, digest, None)
+
+
+__all__ = [
+    "BRAIN_CONTEXT_REQUESTED", "CONTEXT_BRIEFING_KEY", "LIVE_SPEAK_FRAME", "LIVE_VERBATIM_FRAME", "MAX_BRIEFING_CHARS",
+    "NOTICE_CHANNEL_KEY", "NOTICE_CHANNEL_QUIET", "QUIET_HEADER", "STANDING_HEADER", "BridgeItem", "Delivery",
+    "PublicationInbox", "Receipt", "briefing_line", "live_commentary", "parse_publication_work_id",
+    "publication_work_id", "quiet_context_text", "quiet_context_texts", "spoken_text",
+]

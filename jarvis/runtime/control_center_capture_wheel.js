@@ -273,6 +273,8 @@
 ${H}{font:12px/1.2 ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--text,#d8edf7)}
 ${H} [hidden]{display:none!important}
 ${H} .ri-chips{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}
+/* L'hôte laisse passer le pointeur (page, #recIndicators) : seules les puces et la note le prennent. */
+${H} .ri-chip,${H} .ri-note{pointer-events:auto}
 ${H} .ri-chip{--ri-ink:var(--sem-alert,#ff9f43);position:relative;display:inline-flex;align-items:center;gap:7px;
   height:34px;margin:0;padding:0 10px 0 9px;border:1px solid color-mix(in srgb,var(--ri-ink) 55%,transparent);
   border-radius:var(--shell-radius,12px);background:var(--shell-glass-strong,rgba(4,10,15,.8));

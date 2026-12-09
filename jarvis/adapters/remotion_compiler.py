@@ -347,7 +347,9 @@ class RemotionCompiler:
         try:
             if _is_link(os.lstat(final)):
                 # A link or junction planted at `compiled/<key>`: remove the LINK itself (never its target), then publish.
-                (os.rmdir if final.is_dir() else os.unlink)(final)
+                # Windows: a junction or directory symlink goes with `rmdir`; POSIX: any symlink goes with `unlink`
+                # (`is_dir()` follows the link, and `rmdir` on a symlink is ENOTDIR there).
+                (os.rmdir if os.name == "nt" and final.is_dir() else os.unlink)(final)
                 self._emit("remotion.compile.cache_link_removed", "Lien retiré du cache de compilation", level="warning",
                            cache_key=final.name)
                 os.rename(out, final)

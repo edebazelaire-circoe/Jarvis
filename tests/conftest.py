@@ -3,9 +3,11 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass, field
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 from typing import Any
 
 import pytest
@@ -85,6 +87,60 @@ def testlab_stays_in_its_temporary_root(request):
     assert not inside_repo, (f"{request.node.nodeid} a composé un Test Lab dans le dépôt "
                              f"({inside_repo[0]}) au lieu d'un tmp_path")
     assert not appeared, f"{request.node.nodeid} a créé {TESTLAB_REAL_ROOT} (supprimé)"
+
+
+#: Fonts the Control Center is designed with on Windows (`ui-monospace,SFMono-Regular,Consolas,monospace` and
+#: `"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif`), and the installed Linux family whose advances
+#: come closest to each when the Windows one is absent (docs/release.md › Browser tests on a host without the
+#: Windows fonts). Consolas advances 0.550 em; Ubuntu Mono 0.56 vs DejaVu Sans Mono 0.602. Liberation Sans
+#: carries Arial's metrics, close to Segoe UI; DejaVu Sans, the default, is far wider.
+_WINDOWS_FONT_STAND_INS = (("Consolas", ("monospace",), "Ubuntu Mono"),
+                           ("Segoe UI", ("sans-serif", "sans", "system-ui"), "Liberation Sans"))
+
+
+def _fc_family(pattern: str) -> str:
+    try:
+        return subprocess.run(["fc-match", "-f", "%{family}", pattern], capture_output=True, text=True,
+                              timeout=10, check=False).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+@pytest.fixture(scope="session", autouse=True)
+def headless_chrome_measures_text_with_windows_like_fonts(tmp_path_factory):
+    """Browser layout tests measure with the metrics the page is designed for, on a Linux host too.
+
+    The browser tests (`tests/unit/_*_browser.mjs`, Chrome without a head) assert that a hint fits on one line, a
+    description is not cut, two chips share a row at 200 % zoom... with the page's fonts. Without Consolas and
+    Segoe UI, Linux Chrome falls back to DejaVu Sans Mono / DejaVu Sans, 9 to 15 % wider: the same page then wraps
+    and clips where Windows does not, and those tests are red for the host, not for the code. Here, only on a
+    fontconfig host lacking the Windows family, and only when the stand-in is installed, the generic families the
+    page falls back to are aliased to the closest installed metrics through a session `FONTCONFIG_FILE` (inherited
+    by node and Chrome). Nothing changes on Windows, on macOS (no fontconfig in Chrome) or when `FONTCONFIG_FILE`
+    is already set.
+    """
+
+    if sys.platform != "linux" or os.environ.get("FONTCONFIG_FILE") or shutil.which("fc-match") is None:
+        yield
+        return
+    aliases = []
+    for windows, generics, stand_in in _WINDOWS_FONT_STAND_INS:
+        if windows in _fc_family(windows) or stand_in not in _fc_family(stand_in):
+            continue
+        aliases += [f'  <alias binding="strong"><family>{generic}</family><prefer><family>{stand_in}</family></prefer>'
+                    f'</alias>' for generic in generics]
+    if not aliases:
+        yield
+        return
+    conf = tmp_path_factory.mktemp("fontconfig") / "fonts.conf"
+    conf.write_text('<?xml version="1.0"?>\n<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">\n<fontconfig>\n'
+                    '  <include ignore_missing="yes">/etc/fonts/fonts.conf</include>\n' + "\n".join(aliases)
+                    + "\n</fontconfig>\n", encoding="utf-8")
+    os.environ["FONTCONFIG_FILE"] = str(conf)
+    try:
+        yield
+    finally:
+        os.environ.pop("FONTCONFIG_FILE", None)
 
 
 def _under(path: Path, parent: Path) -> bool:

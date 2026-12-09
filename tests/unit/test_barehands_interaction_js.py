@@ -2335,12 +2335,13 @@ def test_the_practice_frame_is_moved_by_one_zone_through_the_real_engine(tmp_pat
     )
     # 30 px par image sur quatre images, à 6 px/unité : 120 px => 20 unités en x,
     # 48 px => 8 en y. La conversion est celle de `manipulateBox`, pas la nôtre.
-    # Le compte dit le **rebasage** (decision 19) : le plan s'ouvre a l'image qui
-    # l'arme et prend *cette* paume pour ancre, donc la course utile va de la 1re
-    # a la 4e image - trois pas, pas quatre. 30 px x 3 = 90 px, a 6 px/unite =
-    # 15 unites en x ; 12 px x 3 = 36 px = 6 en y. Un cadre parti de 20 et 8
-    # signalerait que l'image d'armement a ete comptee deux fois.
-    assert edge["commit"][3:] == [-32 + 15, -20 + 6, 64, 40]
+    # Le compte dit le **premier ancrage à la descente** (`downPalm`,
+    # docs/barehands-contracts.md : « le seuil dit *si* la main glisse, jamais
+    # *de combien* ») : le plan qui s'ouvre sur l'image même de l'armement rend
+    # au cadre la course faite depuis la descente, les quatre pas. Trois pas
+    # (15 et 6) signaleraient le retour de l'ancrage sur la paume d'armement,
+    # qui laissait le curseur devancer le cadre pendant tout le geste.
+    assert edge["commit"][3:] == [-32 + 20, -20 + 8, 64, 40]
     assert edge["painted"] > 0, "ce que le moteur calcule est ce qui est dessiné"
     # Un coin déplace aussi le cadre entier : une zone est une poignée de cadre.
     assert result["corner"]["commit"][0] == "move"
@@ -2362,7 +2363,12 @@ def test_the_practice_frame_resizes_only_on_two_distinct_compatible_zones(tmp_pa
 
     - deux bords **opposés** : le cadre grandit, et 6B se solde ;
     - la **même zone** deux fois (`same_zone_rejected`) : rien ;
-    - deux **corps** (`both_captures_are_body`, décision 8) : rien ;
+    - deux **corps** qui vont dans le même sens : depuis le 25/09/2026 deux
+      mains attrapent une fenêtre par ses coins (voir
+      `test_two_hands_in_a_window_grab_it_by_their_own_corners`), et le cadre
+      d'entraînement, vrai cadre du vrai moteur (décision 30), en hérite ; elles
+      le **translatent** sans changer sa taille, donc 6B (qui exige `sized`) ne
+      se solde pas ;
     - et une seule main sur une zone : c'est un `move`, donc pas un
       redimensionnement — la sous-étape ne peut pas se solder par erreur en
       déplaçant la fenêtre à une main.
@@ -2418,11 +2424,12 @@ def test_the_practice_frame_resizes_only_on_two_distinct_compatible_zones(tmp_pa
     opposite = result["opposite"]
     assert opposite["commit"][0] == "resize"
     assert opposite["commit"][2] is True, "6B constate un redimensionnement"
-    # Trois pas utiles apres le rebasage d'armement : 60 px x 3 = 180 px, soit
-    # 30 unites par bord. Le cadre passe de 64 a 124 de large et son bord gauche
-    # recule de 30. La hauteur ne bouge pas d'une unite : deux bords de l'axe x
-    # ne touchent pas y, et c'est `combineCaptures` qui l'a decide, pas ce test.
-    assert opposite["commit"][3:] == [-62, -20, 124, 40]
+    # Premier ancrage à la descente (`downPalm`) : les quatre pas comptent,
+    # 60 px x 4 = 240 px, soit 40 unités par bord. Le cadre passe de 64 à 144 de
+    # large et son bord gauche recule de 40. La hauteur ne bouge pas d'une unité :
+    # deux bords de l'axe x ne touchent pas y, et c'est `combineCaptures` qui l'a
+    # décidé, pas ce test.
+    assert opposite["commit"][3:] == [-72, -20, 144, 40]
 
     # **La même zone deux fois ne se redimensionne pas** (décision 15), et le
     # refus se dit : sans lui, deux mains sur le même bord auraient été un
@@ -2431,9 +2438,12 @@ def test_the_practice_frame_resizes_only_on_two_distinct_compatible_zones(tmp_pa
     assert "same_zone_rejected" in result["sameZone"]["refusals"]
     assert result["sameZone"]["box"] == [-32, -20, 64, 40]
 
-    # **Deux corps ne sont pas une poignée de cadre** (décision 8).
-    assert result["bothBodies"]["commit"] is None
-    assert result["bothBodies"]["box"] == [-32, -20, 64, 40]
+    # **Deux corps attrapent la fenêtre** (25/09/2026) : le plan est un
+    # `resize` par deux coins opposés, mais deux mains qui vont dans le même
+    # sens la déplacent entière (240 px = 40 unités) sans changer sa taille.
+    # `pumpPractice` exige `sized` pour 6B : ce geste ne la solde pas.
+    assert result["bothBodies"]["commit"] == ["resize", True, False, -32 + 40, -20, 64, 40]
+    assert result["bothBodies"]["refusals"] == []
 
     # **Une seule main déplace, elle ne redimensionne jamais** (décision 11) :
     # 6B ne peut donc pas se solder en traînant la fenêtre d'une main.

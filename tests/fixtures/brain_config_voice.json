@@ -7,7 +7,7 @@
   },
   "connections": {
     "edit_on": "graph",
-    "graph_revision": "t-2dad261d3cf2ae34",
+    "graph_revision": "t-a2206cfd781364b0",
     "incoming": [
       {
         "applies": "voice_restart",
@@ -100,6 +100,16 @@
         {
           "agent_id": null,
           "available": true,
+          "label": "openai · gpt-live-1.1",
+          "provider_id": "openai",
+          "reason": "",
+          "reason_code": "",
+          "state": "usable",
+          "value": "gpt-live-1.1"
+        },
+        {
+          "agent_id": null,
+          "available": true,
           "label": "openai · gpt-live-1",
           "provider_id": "openai",
           "reason": "",
@@ -122,7 +132,7 @@
       "owner": "voice_architecture.config.conversation_model",
       "provider": "openai",
       "reason": "Le fournisseur suit l'architecture vocale ; changer de modèle relance la voix.",
-      "value": "gpt-live-1"
+      "value": "gpt-live-1.1"
     }
   },
   "label": "Voice Brain",
@@ -132,7 +142,7 @@
     "subagent_models": "Le modèle de chaque rôle de sous-agent se règle dans l'onglet Sous-agents."
   },
   "process": "voice",
-  "revision": "c-cc27667f7ab392d5",
+  "revision": "c-caad814a43e1cda5",
   "schema_version": 1,
   "state": {
     "reason": "Voice ne tourne pas (aucun battement récent).",

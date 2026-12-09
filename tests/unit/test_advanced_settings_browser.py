@@ -282,7 +282,12 @@ LAYOUT = """(async()=>{const pause=ms=>new Promise(r=>setTimeout(r,ms)),out={};
   for(const [id] of %s){selectTab(id);await pause(id==='diagnostics'?1500:500);
     document.querySelectorAll('#modalContent details').forEach(d=>{d.open=true});await pause(150);
     const body=document.getElementById('modalContent'),main=document.getElementById('settingsMain'),list=document.getElementById('modalTabs');
-    const wide=[...body.querySelectorAll('*')].filter(e=>e.getBoundingClientRect().right>body.getBoundingClientRect().right+1)
+    const edge=body.getBoundingClientRect().right+1;
+    /* Inside a region that scrolls sideways by design (the model catalogue's `.catalog-table-wrap`, `overflow:auto`,
+       focusable) a wide table is reached by scrolling, not cut; the region itself must still fit. */
+    const scrolled=e=>{for(let p=e.parentElement;p&&p!==body;p=p.parentElement){const o=getComputedStyle(p).overflowX;
+      if((o==='auto'||o==='scroll')&&p.getBoundingClientRect().right<=edge)return true}return false};
+    const wide=[...body.querySelectorAll('*')].filter(e=>e.getBoundingClientRect().right>edge&&!scrolled(e))
       .slice(0,3).map(e=>e.tagName+'.'+e.className);
     out[id]={page:document.documentElement.scrollWidth-innerWidth,content:body.scrollWidth-body.clientWidth,
       main:main.scrollWidth-main.clientWidth,list:list.scrollWidth-list.clientWidth,wide}}

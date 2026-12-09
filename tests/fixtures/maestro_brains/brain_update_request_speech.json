@@ -1,0 +1,17 @@
+{
+  "agent_id": "speech_brain",
+  "enabled": true,
+  "subscriptions": [
+    {
+      "descriptor_key": "google_calendar.event.updated.v1",
+      "filters": {}
+    },
+    {
+      "descriptor_key": "delegated_mission.reported.v1",
+      "filters": {}
+    }
+  ],
+  "settings": {
+    "briefing_language": "fr"
+  }
+}

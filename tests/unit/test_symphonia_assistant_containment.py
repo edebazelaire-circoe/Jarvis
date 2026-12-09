@@ -3,8 +3,11 @@
 Chaque chemin qui ferait répondre un modèle local est fermé, et chaque fermeture est prouvée ici :
 
 - ligne de commande → résolveur unique → environnement du processus (et refus explicite, sortie 2) ;
-- Voix : composition forcée en compatibilité `continuous_brain`, sans délégation, quel que soit le choix enregistré
-  (legacy, Simple, Front Brain, Duplex) ou `JARVIS_VOICE_ARCH` ; aucune bascule fantôme ; Gemini Live refusée ;
+- Voix (D04 révisée, décisions Humain D01/D02/Q2 du 2026-12-08) : composition Duplex GPT-Live 1.1 délégant au PA
+  (orchestration cerveau, délégation client) par défaut, `continuous_brain` sur choix explicite
+  (`assistant_voice_composition`), jamais Simple ni Front Brain ni la voie spéculative, toujours sans délégation Back
+  Brain, quel que soit le choix enregistré ou `JARVIS_VOICE_ARCH` ; aucune bascule fantôme ; Gemini Live refusée ;
+  le réglage du mode assistant écrit et validé par `POST /api/settings` ;
 - Control Center : `/api/agent/ask|send|start|restart|console/open|bindings/activate` refusées
   (`409 assistant_mode_local_brain_refused`) ; changement du CLI du cerveau ou de l'architecture vocale refusé
   (`409 assistant_mode_setting_locked`), tout autre réglage enregistré comme avant ;
@@ -31,8 +34,11 @@ from jarvis.domain.symphonia_assistant import (
 from jarvis.runtime import assistant_containment as C
 from jarvis.runtime.assistant_status import LOCAL_BLOCK, AssistantStatusView, assistant_block_from_health
 from jarvis.runtime.control_center import SETTINGS_ERROR_CODE_HEADER, ControlCenter
+from jarvis.domain.live_prompt import LIVE_PROMPT_ID, MAESTRO_LIVE_PROMPT_ID
+from jarvis.domain.voice_architecture import DuplexVoiceConfig, VoiceConfigError
 from jarvis.runtime.voice_composition import resolve_voice_composition
 from jarvis.runtime.voice_switch import plan_voice_switch
+from jarvis.v2_config import DEFAULT_LIVE_MODEL
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "symphonia_assistant"
 ORIGIN = "http://127.0.0.1:8000"
@@ -129,40 +135,94 @@ def test_a_refused_mode_is_explicit_and_exits_2(clean_env, capsys, argv, code):
 # ====================================================================== § 3 : voix
 
 
-@pytest.mark.parametrize("settings", [{"voice_arch": "legacy"}, {}, SIMPLE, FRONT, DUPLEX,
-                                      {**DUPLEX, "voice_arch": "legacy", "voice_surface": {"back_brain_delegation": True}}])
-def test_assistant_mode_forces_continuous_brain_without_delegation(settings):
+STORED_CHOICES = [{"voice_arch": "legacy"}, {}, SIMPLE, FRONT, DUPLEX,
+                  {**DUPLEX, "voice_arch": "legacy", "voice_surface": {"back_brain_delegation": True}},
+                  _selection({"architecture": "duplex", "brain_orchestration": False,
+                              "conversation_model": {"provider_id": "openai", "model_id": "gpt-live-1"}})]
+ROLLBACK = {C.ASSISTANT_VOICE_COMPOSITION_SETTING: "continuous_brain"}
+
+
+@pytest.mark.parametrize("settings", STORED_CHOICES)
+def test_assistant_mode_composes_duplex_live_1_1_delegating_to_the_pa_by_default(settings):
     composition = resolve_voice_composition(settings, environ={**ASSISTANT_ENV, "JARVIS_VOICE_ARCH": "legacy"})
+    config = composition.selection.config
+    assert isinstance(config, DuplexVoiceConfig) and not composition.selection.uses_compatibility_runtime
+    # GPT-Live 1.1 (D01) même si un Duplex `gpt-live-1` est enregistré en mode local : ce choix y est verrouillé.
+    assert config.conversation_model.provider_id == "openai" and config.conversation_model.model_id == DEFAULT_LIVE_MODEL
+    # Le PA seul Core : orchestration cerveau et délégation client toujours, jamais la voie spéculative locale.
+    assert config.brain_orchestration is True and config.client_delegation is True
+    assert composition.back_brain_delegation is False and composition.assistant_mode is True
+    assert composition.assistant_composition == "duplex" and composition.stack_id == "openai_realtime"
+
+
+@pytest.mark.parametrize("settings", STORED_CHOICES)
+def test_continuous_brain_stays_selectable_as_the_rollback(settings):
+    composition = resolve_voice_composition({**settings, **ROLLBACK},
+                                            environ={**ASSISTANT_ENV, "JARVIS_VOICE_ARCH": "legacy"})
     assert composition.direct_conversation is False  # ni Simple, ni Front Brain, ni Duplex : aucun modèle vocal ne répond
     assert composition.selection.compatibility.execution_mode == "continuous_brain"
-    assert composition.back_brain_delegation is False
+    assert composition.back_brain_delegation is False and composition.assistant_composition == "continuous_brain"
     from jarvis.runtime import realtime_tools
     assert realtime_tools.tools_for(continuous_brain=True) == []  # le catalogue de la surface est vide
+
+
+def test_the_assistant_duplex_identity_carries_the_maestro_prompt_not_the_local_one():
+    assistant = resolve_voice_composition({}, environ=ASSISTANT_ENV)
+    local_same_selection = resolve_voice_composition({"voice_architecture": assistant.selection.to_dict()}, environ={})
+    assert local_same_selection.assistant_mode is False
+    # Même sélection, autres règles : l'identité change (la Voix locale n'est jamais prise pour celle de Maestro).
+    assert assistant.configuration_id != local_same_selection.configuration_id
+    assert MAESTRO_LIVE_PROMPT_ID != LIVE_PROMPT_ID
+
+
+@pytest.mark.parametrize("value", ["simple", "front_brain", "legacy", "Duplex", "", 1, True, ["duplex"]])
+def test_an_unknown_stored_composition_is_refused_never_coerced(value):
+    with pytest.raises(VoiceConfigError) as refused:
+        resolve_voice_composition({C.ASSISTANT_VOICE_COMPOSITION_SETTING: value}, environ=ASSISTANT_ENV)
+    assert refused.value.code == C.VOICE_COMPOSITION_INVALID
+    # Le mode local ne lit pas ce réglage : rien n'y change.
+    assert resolve_voice_composition({C.ASSISTANT_VOICE_COMPOSITION_SETTING: value, "voice_arch": "legacy"},
+                                     environ={}).selection.compatibility.execution_mode == "legacy"
 
 
 def test_local_mode_keeps_every_architecture_exactly_as_before():
     assert resolve_voice_composition({"voice_arch": "legacy"}, environ={}).selection.compatibility.execution_mode == "legacy"
     assert resolve_voice_composition(DUPLEX, environ={}).direct_conversation is True
+    assert resolve_voice_composition(DUPLEX, environ={}).selection.config.conversation_model.model_id == "gpt-live-1"
+    assert resolve_voice_composition({**DUPLEX, **ROLLBACK}, environ={}).selection.config.conversation_model.model_id == "gpt-live-1"
     assert resolve_voice_composition({"voice_arch": "legacy"}, environ={"JARVIS_ASSISTANT_MODE": "local"}
                                      ).selection.compatibility.execution_mode == "legacy"
 
 
-def test_containment_never_rewrites_the_stored_settings():
-    stored = {**DUPLEX, "voice_arch": "legacy", "voice_stack": "openai_realtime", "audio_input_device": "mic-3",
+@pytest.mark.parametrize("choice", [{}, ROLLBACK])
+def test_containment_never_rewrites_the_stored_settings(choice):
+    stored = {**DUPLEX, **choice, "voice_arch": "legacy", "voice_stack": "openai_realtime", "audio_input_device": "mic-3",
               "voice_stack_settings": {"openai_realtime": {"voice": "cedar", "turn_mode": "auto"}}}
     before = json.loads(json.dumps(stored))
     contained = C.contained_voice_settings(stored)
     assert stored == before
-    assert "voice_architecture" not in contained and contained["voice_arch"] == "continuous_brain"
+    if choice:
+        assert "voice_architecture" not in contained and contained["voice_arch"] == "continuous_brain"
+    else:
+        assert contained["voice_architecture"]["config"]["conversation_model"]["model_id"] == DEFAULT_LIVE_MODEL
+        assert contained["voice_architecture"]["config"]["brain_orchestration"] is True
     assert contained["voice_surface"] == {"back_brain_delegation": False}
     assert contained["audio_input_device"] == "mic-3" and contained["voice_stack_settings"] == stored["voice_stack_settings"]
 
 
-def test_no_phantom_voice_switch_while_the_stored_choice_is_ignored():
-    running = resolve_voice_composition({"voice_arch": "legacy"}, environ=ASSISTANT_ENV).configuration_id
-    plan = plan_voice_switch({"voice_arch": "legacy"}, {**DUPLEX, "voice_arch": "continuous_brain"},
+@pytest.mark.parametrize("choice", [{}, ROLLBACK])
+def test_no_phantom_voice_switch_while_the_stored_choice_is_ignored(choice):
+    running = resolve_voice_composition({"voice_arch": "legacy", **choice}, environ=ASSISTANT_ENV).configuration_id
+    plan = plan_voice_switch({"voice_arch": "legacy", **choice}, {**DUPLEX, **choice, "voice_arch": "continuous_brain"},
                              running_configuration_id=running, environ=ASSISTANT_ENV)
     assert plan is None  # même composition effective des deux côtés : la Voix n'est pas relancée pour rien
+
+
+def test_choosing_the_rollback_or_duplex_again_asks_for_exactly_one_voice_switch():
+    to_rollback = plan_voice_switch({}, ROLLBACK, environ=ASSISTANT_ENV)
+    back_to_duplex = plan_voice_switch(ROLLBACK, {C.ASSISTANT_VOICE_COMPOSITION_SETTING: "duplex"}, environ=ASSISTANT_ENV)
+    assert to_rollback is not None and back_to_duplex is not None
+    assert back_to_duplex.target_configuration_id == resolve_voice_composition({}, environ=ASSISTANT_ENV).configuration_id
 
 
 def test_an_unreadable_mode_never_falls_back_to_a_local_voice():
@@ -170,11 +230,16 @@ def test_an_unreadable_mode_never_falls_back_to_a_local_voice():
         resolve_voice_composition({}, environ={"JARVIS_ASSISTANT_MODE": "symphonia"})  # URL absente
 
 
+def test_duplex_ignores_a_stored_gemini_stack_it_never_uses():
+    composition = resolve_voice_composition({"voice_stack": "gemini_live", "voice_arch": "legacy"}, environ=ASSISTANT_ENV)
+    assert composition.stack_id == "openai_realtime" and composition.assistant_composition == "duplex"
+
+
 async def test_voice_refuses_gemini_live_in_assistant_mode_before_opening_anything(tmp_path, clean_env):
     runtime = tmp_path / "runtime"
     runtime.mkdir()
-    (runtime / "control-center-settings.json").write_text(json.dumps({"voice_stack": "gemini_live", "voice_arch": "legacy"}),
-                                                          encoding="utf-8")
+    (runtime / "control-center-settings.json").write_text(json.dumps({"voice_stack": "gemini_live", "voice_arch": "legacy",
+                                                                      **ROLLBACK}), encoding="utf-8")
     for key, value in {**ASSISTANT_ENV, "JARVIS_RUNTIME_DIR": str(runtime), "JARVIS_DATA_ROOT": str(tmp_path / "data")}.items():
         clean_env.setenv(key, value)
     with pytest.raises(RuntimeError) as refused:
@@ -184,6 +249,56 @@ async def test_voice_refuses_gemini_live_in_assistant_mode_before_opening_anythi
     kinds = [row.get("kind") for row in events]
     assert "voice.assistant_mode.contained" in kinds and "voice.assistant_mode.stack_refused" in kinds
     assert not (runtime / "core.token").exists()  # refusé avant le jeton de Core : rien n'a été ouvert
+
+
+class _StopAfterSleepTimer(Exception):
+    """Sentinelle : la Voix a passé la garde du mode assistant et le minuteur de veille, on s'arrête là."""
+
+
+@pytest.mark.parametrize("stored, composition, close_after", [
+    ({}, "duplex", 300.0),
+    ({"active_timeout_s": "0"}, "duplex", 300.0),  # « jamais » ne vaut pas pour une séance GPT-Live facturée
+    ({"active_timeout_s": "120"}, "duplex", 120.0),
+    (ROLLBACK, "continuous_brain", 300.0),
+    ({**ROLLBACK, "active_timeout_s": "0"}, "continuous_brain", 0.0),  # retour arrière : rien ne change
+])
+async def test_voice_starts_the_assistant_composition_and_bounds_a_live_session_by_the_sleep_timer(
+        tmp_path, clean_env, stored, composition, close_after):
+    from jarvis.protocol import client as protocol_client
+    from jarvis.runtime import simple_wake_word
+    from jarvis.v2_config import V2Settings, VoiceArchitecture
+
+    runtime = tmp_path / "runtime"
+    runtime.mkdir()
+    (runtime / "core.token").write_text("t" * 32, encoding="utf-8")
+    (runtime / "control-center-settings.json").write_text(json.dumps({
+        **SIMPLE, **stored, "voice_arch": "legacy", "openai_api_key": "sk-test-not-a-real-key"}), encoding="utf-8")
+    for key, value in ASSISTANT_ENV.items():
+        clean_env.setenv(key, value)
+    settings = V2Settings(tmp_path / "data", runtime, "127.0.0.1", 1, "Europe/Paris", runtime / "core.token", 12, 90.0,
+                          "unused", "cedar", True, VoiceArchitecture.LEGACY)
+    clean_env.setattr(V2Settings, "load", classmethod(lambda cls: settings))
+
+    async def ready(self):
+        return {"ready": True}
+
+    def stop(**_kwargs):
+        raise _StopAfterSleepTimer
+
+    clean_env.setattr(protocol_client.LocalCoreClient, "health", ready)
+    clean_env.setattr(simple_wake_word, "simple_wake_backends", stop)
+    clean_env.setattr(app, "_idle_speech_detector", lambda *args: None)
+    with pytest.raises(_StopAfterSleepTimer):
+        await app._run_voice_v2()
+    rows = [json.loads(line) for line in (runtime / "trace.jsonl").read_text(encoding="utf-8").splitlines()]
+    [contained] = [row["data"] for row in rows if row.get("kind") == "voice.assistant_mode.contained"]
+    assert contained["composition"] == composition and contained["back_brain_delegation"] is False
+    if composition == "duplex":
+        assert contained["live_model"] == DEFAULT_LIVE_MODEL and contained["brain_orchestration"] is True
+    [timer] = [row["data"] for row in rows if row.get("kind") == "voice.assistant_mode.sleep_timer"]
+    assert timer["session_close_after_s"] == close_after and timer["composition"] == composition
+    assert timer["live_standby"] is (False if composition == "duplex" else None)
+    assert timer["replaced_live_idle_timeout_s"] == (10.0 if composition == "duplex" else None)
 
 
 # ====================================================================== § 3 : Control Center
@@ -239,6 +354,50 @@ async def test_settings_say_what_is_locked(assistant_control, local_control):
     assert locked["active"] is True and locked["symphonia_origin"] == ORIGIN
     assert locked["locked_settings"] == ["agent_cli", "voice_arch", "voice_architecture"]
     assert (await _settings(local_control))["assistant_containment"] == {"active": False}
+
+
+async def test_settings_expose_the_assistant_voice_composition_and_its_choices(assistant_control):
+    composition = (await _settings(assistant_control))["assistant_containment"]["voice_composition"]
+    assert composition["setting"] == "assistant_voice_composition" and composition["writable"] is True
+    assert composition["value"] == composition["default"] == "duplex" and composition["problem"] is None
+    assert [choice["id"] for choice in composition["choices"]] == ["duplex", "continuous_brain"]
+    assert composition["choices"][0]["live_model"] == DEFAULT_LIVE_MODEL
+    assert (await _settings(assistant_control))["assistant_containment"]["voice_architecture"] == "duplex"
+
+
+@pytest.mark.parametrize("value", ["continuous_brain", "duplex"])
+async def test_the_assistant_voice_composition_is_writable_in_assistant_mode(assistant_control, tmp_path, value):
+    settings_file = tmp_path / "control-center-settings.json"
+    assert (await assistant_control.save_settings(JsonRequest({"active_timeout_s": "45"}))).status == 200
+    before = json.loads(settings_file.read_text(encoding="utf-8"))
+    response = await assistant_control.save_settings(JsonRequest({"assistant_voice_composition": value}))
+    assert response.status == 200
+    stored = json.loads(settings_file.read_text(encoding="utf-8"))
+    assert stored.pop("assistant_voice_composition") == value
+    assert stored == before  # rien d'autre n'est réécrit (ni `voice_arch`, ni `voice_architecture`)
+    body = json.loads(response.text)["assistant_containment"]
+    assert body["voice_composition"]["value"] == body["voice_architecture"] == value
+
+
+@pytest.mark.parametrize("value", ["simple", "front_brain", "legacy", "", None, 3, ["duplex"]])
+async def test_an_unknown_assistant_voice_composition_is_refused_with_its_code(assistant_control, local_control,
+                                                                                tmp_path, value):
+    settings_file = tmp_path / "control-center-settings.json"
+    before = settings_file.read_text(encoding="utf-8") if settings_file.exists() else None
+    for control in (assistant_control, local_control):
+        with pytest.raises(web.HTTPBadRequest) as refused:
+            await control.save_settings(JsonRequest({"assistant_voice_composition": value}))
+        assert refused.value.headers[SETTINGS_ERROR_CODE_HEADER] == C.VOICE_COMPOSITION_INVALID
+    after = settings_file.read_text(encoding="utf-8") if settings_file.exists() else None
+    assert after == before
+
+
+async def test_a_hand_written_unknown_composition_is_shown_as_a_problem_not_hidden(assistant_control, tmp_path):
+    (tmp_path / "control-center-settings.json").write_text(json.dumps({"assistant_voice_composition": "simple"}),
+                                                           encoding="utf-8")
+    block = (await _settings(assistant_control))["assistant_containment"]
+    assert block["voice_architecture"] is None and block["voice_composition"]["stored"] == "simple"
+    assert block["voice_composition"]["problem"]["code"] == C.VOICE_COMPOSITION_INVALID
 
 
 async def test_saving_the_form_as_shown_is_accepted_and_other_settings_are_preserved(assistant_control, tmp_path):

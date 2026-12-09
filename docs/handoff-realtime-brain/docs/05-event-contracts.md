@@ -61,6 +61,25 @@ Suggested payload:
 }
 ```
 
+## `brain.context.requested`
+
+Added by `maestro-brains-v1` Slice 03 ([maestro-brains.md](../../maestro-brains.md) § Pont Voice / Speech). Purpose:
+quiet context for the active voice surface — something Voice must KNOW, never a speech request. Published by
+`BrainOrchestrator.announce_context` (a Speech Brain `silent_context` publication); consumed by
+`SpeechScheduler.handle_core_event`, which hands it to the session's `append_briefing` (GPT-Live `thinking`; Realtime
+context item without `response.create`) and never to the mouth queue. It does not re-arm the voice activity timer.
+
+```json
+{
+  "text": "Briefing de Speech (contexte discret : …)\n- Sujet : fait. (la personne le sait déjà)",
+  "refs": {"announcement_ids": ["mann_…"], "candidate_ids": ["cand-…"]},
+  "conversation_id": "conv-1"
+}
+```
+
+`conversation_id` is the conversation that has the floor (absent before any turn: the single voice of the machine
+takes it). Identifiers only in `refs`; the text never enters a journal.
+
 ## `brain.work.started`
 
 Suggested payload:

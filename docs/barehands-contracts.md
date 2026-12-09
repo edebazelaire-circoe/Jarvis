@@ -2636,9 +2636,12 @@ n'a aucune géométrie à lui : il porte `.sc-node.sc-window` et
 ses zones produisent (§ 7), et le **vrai** `manipulateBox` / `resizeBySides`
 calcule sa boîte en unités de scène. Taille minimale, non-inversion et
 suspension quand une main est perdue en découlent, elles ne sont pas réécrites.
-Deux zones identiques (`same_zone_rejected`), deux captures de corps
-(`both_captures_are_body`) ou une seule main (`missing_capture` → `move`) ne
-produisent donc **pas** de redimensionnement, et 6B ne se solde pas.
+Deux zones identiques (`same_zone_rejected`) ou une seule main
+(`missing_capture` → `move`) ne produisent donc **pas** de redimensionnement, et
+6B ne se solde pas. Deux captures de corps, elles, attrapent le cadre comme toute
+fenêtre (25/09/2026, § 7 ci-dessus) : écartées, elles le redimensionnent et 6B se
+solde ; menées dans le même sens, elles le translatent (`resize` sans `sized`) et
+6B ne se solde pas, puisqu'elle exige un changement de taille.
 À l'inverse, un redimensionnement dont les mains s'ouvrent l'une après l'autre
 reste un redimensionnement (29/09/2026) : la main restée seule continue en
 `move` (décision 19), et le moteur passe ce **dernier** mode à `commit` — il dit

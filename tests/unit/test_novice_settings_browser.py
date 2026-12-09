@@ -70,6 +70,13 @@ def _settings(tmp_path: Path) -> dict:
     return json.loads(json.dumps(center._settings_payload({})))
 
 
+def _voices(tmp_path: Path) -> dict:
+    """L'inventaire des voix que `GET /api/voices` sert (Voix & transcription le relit à l'ouverture)."""
+
+    center = ControlCenter(runtime_root=tmp_path / "cc", project_root=tmp_path / "cc")
+    return json.loads(json.dumps(center.voice_profile_routes.payload(center._settings())))
+
+
 def _no_errors_but_unstubbed(step: dict) -> None:
     """Les routes que le double ne sert pas (routage des rôles…) se disent « not stubbed » : seule autre erreur permise,
     aucune exception."""
@@ -137,7 +144,7 @@ def test_the_hub_puts_the_essentials_first_and_support_mode_reveals_without_wide
 
 def test_a_support_deep_link_waits_for_support_mode_then_opens_the_page(tmp_path, monkeypatch):
     seed = {"edition": PRESENTATION, "voiceLifecycle": SLEEP, "roles": _roles(tmp_path, monkeypatch, "presentation"),
-            "settings": _settings(tmp_path), "agentTasks": {"tasks": []}}
+            "settings": _settings(tmp_path), "agentTasks": {"tasks": []}, "voices": _voices(tmp_path)}
     actions = [
         ["eval", "hash", "location.hash='#settings/subagents',1", 900],
         ["eval", "hub", "({hub:settingsHubOpen(),focus:document.activeElement&&document.activeElement.id,"

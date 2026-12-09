@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 from types import SimpleNamespace
 import sqlite3
+import sys
 import threading
 import time
 
@@ -858,7 +859,9 @@ async def test_a_disk_refusal_at_a_checkpoint_stops_the_capture_with_its_storage
 
     def full() -> None:
         error = ArtifactPayloadError(PAYLOAD_FAILED, Path("fake"), "flush: disk full")
-        error.__cause__ = OSError(None, "disk full", None, 112)
+        # `ENOSPC` : la forme portable (Windows y ramène aussi ERROR_DISK_FULL) ; le `winerror` seul
+        # n'existe que sous Windows et a son propre test.
+        error.__cause__ = OSError(errno.ENOSPC, "disk full")
         raise error
 
     spool.flush = full
@@ -870,10 +873,16 @@ async def test_a_disk_refusal_at_a_checkpoint_stops_the_capture_with_its_storage
         CaptureState.PARTIAL, "storage_full", StopReason.STORAGE_FAILURE)
 
 
-def test_disk_full_is_recognised_in_every_form():
+@pytest.mark.skipif(sys.platform != "win32", reason="winerror : OSError ne porte ce 4e argument que sous Windows")
+def test_disk_full_is_recognised_by_its_windows_error_code():
     assert storage_code(OSError(None, "full", None, 39), CaptureErrorCode.WRITE_FAILED) is CaptureErrorCode.STORAGE_FULL
     assert storage_code(OSError(None, "full", None, 112), CaptureErrorCode.WRITE_FAILED) \
         is CaptureErrorCode.STORAGE_FULL
+    assert storage_code(OSError(None, "denied", None, 5), CaptureErrorCode.WRITE_FAILED) \
+        is CaptureErrorCode.WRITE_FAILED
+
+
+def test_disk_full_is_recognised_in_every_form():
     assert storage_code(OSError(errno.ENOSPC, "full"), CaptureErrorCode.WRITE_FAILED) is CaptureErrorCode.STORAGE_FULL
     sqlite_full = sqlite3.OperationalError("database or disk is full")
     sqlite_full.sqlite_errorcode = 13
@@ -882,7 +891,7 @@ def test_disk_full_is_recognised_in_every_form():
     assert storage_code(wrapped, CaptureErrorCode.STORAGE_UNAVAILABLE) is CaptureErrorCode.STORAGE_FULL
     assert failure_code(CaptureStoreUnavailable("x", "OperationalError: database is locked")) \
         is CaptureErrorCode.STORAGE_UNAVAILABLE
-    assert storage_code(OSError(None, "denied", None, 5), CaptureErrorCode.WRITE_FAILED) \
+    assert storage_code(OSError(errno.EACCES, "denied"), CaptureErrorCode.WRITE_FAILED) \
         is CaptureErrorCode.WRITE_FAILED
 
 

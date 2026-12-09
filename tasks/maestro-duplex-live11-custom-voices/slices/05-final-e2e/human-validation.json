@@ -1,0 +1,54 @@
+{
+  "checks": [
+    {
+      "id": "HV-05-00",
+      "title": "Recette machine contre le vrai GPT-Live (script)",
+      "procedure": "RUNBOOK.md § 1 : lancer scripts\\maestro_duplex_recette.py --create-voice --steps all (ou --voice-id voice_… au lieu de --create-voice) ; renvoyer recette.json et recette.md. Toutes les étapes à « done »."
+    },
+    {
+      "id": "HV-05-01",
+      "title": "Écoute et choix de la voix originale française",
+      "procedure": "RUNBOOK.md § 2 : écouter le WAV de la recette et les voix dans le bloc « Voix de Maestro (GPT-Live) », choisir une voix (une bascule), parler plusieurs minutes (question, affirmation, humour, émotion, pause) ; retenir le profil ou dire précisément quoi ajuster."
+    },
+    {
+      "id": "HV-05-02",
+      "title": "Conversation continue avec le PA, puis retour arrière « Continu »",
+      "procedure": "RUNBOOK.md § 3, étapes 1 à 9 : salut sans tour PA, question métier, action sans confirmation avant le résultat, correction, coupure de parole, silence, changement de voix sur la même conversation PA, panne dite, puis les mêmes tâches en « Continu (retour arrière) » pour comparer ; retour à Duplex en un clic."
+    },
+    {
+      "id": "HV-05-03",
+      "title": "Écho du modèle à l'ouverture d'une séance 1.1",
+      "procedure": "Étape « session » de la recette : noter echoed_model (alias gpt-live-1.1 ou instantané daté) et echo_accepted_by_adapter: true."
+    },
+    {
+      "id": "HV-05-04",
+      "title": "Voix originale {\"id\"} acceptée par gpt-live-1.1",
+      "procedure": "Étape « custom-session » de la recette : voice_sent = {\"id\": \"voice_…\"}, performance_note_sent: true, started: true ; puis HV-05-01 : la voix entendue est bien la voix choisie."
+    },
+    {
+      "id": "HV-05-05",
+      "title": "Commentary hors délégation dit sans audio d'entrée (écoute)",
+      "procedure": "Étape « preview » : appends [{delegation_id: null}], input_audio_sent: false, audio_s > 0 ; le WAV se lit et dit la phrase d'essai."
+    },
+    {
+      "id": "HV-05-06",
+      "title": "Réponse du PA découpée et portée par la délégation",
+      "procedure": "Étape « delegation » : delegations non vide, pa_turns = 1, commentary_segments ≥ 2, commentary_on_delegation: true, chaque append accusé ; GPT-Live dit la réponse entière (output_voiced_b64_chars > 0 après les appends)."
+    },
+    {
+      "id": "HV-05-07",
+      "title": "Voix inconnue : forme du refus et reprise",
+      "procedure": "Étape « unknown-voice » : noter attempts[0].errors / closed_reason (forme réelle du refus) et fallback_started: true avec refused_event."
+    },
+    {
+      "id": "HV-05-08",
+      "title": "Coupure de parole pendant une réponse du PA (décision à confirmer)",
+      "procedure": "HV-05-02 étape 5 : en Duplex, la réponse du PA reste donnée à GPT-Live (aucune annulation fournisseur). Dire si la reprise (réponse reprise, résumée ou perdue) est acceptable ; en « Continu », la lecture est coupée et l'interjection courte écartée."
+    },
+    {
+      "id": "HV-05-09",
+      "title": "Réflexes dans la liste blanche",
+      "procedure": "Après HV-05-02, lire les lignes voice.live.exchange kind=reflex du journal : chacune est un salut, un accusé, une clarification, une reformulation ou une attente ; aucune n'affirme un fait, un résultat ou une confirmation. Noter reflex_count et tout écart."
+    }
+  ]
+}

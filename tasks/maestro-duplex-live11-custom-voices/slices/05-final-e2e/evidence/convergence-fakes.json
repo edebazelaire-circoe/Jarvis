@@ -1,0 +1,291 @@
+{
+  "note": "timings_fake_clock: in-memory wires and a local fake PA; structure only, never performance",
+  "duplex": {
+    "composition": "duplex",
+    "pa_turns": {
+      "salut": 0,
+      "question_privee": 1,
+      "action": 1,
+      "correction": 1,
+      "silence": 0,
+      "panne_pa": 1,
+      "parole_simultanee": 1,
+      "interruption": 0,
+      "voix_changee": 1
+    },
+    "pa_messages": {
+      "salut": [],
+      "question_privee": [
+        "Quel est mon prochain rendez-vous ?"
+      ],
+      "action": [
+        "Envoie un mail à Paul pour décaler la réunion de demain."
+      ],
+      "correction": [
+        "Ajoute une réunion jeudi à 10 heures, non pardon, vendredi à 10 heures."
+      ],
+      "silence": [],
+      "panne_pa": [
+        "Résume mes mails de la semaine."
+      ],
+      "parole_simultanee": [
+        "Raconte-moi ma journée de demain."
+      ],
+      "interruption": [],
+      "voix_changee": [
+        "Et quel temps fera-t-il demain ?"
+      ]
+    },
+    "spoken": {
+      "salut": [],
+      "question_privee": [
+        "Votre prochain rendez-vous est le point équipe, demain à 9 heures."
+      ],
+      "action": [
+        "C'est fait : le mail à Paul est parti."
+      ],
+      "correction": [
+        "C'est noté : la réunion est vendredi à 10 heures."
+      ],
+      "silence": [
+        "La demande n'a pas été entendue, elle n'a pas été transmise à l'assistant : il faut la répéter."
+      ],
+      "panne_pa": [
+        "L'assistant de Symphonia n'a pas pu traiter la demande."
+      ],
+      "parole_simultanee": [
+        "Demain : point équipe à 9 heures, déjeuner avec Claire à midi, puis la revue du projet à 15 heures."
+      ],
+      "interruption": [],
+      "voix_changee": [
+        "Demain, il fera doux avec quelques nuages."
+      ]
+    },
+    "said_before_result": {
+      "action": []
+    },
+    "maestro_session_count": 1,
+    "voice_switches": 1,
+    "timings_fake_clock": {
+      "submit_ms": [
+        477,
+        476,
+        474,
+        473,
+        474,
+        478
+      ],
+      "pa_result_ms": [
+        530,
+        800,
+        526,
+        524,
+        477,
+        526
+      ],
+      "first_audio_ms": {
+        "ack": [
+          0,
+          0,
+          0,
+          610,
+          0,
+          0
+        ],
+        "result": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "reflex_count": 2,
+      "exchange_kinds": [
+        "reflex",
+        "delegated",
+        "relayed",
+        "delegated",
+        "relayed",
+        "delegated",
+        "delegated",
+        "delegated",
+        "relayed",
+        "delegated",
+        "reflex",
+        "delegated"
+      ],
+      "reflex_response_ms": [
+        0,
+        0
+      ]
+    },
+    "notes": {
+      "first_session": {
+        "model": "gpt-live-1.1",
+        "voice": "marin"
+      },
+      "switched_session": {
+        "model": "gpt-live-1.1",
+        "voice": {
+          "id": "voice_68e9c2b1a7f0"
+        },
+        "rules_first": true,
+        "performance_note": true
+      },
+      "action_results_posted": 0,
+      "core_user_turns": [
+        "Quel est mon prochain rendez-vous ?",
+        "Envoie un mail à Paul pour décaler la réunion de demain.",
+        "Ajoute une réunion jeudi à 10 heures, non pardon, vendredi à 10 heures.",
+        "Résume mes mails de la semaine.",
+        "Raconte-moi ma journée de demain.",
+        "Et quel temps fera-t-il demain ?"
+      ]
+    }
+  },
+  "continuous_brain": {
+    "composition": "continuous_brain",
+    "pa_turns": {
+      "salut": 1,
+      "question_privee": 1,
+      "action": 1,
+      "correction": 1,
+      "silence": 0,
+      "panne_pa": 1,
+      "parole_simultanee": 1,
+      "interruption": 0,
+      "voix_changee": 1
+    },
+    "pa_messages": {
+      "salut": [
+        "Bonjour Maestro."
+      ],
+      "question_privee": [
+        "Quel est mon prochain rendez-vous ?"
+      ],
+      "action": [
+        "Envoie un mail à Paul pour décaler la réunion de demain."
+      ],
+      "correction": [
+        "Ajoute une réunion jeudi à 10 heures, non pardon, vendredi à 10 heures."
+      ],
+      "silence": [],
+      "panne_pa": [
+        "Résume mes mails de la semaine."
+      ],
+      "parole_simultanee": [
+        "Raconte-moi ma journée de demain."
+      ],
+      "interruption": [],
+      "voix_changee": [
+        "Et quel temps fera-t-il demain ?"
+      ]
+    },
+    "spoken": {
+      "salut": [
+        "Bonjour ! Que puis-je faire pour vous ?"
+      ],
+      "question_privee": [
+        "Votre prochain rendez-vous est le point équipe, demain à 9 heures."
+      ],
+      "action": [
+        "C'est fait : le mail à Paul est parti."
+      ],
+      "correction": [
+        "C'est noté : la réunion est vendredi à 10 heures."
+      ],
+      "silence": [],
+      "panne_pa": [
+        "L'assistant de Symphonia n'a pas pu traiter la demande."
+      ],
+      "parole_simultanee": [
+        "Demain : point équipe à 9 heures, déjeuner avec Claire à midi, puis la revue du projet à 15 heures."
+      ],
+      "interruption": [],
+      "voix_changee": [
+        "Demain, il fera doux avec quelques nuages."
+      ]
+    },
+    "said_before_result": {
+      "action": []
+    },
+    "maestro_session_count": 1,
+    "voice_switches": 0,
+    "timings_fake_clock": {
+      "brain_turn_accepted": [
+        22.1,
+        23.1,
+        20.2,
+        28.4,
+        19.1,
+        26.7,
+        24.2
+      ],
+      "first_brain_audio": [
+        47.2,
+        71.6,
+        22.3,
+        68.5,
+        68.9,
+        68.5
+      ],
+      "trace_kinds": [
+        "voice.active",
+        "voice.assistant.generated",
+        "voice.barge_in",
+        "voice.brain_turn_submitted",
+        "voice.connecting",
+        "voice.floor_released",
+        "voice.floor_taken",
+        "voice.input_submitted",
+        "voice.latency.brain_turn_accepted",
+        "voice.latency.first_audible_write",
+        "voice.latency.first_brain_audio",
+        "voice.latency.output_first_write",
+        "voice.latency.playback_attempted",
+        "voice.latency.provider_first_pcm",
+        "voice.latency.surface_first_audio",
+        "voice.output_started",
+        "voice.prompt",
+        "voice.realtime.usage",
+        "voice.reflex.decided",
+        "voice.session.selected",
+        "voice.speech.completed",
+        "voice.speech.dispatched",
+        "voice.speech.interrupted",
+        "voice.speech.presentation_decided",
+        "voice.speech.queued",
+        "voice.speech.started",
+        "voice.speech_started",
+        "voice.transcript",
+        "voice.transcript_dropped",
+        "voice.turn_completed",
+        "voice.turn_evidence",
+        "voice.visual"
+      ]
+    },
+    "notes": {
+      "barge_in": {
+        "played_ms": 0,
+        "dropped_reason": "short_near_playback"
+      },
+      "barge_in_wire": [
+        "conversation.item.truncate",
+        "response.cancel"
+      ],
+      "switched_live_voice": null,
+      "action_results_posted": 0,
+      "core_user_turns": [
+        "Bonjour Maestro.",
+        "Quel est mon prochain rendez-vous ?",
+        "Envoie un mail à Paul pour décaler la réunion de demain.",
+        "Ajoute une réunion jeudi à 10 heures, non pardon, vendredi à 10 heures.",
+        "Résume mes mails de la semaine.",
+        "Raconte-moi ma journée de demain.",
+        "Et quel temps fera-t-il demain ?"
+      ]
+    }
+  }
+}

@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 import base64
 from dataclasses import dataclass, field
+import json
+from pathlib import Path
 
 import pytest
 
@@ -15,9 +17,13 @@ from jarvis.domain.voice_events import (
 )
 from jarvis.domain.voice_frontend import (
     FrontendState, ProviderDelegationId, VoiceAudioChunk, VoiceCorrelation,
+    VoiceContext, VoiceContextMessage, VoiceContextRole, VoiceErrorCode,
     VoiceFrontendConfig, VoiceOperation, VoiceOperationId, VoiceOperationKind,
-    VoiceOperationStatus, VoiceSessionId, VoiceStopReason, VoiceTextUpdate,
+    VoiceOperationStatus, VoicePcmFormat, VoiceSessionId, VoiceStopReason, VoiceTextUpdate,
 )
+from jarvis.v2_config import DEFAULT_LIVE_MODEL, LIVE_MODELS
+
+WIRE_FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "live_wire"
 
 
 @dataclass
@@ -52,9 +58,9 @@ def op(value: str, *, delegation: str | None = None) -> VoiceOperation:
     )
 
 
-def config(*, instructions: str = "Talk naturally") -> VoiceFrontendConfig:
+def config(*, instructions: str = "Talk naturally", model: str = DEFAULT_LIVE_MODEL) -> VoiceFrontendConfig:
     return VoiceFrontendConfig(
-        DuplexVoiceConfig(VoiceModelRef("openai", "gpt-live-1")),
+        DuplexVoiceConfig(VoiceModelRef("openai", model)),
         instructions=instructions,
     )
 
@@ -73,17 +79,18 @@ async def started(frontend: OpenAILiveFrontend, transport: FakeLiveTransport):
 
 
 @pytest.mark.asyncio
-async def test_start_uses_live_client_delegation_and_waits_for_started():
+@pytest.mark.parametrize("model", ["gpt-live-1.1", "gpt-live-1"])
+async def test_start_uses_live_client_delegation_and_waits_for_started(model):
     transport = FakeLiveTransport()
     frontend = OpenAILiveFrontend(lambda: asyncio.sleep(0, result=transport))
-    task = asyncio.create_task(frontend.start(config(), operation=op("start-1")))
+    task = asyncio.create_task(frontend.start(config(model=model), operation=op("start-1")))
     while not transport.sent:
         await asyncio.sleep(0)
     assert not task.done()
     message = transport.sent[0]
     assert message == {
         "type": "session.start", "event_id": "start-1", "session": {
-            "model": "gpt-live-1", "instructions": "Talk naturally",
+            "model": model, "instructions": "Talk naturally",
             "delegation": {"type": "client"},
             "audio": {"format": {"type": "audio/pcm", "rate": 24000}, "output": {"voice": "marin"}},
             "store": False, "input": [],
@@ -92,6 +99,85 @@ async def test_start_uses_live_client_delegation_and_waits_for_started():
     transport.push({"type": "session.started", "session": {"id": "opaque", "expires_at": 99}})
     assert (await task).status is VoiceOperationStatus.COMPLETED
     assert frontend.expires_at == 99
+
+
+def test_supported_live_models_are_exact_and_default_to_1_1():
+    assert LIVE_MODELS == ("gpt-live-1.1", "gpt-live-1")
+    assert DEFAULT_LIVE_MODEL == "gpt-live-1.1"
+
+
+def test_gpt_live_1_1_session_start_matches_the_frozen_wire_fixture():
+    fixture = json.loads((WIRE_FIXTURES / "session_start_gpt_live_1_1.json").read_text(encoding="utf-8"))
+    values = fixture["config"]
+    frontend = OpenAILiveFrontend(lambda: asyncio.sleep(0, result=FakeLiveTransport()), voice=values["voice"])
+    live_config = VoiceFrontendConfig(
+        DuplexVoiceConfig(VoiceModelRef("openai", values["model"])),
+        initial_context=VoiceContext(1, tuple(VoiceContextMessage(VoiceContextRole(item["role"]), item["text"])
+                                              for item in values["context"])),
+        instructions=values["instructions"],
+        input_format=VoicePcmFormat(values["sample_rate_hz"]),
+    )
+    frontend.validate_start(live_config, op(values["event_id"]))
+    assert frontend._start_payload(live_config, values["event_id"]) == fixture["wire"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("model", ["gpt-live-9", "gpt-live-2", "gpt-live-1.1-preview", "gpt-realtime-2.1"])
+async def test_unknown_live_model_is_refused_before_any_socket(model):
+    connected = []
+    frontend = OpenAILiveFrontend(lambda: connected.append(True))
+    with pytest.raises(ValueError, match="invalid GPT-Live frontend config"):
+        frontend.validate_start(config(model=model), op("validate"))
+    result = await frontend.start(config(model=model), operation=op("start-unknown"))
+    assert result.status is VoiceOperationStatus.REJECTED
+    assert result.error.code is VoiceErrorCode.INVALID_INPUT
+    assert connected == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("model,echoed", [
+    ("gpt-live-1.1", "gpt-live-1.1"), ("gpt-live-1", "gpt-live-1"),
+    # A dated snapshot of exactly the requested model (real 1.1 echo not yet observed).
+    ("gpt-live-1.1", "gpt-live-1.1-2026-11-20"), ("gpt-live-1", "gpt-live-1-2026-09-12"),
+])
+async def test_started_echo_of_the_configured_model_is_accepted(model, echoed):
+    transport = FakeLiveTransport()
+    frontend = OpenAILiveFrontend(lambda: asyncio.sleep(0, result=transport))
+    task = asyncio.create_task(frontend.start(config(model=model), operation=op("start-echo")))
+    while not transport.sent:
+        await asyncio.sleep(0)
+    transport.push({"type": "session.started", "session": {"id": "provider", "model": echoed, "status": "active"}})
+    assert (await task).status is VoiceOperationStatus.COMPLETED
+    assert frontend.state is FrontendState.ACTIVE
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("requested,echoed", [
+    ("gpt-live-1.1", "gpt-live-1"), ("gpt-live-1", "gpt-live-1.1"), ("gpt-live-1.1", "gpt-live-2"),
+    # A snapshot of the other model is not a snapshot of the requested one.
+    ("gpt-live-1.1", "gpt-live-1-2026-11-20"), ("gpt-live-1", "gpt-live-1.1-2026-11-20"),
+    # Only an exact dated suffix counts as a snapshot.
+    ("gpt-live-1.1", "gpt-live-1.1-preview"), ("gpt-live-1", "gpt-live-1.1-preview"),
+    ("gpt-live-1.1", "gpt-live-1.1-2026-13-01"), ("gpt-live-1.1", "gpt-live-1.1-20261120"),
+    ("gpt-live-1.1", "gpt-live-1.1-2026-11-20-extra"),
+])
+async def test_started_echo_of_another_model_is_rejected_with_its_cause(requested, echoed):
+    transport = FakeLiveTransport()
+    frontend = OpenAILiveFrontend(lambda: asyncio.sleep(0, result=transport), start_timeout_s=.05)
+    task = asyncio.create_task(frontend.start(config(model=requested), operation=op("start-mismatch")))
+    while not transport.sent:
+        await asyncio.sleep(0)
+    transport.push({"type": "session.started", "session": {"id": "provider", "model": echoed, "status": "active"}})
+    result = await task
+    assert result.status is not VoiceOperationStatus.COMPLETED
+    assert frontend.state is FrontendState.UNKNOWN_REAP_REQUIRED
+    failures = []
+    iterator = frontend.events()
+    async for event in iterator:
+        if isinstance(event.payload, VoiceFrontendFailed):
+            failures.append(event.payload.error)
+    assert [failure.code for failure in failures] == [VoiceErrorCode.PROVIDER]
+    assert echoed in failures[0].safe_message and requested in failures[0].safe_message
 
 
 @pytest.mark.asyncio

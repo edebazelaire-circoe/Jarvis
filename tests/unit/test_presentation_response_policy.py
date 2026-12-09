@@ -1139,7 +1139,13 @@ SPEECH_KIND_SITES = {
     # producteur futur peut remplir autrement, alors que `VISUAL_COMMAND`
     # n'admet `QUESTION` que comme nature de **sûreté**. Le site refuse tout
     # autre verdict au lieu de le parler.
-    "jarvis/runtime/speech_scheduler.py": ["SpeechKind.QUESTION"],
+    #
+    # Accueil vocal au premier réveil (569cd2c, `SpeechScheduler.greet`,
+    # `docs/voice-lifecycle.md`) : littéral `ACK` posé par Core sur une phrase
+    # constante (`jarvis/domain/voice_greeting.py`) ; aucun agent ne rédige ni
+    # ne qualifie l'accueil. `ACK` est transitoire : une nouvelle intention le
+    # périme au lieu de le faire dire par-dessus.
+    "jarvis/runtime/speech_scheduler.py": ["SpeechKind.QUESTION", "SpeechKind.ACK"],
 }
 
 #: Fonctions de Core autorisées à décider une nature. Elles lisent le contenu,

@@ -17,6 +17,7 @@ import base64
 import json
 import os
 from pathlib import Path
+import sys
 
 import pytest
 
@@ -27,6 +28,7 @@ from jarvis.domain import remotion_studio as D
 from jarvis.domain.prefab import PrefabRef
 from jarvis.domain.remotion_studio import StudioError, StudioErrorCode as C, StudioPin, StudioState
 from jarvis.domain.remotion_studio_workspace import WIDENING_REFUSAL, parse_publish
+from tests.fakes.links import make_dir_link, remove_dir_link
 from tests.fakes.remotion_edit_rig import BASE, SCENE_TSX, SID, SID2, TITLE_TSX, RemotionRig
 
 pytestmark = pytest.mark.asyncio
@@ -274,11 +276,10 @@ async def test_a_symlinked_file_is_refused_and_its_target_is_never_read(bench):
 
 
 async def test_a_junction_folder_escaping_the_workspace_is_refused(bench):
-    import _winapi
     outside = bench.runtime.parent.parent.parent / "outside-dir"
     outside.mkdir()
     (outside / "Leak.tsx").write_text('export const leak = "TOP-SECRET";\n', encoding="utf-8")
-    _winapi.CreateJunction(str(outside), str(bench.work / "src" / "lib2"))
+    make_dir_link(bench.work / "src" / "lib2", outside)
     error = await refused(bench, C.PUBLISH_INVALID_FILE)
     assert "src/lib2/" in error.detail and not library_holds(bench.rig, b"TOP-SECRET")
     assert (outside / "Leak.tsx").exists(), "the junction target is never touched"
@@ -292,13 +293,12 @@ async def test_a_hard_link_to_a_file_outside_is_refused(bench):
 
 
 async def test_a_replaced_source_folder_and_a_file_turned_into_a_link_are_refused(bench):
-    import _winapi
     outside = bench.runtime.parent.parent.parent / "outside-public"
     outside.mkdir()
     (outside / "x.png").write_bytes(PNG)
     import shutil
     shutil.rmtree(bench.work / "public", ignore_errors=True)
-    _winapi.CreateJunction(str(outside), str(bench.work / "public"))
+    make_dir_link(bench.work / "public", outside)
     error = await refused(bench, C.PUBLISH_INVALID_FILE)
     assert "public/" in error.detail
 
@@ -454,8 +454,6 @@ async def test_a_publish_is_bound_to_the_listing_the_confirmation_showed(bench):
 
 def swap_parent_for_junction_after_the_check(bench, monkeypatch, outside: Path) -> list[str]:
     """The QA race: `src/lib` is checked, then swapped for a junction to `outside` before the file is opened."""
-
-    import _winapi
     import shutil
     real_check, swapped = bench.runner._check_inside, []
 
@@ -463,7 +461,7 @@ def swap_parent_for_junction_after_the_check(bench, monkeypatch, outside: Path) 
         real_check(target)
         if target.name == "Title.tsx" and not swapped:
             shutil.move(str(bench.work / "src" / "lib"), str(outside.parent / "lib-moved-away"))
-            _winapi.CreateJunction(str(outside), str(bench.work / "src" / "lib"))
+            make_dir_link(bench.work / "src" / "lib", outside)
             swapped.append(target.name)
 
     monkeypatch.setattr(bench.runner, "_check_inside", check_then_swap)
@@ -504,7 +502,9 @@ async def test_a_file_replaced_while_it_is_read_is_refused(bench, monkeypatch):
     real_lstat, seen = R.os.lstat, []
 
     def lstat_swapping_on_the_second_look(path, *args, **kwargs):
-        if str(path).endswith("Scene.tsx"):
+        # Only the looks of `_read_regular` itself: `R.os` is the global `os`, and under POSIX `_final_path` resolves
+        # `/proc/self/fd/N` with `os.path.realpath`, whose own `lstat` of each component must not count as a look.
+        if str(path).endswith("Scene.tsx") and sys._getframe(1).f_code.co_name == "_read_regular":
             seen.append(path)
             if len(seen) == 2:  # the look AFTER the read: another file now holds the name
                 fresh = target.with_name("fresh.part")
@@ -547,8 +547,6 @@ async def test_a_result_that_does_not_stand_never_rebases_even_when_it_names_a_p
 
 async def test_the_already_published_catch_up_is_refused_while_a_link_is_present(bench):
     """I3 / M1: a workspace equal to the scene's current version rebases, unless a link or junction sits in it (then: conflict)."""
-
-    import _winapi
     rig = bench.rig
     bench.write("src/Scene.tsx", EDITED)
     moved = await rig.edit({"sources": {"src/Scene.tsx": EDITED}})   # another writer published exactly the workspace content
@@ -556,9 +554,9 @@ async def test_the_already_published_catch_up_is_refused_while_a_link_is_present
     outside = bench.runtime.parent.parent.parent / "outside-dir"
     outside.mkdir()
     (outside / "Leak.tsx").write_text('export const leak = "TOP-SECRET";\n', encoding="utf-8")
-    _winapi.CreateJunction(str(outside), str(bench.work / "src" / "lib2"))
+    make_dir_link(bench.work / "src" / "lib2", outside)
     error = await refused(bench, C.PUBLISH_CONFLICT)
     assert error.extra["base"] == PIN.to_dict() and (await bench.service.status())["pin"] == PIN.to_dict(), "never rebased"
-    os.rmdir(bench.work / "src" / "lib2")   # the junction itself, never its target
+    remove_dir_link(bench.work / "src" / "lib2")   # the link itself, never its target
     answer = await bench.publish()
     assert answer["publish"]["status"] == "already_published", "without the link the same workspace is the catch-up case"

@@ -39,7 +39,7 @@ import pytest
 from jarvis.adapters.openai_transcription import OpenAITranscriptionBackend
 from jarvis.domain.messages import AudioClip
 from jarvis.domain.v2 import SpeechKind, SpeechRequest
-from jarvis.v2_config import DEFAULT_CONTINUOUS_SURFACE_MODEL
+from jarvis.v2_config import DEFAULT_CONTINUOUS_SURFACE_MODEL, DEFAULT_LIVE_MODEL
 
 # Un seul interrupteur pour tout le fichier : poser la variable est un acte
 # délibéré, qui consomme du quota et sort du réseau local.
@@ -51,6 +51,9 @@ gpt_live_only = pytest.mark.skipif(
     os.getenv("JARVIS_LIVE_GPT_LIVE") != "1" or not os.getenv("OPENAI_API_KEY"),
     reason="requires JARVIS_LIVE_GPT_LIVE=1 and OPENAI_API_KEY",
 )
+# Le modèle GPT-Live éprouvé : le défaut Duplex (gpt-live-1.1) ; `OPENAI_LIVE_MODEL=gpt-live-1`
+# éprouve l'ancien modèle, toujours accepté.
+LIVE_MODEL = os.getenv("OPENAI_LIVE_MODEL", DEFAULT_LIVE_MODEL)
 
 # Le fournisseur peut être lent ; il ne doit pas pouvoir être infini.
 LIVE_TIMEOUT_S = 30.0
@@ -258,7 +261,7 @@ async def test_real_openai_gpt_live_start_and_confirmed_close():
     try:
         async with asyncio.timeout(LIVE_TIMEOUT_S):
             started = await frontend.start(VoiceFrontendConfig(
-                DuplexVoiceConfig(VoiceModelRef("openai", "gpt-live-1")),
+                DuplexVoiceConfig(VoiceModelRef("openai", LIVE_MODEL)),
                 instructions="Respond naturally and wait for audio input.",
             ), operation=operation("gpt-live-smoke-start"))
             assert started.status is VoiceOperationStatus.COMPLETED

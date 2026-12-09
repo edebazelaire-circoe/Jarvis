@@ -201,6 +201,11 @@ class RealtimeFrontendSession:
     async def send_context(self, text: str) -> None:
         self._require(await self.frontend.append_context_message(VoiceContextMessage(VoiceContextRole.USER, text), request_response=True, operation=self._operation()))
 
+    async def append_briefing(self, text: str) -> None:
+        """Contexte discret de Speech (maestro-brains-v1, Slice 03) : un message de contexte SANS réponse
+        (`append_quiet_context`) — à l'inverse de `send_context`, qui demande une réponse."""
+        self._require(await self.frontend.append_quiet_context(VoiceTextUpdate(text), operation=self._operation()))
+
     async def keepalive(self) -> None:
         await self.frontend.keepalive()
 

@@ -133,6 +133,12 @@ BRAIN_REVALIDATION_IGNORED_KIND = "core.brain.revalidation_ignored"
 #: Formulations suivies par conversation (au-delà, la plus ancienne est oubliée, tracée).
 MAX_TRACKED_PRESENTATIONS = 32
 BRAIN_NOTICE_DROPPED_KIND = "core.brain.notice_dropped"
+#: Contexte discret de Speech (maestro-brains-v1, Slice 03) remis à Voice par `brain.context.requested` (jamais une
+#: parole) ; `…_dropped` quand Core n'a pas pu le publier.
+BRAIN_CONTEXT_RELAYED_KIND = "core.brain.context_relayed"
+BRAIN_CONTEXT_DROPPED_KIND = "core.brain.context_dropped"
+#: Le message Core → Voice d'un contexte discret (même valeur que `jarvis.domain.speech_bridge.BRAIN_CONTEXT_REQUESTED`).
+BRAIN_CONTEXT_REQUESTED = "brain.context.requested"
 @dataclass(frozen=True, slots=True)
 class _SpeechEmission:
     """Issue de `_emit_speech` : publiée (et son évènement), ou la raison du refus."""
@@ -1070,6 +1076,32 @@ class BrainOrchestrator:
                   "expires_at": speech.expires_at.isoformat() if speech.expires_at else None,
                   **journal_ref(emission.event_id)},
         )
+        return True
+
+    async def announce_context(self, text: str, *, refs: dict[str, object] | None = None,
+                               conversation_id: str | None = None) -> bool:
+        """Remettre à Voice un contexte discret : ce qu'elle doit SAVOIR, jamais une parole (Slice 03 maestro-brains-v1).
+
+        Le pendant silencieux d'`announce_notice` : aucune `SpeechRequest`, aucune intention empruntée, aucun fait
+        public ajouté. Core publie `brain.context.requested` `{text, refs}` vers la conversation qui a la parole
+        (sans elle : sans conversation, la seule Voice du poste le prend) ; l'ordonnanceur de Voice l'injecte dans la
+        séance en cours (`append_briefing`). Une Voice au repos ne le reçoit pas : la séance suivante démarre avec le
+        briefing permanent (`speech_briefing` du contexte de conversation). `refs` : identifiants seulement.
+
+        Rend True si le contexte a été publié.
+        """
+
+        summary = (text or "").strip()
+        target = conversation_id or self._speaking_conversation()
+        if not summary or self._stopping:
+            self._diagnostics.emit(BRAIN_CONTEXT_DROPPED_KIND, "contexte discret non publié", level="warning",
+                                   data={"reason": "stopping" if self._stopping else "empty", "conversation_id": target})
+            return False
+        payload = {"text": summary, "refs": dict(refs or {}), "conversation_id": target}
+        await self._events.publish(ProtocolEnvelope(message_type=BRAIN_CONTEXT_REQUESTED, payload=payload,
+                                                    conversation_id=target))
+        self._diagnostics.emit(BRAIN_CONTEXT_RELAYED_KIND, "contexte discret de Speech transmis à la voix", level="info",
+                               data={"conversation_id": target, "chars": len(summary), **dict(refs or {})})
         return True
 
     # -- réveil par un changement de travail --------------------------------

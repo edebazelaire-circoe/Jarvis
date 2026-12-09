@@ -61,7 +61,7 @@ from jarvis.runtime.capture_mcp import artifact_item
 from jarvis.runtime.relations_mcp_tools import CURRENT_CALLER, RelationTools
 from jarvis.runtime.relations_mcp_tools import register as register_relation_tools
 from jarvis.runtime.journal import RuntimeJournal
-from jarvis.runtime.mcp_tool_meta import tool_annotations, tool_names
+from jarvis.runtime.mcp_tool_meta import model_visible_description, tool_annotations, tool_names
 from jarvis.runtime.settings_mcp import ConsoleMcpTarget
 from jarvis.runtime.workspace_boards import BRAIN_ORIGIN, ERROR_SENTENCES, READ_TIMEOUT_S, BoardTools, transport_failure
 
@@ -577,6 +577,7 @@ def build_server(target: ConsoleMcpTarget | None = None, *, tools: WorkspaceTool
             listed = await super().list_tools()
             for tool in listed:
                 tool.inputSchema = {**tool.inputSchema, "additionalProperties": False}
+                tool.description = model_visible_description(tool.description)  # §5.3 : même texte en 3.12/3.14
             return listed
 
         async def call_tool(self, name: str, arguments: dict[str, Any]):  # noqa: ANN201 - type de FastMCP

@@ -177,7 +177,7 @@ def test_offline_run_uses_identical_suite_and_unavailable_live_metrics(tmp_path)
     assert [[component["model_id"] for component in item["components"]] for item in modes] == [
         ["gpt-realtime-2.1-mini"],
         ["gpt-realtime-2.1-mini", "gpt-5.6-luna"],
-        ["gpt-live-1"],
+        ["gpt-live-1.1"],
     ]
     for item in modes:
         assert item["scenario_suite_fingerprint"] == report["suite"]["fingerprint"]
