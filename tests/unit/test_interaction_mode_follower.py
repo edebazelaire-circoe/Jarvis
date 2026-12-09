@@ -41,6 +41,8 @@ from jarvis.runtime.interaction_mode_observer import (
 from tests.unit.test_interaction_mode_control_plane import CHAMPS_DE_JOURNAL_AUTORISES
 
 EPOCH = "life-1"
+#: Nom de la tâche du suiveur, posé par `PersistentVoiceRuntime._start_mode_follower`.
+FOLLOWER_TASK_NAME = "jarvis-interaction-mode-follower"
 REFUSAL = (
     "PRESENTATION demande une session vocale continue : sur « un tour par appui » "
     "(voice_arch=legacy) aucun tour adressé ne peut s'ouvrir."
@@ -78,6 +80,12 @@ class FakeCore:
     Diffuser compte : l'ordonnanceur et le suiveur sont deux abonnés, et un
     double qui distribuerait chaque évènement à un seul d'entre eux ferait
     passer un vol d'évènement pour une déduplication.
+
+    Au repos, `PersistentVoiceRuntime` tient **deux** abonnés voulus : le suiveur
+    de mode et le veilleur de fin de tâche (`CompletionWatcher`,
+    docs/voice-lifecycle.md › IDLE / SLEEP → ACTIVE). Chaque flux retient donc la
+    tâche qui le lit : `follower_listening` compte ceux du suiveur, `listening`
+    tous les flux ouverts.
     """
 
     def __init__(self, *, snapshot: dict[str, object] | None = None, failures: int = 0) -> None:
@@ -87,6 +95,7 @@ class FakeCore:
         self.snapshot_reads = 0
         self.closed = False
         self._streams: list[asyncio.Queue[ProtocolEnvelope | None]] = []
+        self._owners: dict[int, str] = {}
 
     async def events(self, *, on_connected=None):  # noqa: ANN001
         self.subscriptions += 1
@@ -95,6 +104,8 @@ class FakeCore:
             raise ConnectionRefusedError("Core injoignable")
         queue: asyncio.Queue[ProtocolEnvelope | None] = asyncio.Queue()
         self._streams.append(queue)
+        # Le corps d'un générateur asynchrone s'exécute dans la tâche qui le lit : c'est l'abonné.
+        self._owners[id(queue)] = asyncio.current_task().get_name()
         try:
             if on_connected is not None:
                 on_connected()
@@ -105,6 +116,7 @@ class FakeCore:
                 yield envelope
         finally:
             self._streams.remove(queue)
+            self._owners.pop(id(queue), None)
 
     async def interaction_mode(self) -> dict[str, object]:
         self.snapshot_reads += 1
@@ -123,6 +135,12 @@ class FakeCore:
     @property
     def listening(self) -> int:
         return len(self._streams)
+
+    @property
+    def follower_listening(self) -> int:
+        """Flux lus par le suiveur de mode du runtime (sa tâche porte `FOLLOWER_TASK_NAME`)."""
+
+        return sum(1 for queue in self._streams if self._owners.get(id(queue)) == FOLLOWER_TASK_NAME)
 
     async def close(self) -> None:
         self.closed = True
@@ -224,7 +242,7 @@ async def test_mode_change_while_voice_is_idle_reaches_the_coordinator() -> None
     runtime = runtime_for(core, presentation=coordinator)
     task = asyncio.create_task(runtime.run())
     try:
-        await until(lambda: core.listening == 1)
+        await until(lambda: core.follower_listening == 1)
         await until(lambda: core.snapshot_reads == 1)
         assert runtime.runtime.state is VoiceLifecycleState.BACKGROUND
         assert runtime._speech is None, "aucun ordonnanceur : seul le suiveur peut livrer"
@@ -321,7 +339,7 @@ async def test_legacy_architecture_refuses_presentation_visibly_once() -> None:
     assert not runtime.continuous
     task = asyncio.create_task(runtime.run())
     try:
-        await until(lambda: core.listening == 1 and core.snapshot_reads == 1)
+        await until(lambda: core.follower_listening == 1 and core.snapshot_reads == 1)
 
         core.publish(mode_changed("presentation", 1))
         await until(lambda: coordinator.entry_failures == 1)
