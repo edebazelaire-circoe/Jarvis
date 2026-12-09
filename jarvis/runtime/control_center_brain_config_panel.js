@@ -999,9 +999,9 @@
   box-shadow:0 0 18px -4px var(--bcp-accent),inset 0 0 12px color-mix(in srgb,var(--bcp-accent) 25%,transparent)}
 .bcp-titles{min-width:0;flex:1}
 .bcp-eyebrow{margin:0;font-size:12px;color:var(--bcp-ink-2)}
-.bcp-titles h2{margin:0;font-size:20px;font-weight:600;line-height:1.2;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bcp-titles h2{margin:0;font-size:20px;font-weight:600;line-height:1.2;letter-spacing:-.01em;overflow-wrap:anywhere}
 .bcp-titles h2:focus{outline:none}
-.bcp-sub{margin:2px 0 0;font-size:12px;color:var(--bcp-ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bcp-sub{margin:2px 0 0;font-size:12px;color:var(--bcp-ink-2);overflow-wrap:anywhere}
 .bcp-sub code,.bcp-win code{font-family:var(--set-mono,monospace);font-size:11.5px;color:var(--bcp-ink-2)}
 .bcp-icon{display:grid;place-items:center;width:32px;height:32px;flex:none;border-radius:var(--set-r-sm,10px);border:1px solid transparent;background:none;color:var(--bcp-ink-2);cursor:pointer}
 .bcp-icon:hover{border-color:var(--bcp-hair);color:var(--bcp-ink)}
