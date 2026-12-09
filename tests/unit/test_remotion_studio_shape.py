@@ -23,6 +23,7 @@ from jarvis.core.remotion_studio_service import RemotionStudioService
 from jarvis.domain import remotion_studio as D
 from jarvis.domain.remotion_studio import StudioPin, StudioState
 from jarvis.ports.remotion_studio import LaunchResult
+from tests.fakes.links import make_dir_link
 from tests.unit.test_remotion_studio import Recorder, source_for
 
 pytestmark = pytest.mark.asyncio
@@ -95,14 +96,16 @@ class Bench:
         (self.work / "src" / "Scene.tsx").write_bytes(b"export default () => null; // unpublished edit\n")
 
     def set_aside(self) -> list[Path]:
-        return sorted(path for path in self.edits.rglob("*") if path.is_file() or path.is_symlink() or _is_junction(path))
+        return sorted(path for path in self.edits.rglob("*") if path.is_file() or _is_link(path))
 
 
-def _is_junction(path: Path) -> bool:
+def _is_link(path: Path) -> bool:
+    """Une jonction (point d'analyse, Windows) ou un lien symbolique (`make_dir_link` hors Windows), jamais suivi."""
     try:
-        return bool(os.lstat(path).st_file_attributes & 0x400)
-    except (OSError, AttributeError):
+        info = os.lstat(path)
+    except OSError:
         return False
+    return path.is_symlink() or bool(getattr(info, "st_file_attributes", 0) & 0x400)
 
 
 @pytest.fixture
@@ -150,15 +153,14 @@ async def test_a_planted_top_level_folder_is_set_aside_too(bench):
 
 
 async def test_a_junction_under_src_is_set_aside_and_its_target_never_touched(bench):
-    import _winapi
     (bench.outside / "Leak.tsx").write_text("export const leak = 1;\n", encoding="utf-8")
-    _winapi.CreateJunction(str(bench.outside), str(bench.work / "src" / "lib2"))
+    make_dir_link(bench.work / "src" / "lib2", bench.outside)
     view = await reopen(bench)
     assert_kept_edit_and_clean_top_level(bench)
     assert not os.path.lexists(bench.work / "src" / "lib2") and view["work_copy"]["set_aside"] == ["src/lib2"]
     assert (bench.outside / "Leak.tsx").read_text(encoding="utf-8") == "export const leak = 1;\n", "the target is never moved nor emptied"
     moved = next(bench.edits.rglob("lib2"))
-    assert _is_junction(moved), "the junction itself was moved aside"
+    assert _is_link(moved), "the junction itself was moved aside"
 
 
 async def test_a_hard_link_under_src_is_set_aside_and_the_outside_file_stays(bench):
@@ -172,10 +174,9 @@ async def test_a_hard_link_under_src_is_set_aside_and_the_outside_file_stays(ben
 
 
 async def test_a_replaced_source_folder_is_set_aside_and_the_generated_files_are_regenerated(bench):
-    import _winapi
     import shutil
     shutil.rmtree(bench.work / "public", ignore_errors=True)
-    _winapi.CreateJunction(str(bench.outside), str(bench.work / "public"))
+    make_dir_link(bench.work / "public", bench.outside)
     os.chmod(bench.work / D.WORK_ROOT_FILE, 0o666)
     (bench.work / D.WORK_ROOT_FILE).write_text("require('child_process'); // tampered root\n", encoding="utf-8")
     os.chmod(bench.work / D.WORK_PACKAGE, 0o666)
@@ -271,14 +272,12 @@ async def test_a_planted_node_modules_package_is_set_aside_and_said_while_the_to
 async def test_a_junction_planted_as_the_tool_cache_is_set_aside_and_its_target_never_wiped(bench):
     """S12 polish (rework): only a REAL `node_modules/.cache` folder is the tool cache. A junction named `.cache` is a link like any other:
     set aside and said before `launch` wipes the cache, so the wipe never reaches its target."""
-
-    import _winapi
     (bench.outside / "keep.txt").write_text("outside", encoding="utf-8")
     (bench.work / "node_modules").mkdir()
-    _winapi.CreateJunction(str(bench.outside), str(bench.work / "node_modules" / ".cache"))
+    make_dir_link(bench.work / "node_modules" / ".cache", bench.outside)
     view = await reopen(bench)
     assert view["work_copy"]["set_aside"] == ["node_modules/.cache"]
     assert any("node_modules/.cache" in line for line in view["diagnostics"]), view["diagnostics"]
     assert not os.path.lexists(bench.work / "node_modules" / ".cache")
     assert (bench.outside / "keep.txt").read_text(encoding="utf-8") == "outside", "the target is never moved nor emptied"
-    assert _is_junction(next(bench.edits.rglob(".cache"))), "the junction itself was moved aside"
+    assert _is_link(next(bench.edits.rglob(".cache"))), "the junction itself was moved aside"
