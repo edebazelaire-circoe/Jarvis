@@ -193,7 +193,9 @@ enregistré reste utilisé tel quel : rien ne le réécrit vers 1.1, il suffit d
 choisir l'autre modèle dans la liste. Les deux modèles parlent le même protocole
 Live ; Maestro borne chaque ajout de contexte à 500 octets (le fournisseur
 accepte 500 tokens, une limite plus large). La session réelle `gpt-live-1.1`
-reste à prouver sur un poste qui a une clé OpenAI (`JARVIS_LIVE_GPT_LIVE=1`). Laissée sur « Projection de compatibilité », Voice suit le
+reste à prouver sur un poste qui a une clé OpenAI (`JARVIS_LIVE_GPT_LIVE=1`, ou
+`scripts/maestro_duplex_recette.py --steps all`, qui écrit un rapport sans clé ; mode
+assistant : `docs/symphonia-assistant-mode.md` § 5 bis, dépannage et retour arrière). Laissée sur « Projection de compatibilité », Voice suit le
 **« Mode vocal historique »**, rangé sous « Compatibilité et invariants avancés » :
 « Un tour par appui » (`legacy`) ou « Conversation continue (jusqu'à F9) »
 (`continuous_brain`), avec la « Pile vocale de compatibilité ». Le bouton

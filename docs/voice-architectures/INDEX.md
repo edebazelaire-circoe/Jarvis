@@ -146,6 +146,12 @@ Maestro rules (`maestro.live.assistant.v1`, `domain/live_prompt.py`) and every d
 the Symphonia PA; reflex exchanges are traced locally (`runtime/live_exchange_trace.py`). Contract:
 [symphonia-assistant-mode.md](../symphonia-assistant-mode.md) §§ 3 and 5 bis.
 
+Convergence and real-provider recette (2026-12-09, same task, Slice 05). The same French task list runs through Duplex
+1.1 and `continuous_brain` against one fake PA (`tests/integration/test_maestro_assistant_convergence.py`: one PA turn
+per business request in both, none for Duplex reflexes, no duplicate speech, failure said, one voice switch on the same
+PA conversation). The real-provider proof is `scripts/maestro_duplex_recette.py`, run on the Human's Windows PC; until
+it passes, the Duplex default is **shipped pending that recette**. Contract: symphonia-assistant-mode.md § 5 bis.
+
 Original voices (Prompt-to-Voice, 2026-12-08, same task, Slice 03). Duplex reads its own voice selection
 (`live_voice`: a built-in name or a `voice_…` id of the local inventory `custom_voices`), separate from the shared
 Realtime voice that every other composition keeps; `VoiceComposition.configuration_id` carries it only when it is
@@ -173,7 +179,7 @@ Evidence is controlled transport only (`tests/unit/test_openai_live_frontend.py`
 frozen wire `tests/fixtures/live_wire/session_start_gpt_live_1_1.json`); **a real
 `gpt-live-1.1` session is not yet proven** — no provider key on the VPS; the opt-in
 smoke (`JARVIS_LIVE_GPT_LIVE=1`, `OPENAI_LIVE_MODEL` to pick the other model) targets
-1.1 by default.
+1.1 by default, and `scripts/maestro_duplex_recette.py --steps session` records the real echo.
 
 Canonical flush and local input watermarks guard result injection. Thinking is
 quiet; commentary requests speech; neither ACK nor generated transcript proves

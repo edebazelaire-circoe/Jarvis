@@ -225,6 +225,11 @@ longueur seulement).
 Prérequis : clé OpenAI d'un projet **hors ZDR** ayant accès à GPT-Live et aux voix ; Maestro à jour sur la branche ;
 Voice en veille pendant les écoutes.
 
+Machine d'abord : `scripts/maestro_duplex_recette.py --create-voice --steps all` (ou `--voice-id voice_…`) prouve
+sans la page l'écho du modèle 1.1, `{"id"}` + note sur 1.1, l'écoute sans audio d'entrée, la délégation découpée et la
+forme d'un refus de voix ; la création n'a lieu qu'une fois (inventaire du bac à sable). Rapport JSON + Markdown sans
+clé. Puis, à la main :
+
 1. `GET /api/voices` (ou la page, Slice 04) : `api_key_set: true`, `composition.duplex: true`.
 2. Créer avec la description d'exemple : 201, un `voice_…` ; un second envoi identique rend 200 `reused` sans appel
    (vérifier dans le tableau de bord OpenAI qu'une seule voix existe).

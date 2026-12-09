@@ -316,6 +316,10 @@ Détails fixés par l'implémentation :
 
 ## 5 bis. Un tour vocal en Duplex : GPT-Live réflexe, le PA seul Core — [construit] [éprouvé sur faux] (D04 révisée, tâche maestro-duplex-live11-custom-voices, Slice 02)
 
+> **Statut du défaut (2026-12-09).** Duplex GPT-Live 1.1 est la composition par défaut du mode assistant, **livrée
+> sous réserve de la recette Windows** (HV-05-00 à HV-05-09, `scripts/maestro_duplex_recette.py`) : rien n'est
+> confirmé contre le vrai fournisseur tant qu'elle n'est pas passée. Le retour arrière « Continu » reste à un clic.
+
 ```
  micro ⇄ GPT-Live 1.1 (session Live, règles maestro.live.assistant.v1)
             │  réflexe (salut, accusé, clarification…) ─► parlé tout de suite ─► trace locale `voice.live.exchange` (Q3)
@@ -446,6 +450,50 @@ du PA en Duplex, voie spéculative `409`, réponse d'un tour abandonné jamais d
 `tests/unit/test_symphonia_assistant_containment.py` (composition, réglage, démarrage et minuteur).
 **Non prouvé ici** : le comportement du vrai GPT-Live 1.1 (taux de délégation, respect de la liste des réflexes,
 paraphrase des commentary, append portant un `delegation_id` sur le vrai fil) — recette Windows (L1), Slice 05.
+
+**Convergence des deux compositions (Slice 05).** `tests/integration/test_maestro_assistant_convergence.py` passe la
+**même** liste de tâches françaises dans Duplex 1.1 et dans `continuous_brain`, contre le même Core en mode assistant
+et le même faux PA : salut, question privée, demande d'action, correction en cours de phrase, silence, panne du PA,
+parole simultanée, voix changée. Côté `continuous_brain`, c'est le vrai `PersistentVoiceRuntime` (pont, ordonnanceur
+de parole) sur un faux fil Realtime. Résultat sur faux (2026-12-09) :
+
+| Tâche | Tours PA Duplex | Tours PA Continu | Ce qui est dit |
+| --- | --- | --- | --- |
+| salut | 0 (réflexe) | 1 | Duplex : la réponse de GPT-Live seul ; Continu : la réponse du PA |
+| question privée, action, correction, voix changée | 1 chacune | 1 chacune | la réponse du PA, une fois ; le PA reçoit la même demande entière dans les deux |
+| silence (délégation sans mots / transcription vide) | 0 | 0 | Duplex : `NOT_HEARD_NOTICE` une fois ; Continu : rien |
+| panne du PA | 1 | 1 | « L'assistant de Symphonia n'a pas pu traiter la demande. », rien d'autre |
+| parole simultanée (« Attends. » pendant la réponse) | 0 | 0 | Duplex : la réponse reste donnée à GPT-Live (le fournisseur gère la coupure) ; Continu : lecture coupée (`response.cancel` + `conversation.item.truncate`), interjection écartée (`short_near_playback`) |
+
+Une seule Maestro Session de bout en bout dans les deux, bascule de voix comprise ; aucune action exécutée, aucune
+confirmation avant le résultat. Voix changée : Duplex fait **une** bascule et rouvre GPT-Live 1.1 avec
+`{"id": "voice_…"}` et la note après les règles ; `continuous_brain` n'en fait aucune. Les champs de timing (`submit_ms`,
+`pa_result_ms`, `first_audio_ms` `ack`/`result`, `response_ms` des réflexes ; côté Continu `voice.latency.
+brain_turn_accepted` et `first_brain_audio`) existent et s'ordonnent ; leurs valeurs viennent d'une horloge de test et
+**ne mesurent aucune performance**. `JARVIS_CONVERGENCE_REPORT=<fichier>` écrit le relevé.
+
+**Recette fournisseur réel.** `scripts/maestro_duplex_recette.py`, lancé sur le PC Windows (seul poste avec une clé) :
+séance 1.1 et écho du modèle, délégation client répondue en segments `commentary` sur le `delegation_id`, voix
+`{"id"}` et note, écoute sans audio d'entrée, voix inconnue et reprise ; une voix de démonstration créée seulement
+avec `--create-voice`, jamais deux fois. Mode d'emploi et validation humaine :
+`tasks/maestro-duplex-live11-custom-voices/slices/05-final-e2e/RUNBOOK.md` (tant que la tâche est ouverte).
+
+**Dépannage.**
+
+| Symptôme | Cause | Remède |
+| --- | --- | --- |
+| La Voix ne démarre pas, « clé du fournisseur vocal manque » | aucune clé OpenAI | Réglages › Connexions › Fournisseurs (édition complète : Plugins & MCP) |
+| Création d'une voix refusée en 403 | organisation en Zero Data Retention ou clé sans accès aux voix | autre organisation ; les séances et l'écoute restent possibles avec une voix intégrée |
+| Voix choisie non entendue, ligne « refusée » dans le bloc voix | voix supprimée ou d'une autre organisation : la séance a rouvert avec la précédente (`voice.live_voice.refused`) | choisir une autre voix ou la recréer |
+| Séance fermée aussitôt, « unexpected Live model » | l'écho `session.started` n'est ni le modèle demandé ni un instantané daté de lui | revenir à « Continu » ; signaler l'écho exact (recette, étape `session`) |
+| « L'assistant est indisponible » / « on ne sait pas si la demande lui est parvenue » | Core ou Symphonia injoignable | comportement voulu : rien n'est simulé ; vérifier Symphonia |
+| Une question privée reçoit une réponse sans tour PA | GPT-Live n'a pas délégué (règle probabiliste) | trace `voice.live.exchange` `reflex` qui affirme un fait : à signaler ; retour arrière « Continu » si répété |
+
+**Limites connues.** La délégation est une décision du modèle, renforcée par les règles, jamais garantie ; GPT-Live
+n'a pas d'annulation de délégation (couper la parole coupe l'audio, pas le travail du PA) ; une séance WebSocket
+ouverte est facturée en actif (≤ 5 min après le dernier mot) ; les voix originales n'existent qu'en Duplex ; aucune
+liste ni suppression de voix chez le fournisseur (l'inventaire est local) ; les timings réels ne sont connus qu'après la
+recette Windows.
 
 **Voix de Maestro en Duplex.** La session GPT-Live prend la sélection Live (`live_voice` : voix intégrée ou voix
 originale créée par Prompt-to-Voice) ; sa description entre dans les instructions comme note d'interprétation, après
