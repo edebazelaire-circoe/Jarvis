@@ -83,6 +83,22 @@ def _until(js: str, ms: int = 8000, name: str | None = None) -> dict:
     return {"until": js, "ms": ms, "name": name or js}
 
 
+def _after_shot(marker: Path, action) -> asyncio.Future:  # noqa: ANN001
+    """Run `action()` (a coroutine) once the harness has written `marker` (a `{"shot": marker}` step).
+
+    The page's own readiness, not a wall-clock delay, decides when Core changes under it: how long
+    a cold Chrome takes to load the Control Center varies from one host to the next (beyond 5 s on
+    a loaded Linux host), and a change made before the page reached the observed step made it
+    observe a different story."""
+
+    async def run():
+        while not marker.exists():
+            await asyncio.sleep(0.05)
+        return await action()
+
+    return asyncio.ensure_future(run())
+
+
 def _open_wheel() -> list[dict]:
     return [{"click": ANCHOR}, _until(OPENED, 3000, "opened")]
 
@@ -304,17 +320,16 @@ async def test_status_loss_keeps_stop_and_refuses_start(stack, tmp_path):
     loop = asyncio.get_running_loop()
     steps: dict = {}
 
-    def down() -> None:
-        steps["down"] = asyncio.ensure_future(stack.server.stop())
-
     def up() -> None:
         steps["up"] = asyncio.ensure_future(stack.server.start())
 
     status = await stack.call("POST", "/api/captures/start", json={"channel": "audio"})
     assert status[0] == 201
-    loop.call_later(5.0, down)
+    # Core tombe une fois l'enregistrement vu en cours par la page, pas à une heure fixe.
+    marker = tmp_path / "status-live.png"
+    steps["down"] = _after_shot(marker, stack.server.stop)
     out = await _drive(stack.url, [
-        _until(_chip("audio"), 5000, "live"), {"read": "live"},
+        _until(_chip("audio"), 5000, "live"), {"read": "live"}, {"shot": str(marker)},
         _until("!window.JarvisCaptureRail.view().reachable", 12000, "lost"), {"wait": 300}, {"read": "lost"},
         _shot(tmp_path, "status-loss"),
         # Démarrer n'est pas possible : rien ne part, la lecture est relancée.
@@ -334,7 +349,7 @@ async def test_status_loss_keeps_stop_and_refuses_start(stack, tmp_path):
     assert any("capture_rail.status_lost" in line for line in out["console"])
     del refused
     # Core revient : la vérité aussi, et l'arrêt part pour de vrai.
-    await steps["down"]
+    await asyncio.wait_for(steps["down"], 30)
     loop.call_later(1.0, up)
     out = await _drive(stack.url, [
         _until(_chip("audio"), 12000, "back"), {"read": "back"},
@@ -601,24 +616,20 @@ async def test_an_open_capture_tree_follows_core_without_being_reopened(stack, t
     audio démarrée ailleurs coche sa ligne, son arrêt la décoche ; le sous-menu reste ouvert, le focus
     clavier reste sur sa ligne, et rien n'est démarré ni arrêté par la page."""
 
-    loop = asyncio.get_running_loop()
-    holder: dict = {}
-
-    def start() -> None:
-        holder["start"] = asyncio.ensure_future(stack.call("POST", "/api/captures/start", json={"channel": "audio"}))
-
-    loop.call_later(4.5, start)
+    # L'audio démarre ailleurs une fois l'arbre ouvert et relu, pas à une heure fixe.
+    marker = tmp_path / "capture-tree-open.png"
+    holder = {"start": _after_shot(marker, lambda: stack.call("POST", "/api/captures/start", json={"channel": "audio"}))}
     out = await _drive(stack.url, [
         _until(SETTLED, 5000, "settled"),
         {"focus": ANCHOR}, {"key": "Enter"}, _until(OPENED, 3000),
         {"key": "ArrowDown"}, {"key": "ArrowDown"}, {"key": "ArrowDown"}, {"key": "ArrowRight"},
-        _until(CAPTURE_TREE, 3000, "tree"), {"key": "ArrowDown"}, {"read": "before"},
+        _until(CAPTURE_TREE, 3000, "tree"), {"key": "ArrowDown"}, {"read": "before"}, {"shot": str(marker)},
         _until("(document.querySelector('#toolWheel .tw-item[data-tw-item=audio]')||{}).getAttribute"
                "&&document.querySelector('#toolWheel .tw-item[data-tw-item=audio]').getAttribute('aria-checked')==='true'",
                12000, "checked-live"),
         {"read": "live"}, _shot(tmp_path, "capture-tree-live-refresh"),
     ], tmp_path=tmp_path)
-    await holder["start"]
+    await asyncio.wait_for(holder["start"], 30)
     r = out["reads"]
     before = {i["id"]: i for i in r["before"]["items"]}
     live = {i["id"]: i for i in r["live"]["items"]}
