@@ -370,8 +370,12 @@ def test_constructor_guards_refuse_free_text_in_the_output() -> None:
     with pytest.raises(ValueError):
         CueDecision(Verdict.AMBIGUOUS, candidates=("passons à la suite",))  # type: ignore[arg-type]
     for frozen in (ev, CueMatch(A, 1, ev)):
-        with pytest.raises(dataclasses.FrozenInstanceError):
+        # Nom hors champs d'une dataclass `frozen=True, slots=True` : FrozenInstanceError, ou TypeError sous les
+        # CPython dont le `__setattr__` généré vise la classe d'avant `slots` (3.12, 3.14.4). Refusé dans les deux cas.
+        before = getattr(frozen, "cue_id", None)
+        with pytest.raises((dataclasses.FrozenInstanceError, TypeError)):
             frozen.cue_id = "x"  # type: ignore[misc]  # noqa: B010
+        assert getattr(frozen, "cue_id", None) == before
 
 
 def test_the_output_types_have_no_free_text_field() -> None:
