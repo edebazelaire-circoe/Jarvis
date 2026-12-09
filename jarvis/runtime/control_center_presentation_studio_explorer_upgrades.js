@@ -29,7 +29,10 @@
 #${HOST_ID} .jvx-upg-body[hidden]{display:none}
 #${HOST_ID} .jvx-upg-title{margin:0;font-size:14px;font-weight:650}
 #${HOST_ID} .jvx-upg-note{margin:0;color:var(--jvx-mute);font-size:12.5px}
-#${HOST_ID} .jvx-upg-status{margin:0;color:var(--jvx-mute);font-size:13px;font-variant-numeric:tabular-nums}
+/* Repliée, la zone tient sur la ligne de son titre : l'état prend la place qui reste et, si elle manque de peu (police plus
+   large que Segoe UI), passe à la ligne EN LUI-MÊME (base 200 px, jamais plus large que son texte) au lieu de pousser
+   l'état et « Relire » sur une seconde ligne de la zone. Rien n'est coupé. */
+#${HOST_ID} .jvx-upg-status{flex:1 1 200px;min-width:0;max-width:max-content;margin:0;color:var(--jvx-mute);font-size:13px;font-variant-numeric:tabular-nums}
 #${HOST_ID} .jvx-upg-status[data-tone="warn"]{color:var(--jvx-warn)}
 #${HOST_ID} .jvx-upg-list{margin:0;padding:0;list-style:none;display:grid;gap:8px;max-height:30vh;overflow:auto}
 #${HOST_ID} .jvx-upg-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 14px;align-items:center;padding:8px 10px;border-radius:9px;border:1px solid var(--jvx-line);background:rgba(255,255,255,.03)}
