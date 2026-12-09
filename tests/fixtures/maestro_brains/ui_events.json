@@ -110,6 +110,8 @@
         "ui_agent_key": "ui_brain",
         "error_code": "maestro_session_unavailable",
         "stage": "session",
+        "subject": "la carte de Lyon",
+        "origin": "task",
         "run_id": "event-ui_brain-20261208210000",
         "correlation_id": "turn-7",
         "source_refs": [

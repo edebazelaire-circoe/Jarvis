@@ -78,6 +78,8 @@ DEGRADED_WORDS: Mapping[str, str] = {
     "events_module_missing": "L’agent n’a pas le module « events » : il ne recevrait aucun événement.",
     "speech_module_missing": "L’agent n’a pas le module « maestro_speech » : il ne peut pas briefer la voix.",
     "task_reports_not_subscribed": "L’agent n’est pas encore abonné aux comptes rendus de tâche du PA.",
+    "ui_failures_not_subscribed": "L’agent n’est pas encore abonné aux affichages qui échouent : il ne pourrait pas "
+                                  "les signaler.",
     "ui_requests_not_subscribed": "L’agent n’est pas encore abonné aux demandes d’affichage du PA.",
     "maestro_session_absent": "Aucun écran Maestro n’est connecté à Symphonia en ce moment.",
     "maestro_ui_capabilities_missing": "Ce Maestro n’a pas déclaré ses capacités d’écran à Symphonia.",

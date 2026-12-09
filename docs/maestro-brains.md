@@ -13,7 +13,7 @@
   - `SpeechAnnouncement` / `SpeechPublication` : une annonce du long-poll de genre `speech_publication`
     (`mode` `silent_context` ou `speak`, `verbatim` exceptionnel, `supersedes`) ;
   - lecture des raisons de disponibilité (Slices 02 et 05 : `events_module_missing`, `speech_module_missing`,
-    `task_reports_not_subscribed`, `ui_requests_not_subscribed`, `maestro_session_absent`,
+    `task_reports_not_subscribed`, `ui_failures_not_subscribed`, `ui_requests_not_subscribed`, `maestro_session_absent`,
     `maestro_ui_capabilities_missing`) et des clés de réglages par rôle (`ROLE_SETTING_KEYS` : Speech
     `rebrief_max_items`, UI `max_mutations_per_run`, `preferred_forms` ; nommées, jamais revalidées ici) ;
   - `VoiceObservation` + `observations_request` : ce que Voice a réellement dit ou entendu (`confirmed` /
@@ -110,6 +110,17 @@ tour, rafale de re-briefing, envoi des observations seulement lié, vrai Core de
 encadré ; l'observation `confirmed` est revenue et Speech a marqué l'item `spoken` ; une nouvelle Maestro Session a
 reçu le re-briefing en `thinking` seulement. **Non prouvé ici** : le comportement du vrai GPT-Live face au cadre
 « avec tes mots » / « mot pour mot » et au `thinking` (recette Windows de la tâche Duplex).
+
+### Un affichage qui échoue est dit, une fois (Issue I-06)
+
+Symphonia abonne toujours Speech à `maestro.ui.failed.v1` (intention requise, contrat § 3.4 et § 5.9) : quand l'UI
+Brain (ou son filet `ui_brain_no_report`) n'a pas pu montrer ce que la personne a demandé, Speech publie `SPEAK` une
+fois (`ui:<request_id>` : ce qui n'a pas pu s'afficher, l'échec portant le `subject` de la demande, et le repli —
+Voice le dit de vive voix), sauf si Voice l'a déjà dit. Côté Maestro, **rien de neuf** : c'est une publication comme
+les autres, remise par la même voie (Core → Voice `commentary`). Seule la lecture des rôles connaît une raison de plus,
+`ui_failures_not_subscribed` (« L’agent n’est pas encore abonné aux affichages qui échouent »), lue par
+`maestro_brains.READINESS_REASONS` et dite par le graphe (`maestro_brain_graph.DEGRADED_WORDS`). Fixtures
+`brain_states.json` (cet état) et `ui_events.json` (l'échec porte `subject` et `origin`) : copies à l'octet de Symphonia.
 
 ### Migration (historique → Speech)
 

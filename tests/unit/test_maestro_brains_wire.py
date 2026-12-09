@@ -37,6 +37,9 @@ def test_every_state_fixture_parses() -> None:
     states = {name: mb.BrainBinding.from_payload(payload) for name, payload in load("brain_states.json").items()}
     assert {item.state for item in states.values()} == mb.BRAIN_STATES
     assert states["unavailable_agent_disabled"].degraded_reason == "agent_disabled"
+    # Issue I-06: Speech's second required wake (`maestro.ui.failed.v1`) has its own readiness reason.
+    failures = states["unavailable_ui_failures_not_subscribed"]
+    assert failures.degraded_reason == "ui_failures_not_subscribed" and failures.fallback == "legacy_announcements"
     assert mb.BrainBinding.from_payload(load("brain_update_response.json")["brain"]).runs
 
 

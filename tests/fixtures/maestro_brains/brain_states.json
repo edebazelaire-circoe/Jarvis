@@ -189,6 +189,40 @@
     "settings": {},
     "last_activity": null
   },
+  "unavailable_ui_failures_not_subscribed": {
+    "role": "speech",
+    "role_key": "maestro_speech",
+    "maestro_brain_id": "luna",
+    "agent_key": "speech_brain",
+    "agent_identity": "",
+    "display_name": "Speech Brain",
+    "enabled": true,
+    "state": "unavailable",
+    "degraded_reason": "ui_failures_not_subscribed",
+    "fallback": "legacy_announcements",
+    "source": "assignment",
+    "subscriptions": [
+      {
+        "descriptor_key": "assistant.task.reported.v1",
+        "filters": {
+          "voice_delivery": "speech_brain"
+        },
+        "status": "active",
+        "managed": true,
+        "subscription_id": "brain-speech-a1b2c3d4e5f6a7b8c9d0e1f2"
+      },
+      {
+        "descriptor_key": "maestro.ui.failed.v1",
+        "filters": {},
+        "status": "pending",
+        "managed": true,
+        "subscription_id": null,
+        "note": "this agent cannot see this event type"
+      }
+    ],
+    "settings": {},
+    "last_activity": null
+  },
   "task_default": {
     "role": "task",
     "role_key": "personal_assistant",
