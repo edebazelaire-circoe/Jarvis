@@ -912,7 +912,7 @@ BOARD_DROP_SCRIPT_MARKER = "/*__CONTROL_CENTER_BOARD_DROP_JS__*/"
 SCREENSHOT_PREVIEW_SCRIPT_FILE = "control_center_screenshot_preview.js"
 SCREENSHOT_PREVIEW_SCRIPT_MARKER = "/*__CONTROL_CENTER_SCREENSHOT_PREVIEW_JS__*/"
 
-#: Architectures vocales proposées dans Réglages › Avancé & diagnostic › Architecture &
+#: Architectures vocales proposées dans Réglages › Avancé & Diagnostics › Architecture &
 #: compatibilité (l'ancien onglet « Mode vocal »). Comme le reste
 #: de l'écran, leur libellé vit ici et non dans la page. `{key}` est remplacé
 #: par la touche de réveil courante.

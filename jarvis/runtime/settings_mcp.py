@@ -176,7 +176,7 @@ BAREHANDS_OPTIONS: tuple[dict[str, Any], ...] = (
 #: et ne sont pas recopiées : elles sont lues dans la projection. Celles-ci sont
 #: les familles que la projection ne nomme pas elle-même.
 EXTRA_CATEGORIES: tuple[tuple[str, str], ...] = (
-    ("hands", "Bare Hands (Réglages › Interface & interactions › Bare Hands)"),
+    ("hands", "Bare Hands (Réglages › Interface & Interactions › Bare Hands)"),
     ("scene", "Scène constellation"),
     ("agent", "Agent / CLI"),
     ("self_development", "Auto-développement"),

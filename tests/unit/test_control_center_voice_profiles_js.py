@@ -213,6 +213,16 @@ def test_missing_key_is_said_before_creating_with_a_way_to_connexions(tmp_path, 
     assert "data-vp-key-missing" in html and "data-vp-open-keys" in html
 
 
+@pytest.mark.parametrize("surfaces,page", [("visible", "Plugins & MCP"), ("hidden", "Connexions")])
+def test_the_keys_link_names_the_page_of_the_edition_the_person_sees(tmp_path, surfaces, page):
+    """Une clé manquante ou refusée envoie vers la page des clés sous le nom que l'édition montre (registre des
+    Réglages, `categoryLabel`) : « Plugins & MCP » en édition complète, « Connexions » en édition produit."""
+    registry = ROOT / "jarvis" / "runtime" / "control_center_settings_registry.js"
+    expression = (f"(globalThis.settingsEditionOptions=()=>({{developerSurfaces:{json.dumps(surfaces)}}}),"
+                  f"globalThis.JarvisSettingsRegistry=require({json.dumps(str(registry))}),M.keysPage())")
+    assert node_eval(tmp_path, expression) == f"Réglages › {page} › Fournisseurs"
+
+
 ERRORS = [
     ({"code": "voice_provider_key_missing", "message": "Aucune clé OpenAI sur ce poste : ajoutez-la dans Réglages › Connexions.",
       "status": 503}, ["Aucune clé OpenAI sur ce poste", "Code voice_provider_key_missing"], True),

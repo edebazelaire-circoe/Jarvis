@@ -22,6 +22,7 @@ from jarvis.environment import load_project_environment
 from jarvis.runtime.crash_guard import install_asyncio_crash_guard, install_crash_guard, report_fatal
 from jarvis.runtime.factory import create_runtime
 from jarvis.runtime.health import run_health_checks
+from jarvis.runtime.settings_pages import settings_destination
 from jarvis.runtime.voice import VoiceRuntime
 from jarvis.security.session_token import generate_session_token
 
@@ -1354,7 +1355,7 @@ async def _run_voice_v2() -> int:
         switch_bus.mark_pending_restart_failed(code="replacement_configuration_invalid")
         raise RuntimeError(
             f"Architecture vocale inconnue ou configuration invalide dans les réglages du Control Center : « {arch_override} ». "
-            "Choisissez-la de nouveau dans Réglages › Avancé & diagnostic › Architecture & compatibilité, puis relancez Voice."
+            "Choisissez-la de nouveau dans Réglages › Avancé & Diagnostics › Architecture & compatibilité, puis relancez Voice."
         ) from exc
     arch_source = "settings" if arch_override else ("env" if os.getenv("JARVIS_VOICE_ARCH", "").strip() else "default")
     if assistant_mode.is_symphonia:
@@ -1412,7 +1413,7 @@ async def _run_voice_v2() -> int:
         switch_bus.mark_pending_restart_failed(code="replacement_credentials_missing")
         raise RuntimeError(
             f"La pile vocale « {stack.label} » a besoin d'une clé {provider.label}. "
-            "Ajoutez-la dans Réglages › Connexions du Control Center, "
+            f"Ajoutez-la dans {settings_destination('connections', 'providers')} du Control Center, "
             f"ou définissez {env_names} dans le .env du projet, puis relancez Voice."
         )
     core = LocalCoreClient(host=settings.core_host, port=settings.core_port, token=token)
@@ -1486,7 +1487,7 @@ async def _run_voice_v2() -> int:
             raise RuntimeError(
                 "La pile Gemini Live ne prend pas en charge l'architecture continuous_brain. "
                 "Choisissez la pile OpenAI Realtime dans les réglages, ou repassez l'architecture "
-                "sur « Un tour par appui » (Réglages › Avancé & diagnostic › Architecture & compatibilité, ou JARVIS_VOICE_ARCH=legacy)."
+                "sur « Un tour par appui » (Réglages › Avancé & Diagnostics › Architecture & compatibilité, ou JARVIS_VOICE_ARCH=legacy)."
             )
         if not realtime_model:
             raise RuntimeError(

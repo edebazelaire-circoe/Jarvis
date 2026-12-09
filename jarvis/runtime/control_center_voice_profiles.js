@@ -69,7 +69,7 @@
   });
   /* Ce qu'il faut faire ensuite, quand le message du serveur ne le dit pas déjà. */
   const NEXT=Object.freeze({
-    voice_provider_unauthorized:'Vérifiez ou remplacez la clé dans Réglages › Connexions.',
+    voice_provider_unauthorized:'Vérifiez ou remplacez la clé OpenAI de ce poste (lien ci-dessous).',
     voice_provider_forbidden:'Le projet de cette clé doit avoir accès aux voix GPT-Live et ne pas être en Zero Data Retention.',
     voice_provider_rate_limited:'Réessayez plus tard ; au-delà de 100 voix, l’organisation ne peut plus en créer.',
     voice_provider_invalid:'Reformulez la description (voix adulte, originale, sans nom de personne ni de personnage).',
@@ -82,6 +82,17 @@
 
   /* `{code, message, detail, provider_status, provider_message, status}` → ce que montre la région d'erreur : le message
      du serveur (sinon la phrase de repli du code), puis un fait par ligne. */
+  /* La page des clés comme la personne la lit dans cette édition (« Plugins & MCP » en édition complète,
+     « Connexions » en édition produit) : le registre des Réglages en décide (`categoryLabel`), jamais un libellé
+     recopié ici. Sans registre (module seul), le libellé de l'édition produit. */
+  function keysPage(){
+    const R=root.JarvisSettingsRegistry;
+    const options=typeof root.settingsEditionOptions==='function'?root.settingsEditionOptions():undefined;
+    const page=R&&typeof R.categoryLabel==='function'?R.categoryLabel('connections',options,R.page):'Connexions';
+    const section=R&&R.page&&typeof R.page.section==='function'&&R.page.section('providers');
+    return ['Réglages',page,section?section.label:'Fournisseurs'].join(' › ');
+  }
+
   function describeError(err,action){
     const e=err||{},code=e.code||'',title=e.message||MESSAGES[code]||'Échec sans message du serveur.';
     const lines=[];
@@ -171,7 +182,7 @@
     const len=String(form.description||'').length;
     const demo=state.demo||{};
     const keyNote=state.creation&&state.creation.api_key_set===false&&!(view.error&&view.error.code==='voice_provider_key_missing')
-      ?'<div class="notice bad" data-vp-key-missing>Aucune clé OpenAI sur ce poste : la création sera refusée. <button type="button" class="linkish" data-vp-open-keys>Ajouter une clé dans Réglages › Connexions</button></div>':'';
+      ?`<div class="notice bad" data-vp-key-missing>Aucune clé OpenAI sur ce poste : la création sera refusée. <button type="button" class="linkish" data-vp-open-keys>Ajouter une clé dans ${esc(keysPage())}</button></div>`:'';
     return `<section class="vp-create" id="vpCreate" aria-labelledby="vpCreateTitle">
       <h4 id="vpCreateTitle" tabindex="-1">Nouvelle voix originale</h4>
       <p class="vp-rule" data-vp-responsible>${esc(state.responsible_use||'')}</p>
@@ -230,7 +241,7 @@
     if(!error)return '';
     const lines=(error.lines||[]).map(l=>`<div class="vp-err-line"><span class="vp-k">${esc(l.k)}</span> <span>${esc(l.v)}</span></div>`).join('');
     return `<strong class="vp-err-title">${esc(error.title)}</strong>${lines}`
-      +(error.keyLink?'<button type="button" class="linkish" data-vp-open-keys>Ouvrir Réglages › Connexions</button>':'');
+      +(error.keyLink?`<button type="button" class="linkish" data-vp-open-keys>Ouvrir ${esc(keysPage())}</button>`:'');
   }
 
   /* La section entière ; les deux régions vivantes sont posées une fois par montage, puis seul leur contenu change. */
@@ -347,7 +358,7 @@
   }
 
   /* `opts` : `fetch` (celui de la page par défaut), `isCurrent()` (faux dès que la section est quittée),
-     `onSettings(data)` (la page garde les réglages relus après un choix), `openKeys()` (ouvre Réglages › Connexions),
+     `onSettings(data)` (la page garde les réglages relus après un choix), `openKeys()` (ouvre la page des clés, section Fournisseurs),
      `log` (console par défaut), `state` (dernier état connu, montré pendant la relecture), `onState(state)`,
      `waitMs` (échéances, `WAIT_MS` par défaut). Renvoie `{load, destroy, destroyed, view}`. */
   function create(host,options){
@@ -578,7 +589,7 @@
       destroy(){dead=true;clearInterval(ticker);ticker=null;dropAudio();if(composition){composition.destroy();composition=null}}};
   }
 
-  const exported=Object.freeze({html,bodyHtml,create,describeError,compositionHtml,createComposition,ROUTES,WAIT_MS,MESSAGES});
+  const exported=Object.freeze({html,bodyHtml,create,describeError,keysPage,compositionHtml,createComposition,ROUTES,WAIT_MS,MESSAGES});
   root.JarvisVoiceProfiles=exported;
   if(typeof module!=='undefined'&&module.exports)module.exports=exported;
 })(typeof window!=='undefined'?window:globalThis);

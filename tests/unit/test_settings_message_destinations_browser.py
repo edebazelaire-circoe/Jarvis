@@ -7,6 +7,12 @@ le code servi ou les messages du serveur doit y correspondre ; un message coupé
 libellé réel. Les messages corrigés par la Slice 09 (erreurs de Voice, refus de présentation, refus du tableau) sont
 comptés : les remettre sur un onglet disparu fait échouer ce test.
 
+Deux éditions, deux noms possibles pour une même page (`docs/settings/navigation-registry.md` § Édition produit) : la
+page des clés s'appelle « Plugins & MCP » dans l'édition complète et « Connexions » dans l'édition produit. Une mention
+écrite en dur doit nommer un libellé que la personne voit dans l'une des deux ; une page qui change de nom selon
+l'édition se nomme par le registre (`JarvisSettingsRegistry.categoryLabel` dans la page) ou par
+`jarvis/runtime/settings_pages.py` côté serveur, dont la table est comparée ici au registre servi, édition par édition.
+
 Se saute si Chrome ou node manque.
 """
 
@@ -15,6 +21,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from jarvis.runtime.settings_pages import CATEGORY_LABELS, SECTION_LABELS, settings_destination
 from tests.unit.test_wake_word_settings_browser import click, drive, eval_, got, served, wait  # noqa: F401
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -22,14 +29,20 @@ SOURCES = sorted([*ROOT.joinpath("jarvis").rglob("*.py"), *ROOT.joinpath("jarvis
                   ROOT / "jarvis" / "runtime" / "control_center.html"])
 #: Messages corrigés par la Slice 09, et combien de fois chaque fichier nomme une destination des Réglages.
 CORRECTED = {
-    # architecture vocale illisible, clé manquante, Gemini Live hors continuous_brain ; Gemini Live refusée en mode
-    # assistant Symphonia (docs/symphonia-assistant-mode.md § 3 : la pile se choisit dans Architecture & compatibilité)
-    "jarvis/app.py": 4,
+    # architecture vocale illisible, Gemini Live hors continuous_brain ; Gemini Live refusée en mode assistant Symphonia
+    # (docs/symphonia-assistant-mode.md § 3 : la pile se choisit dans Architecture & compatibilité). La clé manquante
+    # nomme sa page par `settings_destination` (son nom change avec l'édition) : elle n'est plus écrite en dur.
+    "jarvis/app.py": 3,
     "jarvis/runtime/presentation_runtime.py": 2,  # LEGACY_REFUSAL_MESSAGE, DUPLEX_REFUSAL_MESSAGE
     "jarvis/runtime/control_center_boards.js": 1,  # refus du mode PRESENTATION
 }
-LIVE = """(()=>{const R=window.JarvisSettingsRegistry;
-  return R.CATEGORIES.map(c=>({id:c.id,label:c.label,sections:R.page.sections(c.id).map(s=>s.label)}))})()"""
+#: Chaque catégorie avec ses libellés des deux éditions : celui de l'édition complète, puis celui de l'édition produit
+#: (`categoryLabel` quand les surfaces de développement sont cachées ; une catégorie cachée garde le sien).
+LIVE = """(()=>{const R=window.JarvisSettingsRegistry,product={developerSurfaces:'hidden'};
+  return R.CATEGORIES.map(c=>({id:c.id,label:c.label,labels:[...new Set([c.label,R.categoryLabel(c.id,product,R.page),
+    ...(c.product&&c.product.widened?[c.product.widened.label]:[])])],
+    full:R.categoryLabel(c.id,{developerSurfaces:'visible'},R.page),product:R.categoryLabel(c.id,product,R.page),
+    sections:R.page.sections(c.id).map(s=>s.label),sectionIds:R.page.sections(c.id).map(s=>s.id)}))})()"""
 MARK = "Réglages › "
 
 
@@ -41,11 +54,12 @@ def destinations(text: str):
 
 
 def check(rest: str, live: list[dict]) -> str | None:
-    """`None` si la mention correspond au registre vivant, sinon la raison."""
-    category = next((c for c in live if rest.startswith(c["label"])), None)
-    if category is None:
+    """`None` si la mention correspond au registre vivant (un libellé de l'une des deux éditions), sinon la raison."""
+    found = next(((c, label) for c in live for label in c.get("labels", [c["label"]]) if rest.startswith(label)), None)
+    if found is None:
         return "catégorie inconnue"
-    after = rest[len(category["label"]):]
+    category, label = found
+    after = rest[len(label):]
     if not after.startswith(" › "):
         return None
     tail = after[3:]
@@ -78,6 +92,14 @@ async def test_every_settings_destination_named_in_messages_exists(served):
         assert counts.get(rel, 0) == expected, (rel, counts.get(rel, 0))
         text = (ROOT / rel).read_text(encoding="utf-8")
         assert not re.search(r"onglet (« )?(Mode vocal|API Keys|Expérimental)", text), rel
+    # La table du serveur nomme chaque page comme le registre servi, dans chaque édition, et ses sections existent.
+    by_id = {c["id"]: c for c in live}
+    for category, (full, product) in CATEGORY_LABELS.items():
+        assert (by_id[category]["full"], by_id[category]["product"]) == (full, product), category
+        for section, label in SECTION_LABELS.items():
+            assert section in by_id[category]["sectionIds"] and label in by_id[category]["sections"], section
+    assert settings_destination("connections", "providers", developer_surfaces=True) == "Réglages › Plugins & MCP › Fournisseurs"
+    assert settings_destination("connections", "providers", developer_surfaces=False) == "Réglages › Connexions › Fournisseurs"
     assert out["console"] == [], out["console"]
 
 
@@ -89,3 +111,7 @@ def test_the_checker_refuses_a_removed_tab_and_an_unknown_section():
     assert check("Connexions du Control Center, ", live) is None
     assert check("Mode vocal", live) == "catégorie inconnue"
     assert check("Avancé & diagnostic › Mode vocal", live) == "section inconnue dans Avancé & diagnostic"
+    both = [{"id": "connections", "label": "Plugins & MCP", "labels": ["Plugins & MCP", "Connexions"],
+             "sections": ["Fournisseurs"]}]
+    assert check("Connexions › Fournisseurs.", both) is None and check("Plugins & MCP › Fournisseurs", both) is None
+    assert check("Connexions › Clés", both) == "section inconnue dans Plugins & MCP"

@@ -23,6 +23,7 @@ from typing import Any
 import aiohttp
 
 from jarvis.runtime.credentials import provider_spec
+from jarvis.runtime.settings_pages import settings_destination
 from jarvis.v2_config import LIVE_MODELS
 
 # Un catalogue bouge à l'échelle de la semaine ; dix minutes suffisent à éviter
@@ -258,7 +259,7 @@ class ModelCatalog:
         if not key:
             raise CatalogError(
                 "catalog_no_key",
-                f"Ajoutez une clé {provider_spec(name).label} dans Réglages › Connexions "
+                f"Ajoutez une clé {provider_spec(name).label} dans {settings_destination('connections', 'providers')} "
                 "pour lister les modèles réels.",
             )
         cached = self._cache.get(name)

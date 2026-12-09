@@ -29,6 +29,7 @@ from jarvis.adapters.openai_voices import OpenAIVoiceCreator, VoiceCreationError
 from jarvis.domain.voice_architecture import DuplexVoiceConfig
 from jarvis.runtime import credentials as creds
 from jarvis.runtime import voice_profiles as vp
+from jarvis.runtime.settings_pages import settings_destination
 from jarvis.runtime.voice_preview import (
     DEFAULT_CAP_S, PREVIEW_SAMPLE_TEXT, VoicePreviewError, render_preview,
 )
@@ -181,7 +182,7 @@ class VoiceProfileRoutes:
             self.journal.emit("voice.profile.failed", "Création de voix impossible : aucune clé OpenAI", level="error",
                               data={"code": "voice_provider_key_missing"})
             return _error(503, "voice_provider_key_missing",
-                          "Aucune clé OpenAI sur ce poste : ajoutez-la dans Réglages › Connexions.")
+                          f"Aucune clé OpenAI sur ce poste : ajoutez-la dans {settings_destination('connections', 'providers')}.")
         # La création appartient à ces routes, pas à la requête : un navigateur qui part pendant l'appel n'interrompt
         # ni l'appel ni l'enregistrement (sinon la voix existerait chez OpenAI sans trace ici).
         task = asyncio.create_task(self._create(api_key, wanted), name="jarvis-voice-create")
@@ -300,7 +301,7 @@ class VoiceProfileRoutes:
                 self.journal.emit("voice.preview.failed", "Écoute impossible : aucune clé OpenAI", level="error",
                                   data={"code": "voice_provider_key_missing"})
                 return _error(503, "voice_provider_key_missing",
-                              "Aucune clé OpenAI sur ce poste : ajoutez-la dans Réglages › Connexions.")
+                              f"Aucune clé OpenAI sur ce poste : ajoutez-la dans {settings_destination('connections', 'providers')}.")
             self.journal.emit("voice.preview.started", "Écoute d'une voix (session GPT-Live courte, facturée)",
                               data=voice.to_payload())
             started = time.monotonic()
