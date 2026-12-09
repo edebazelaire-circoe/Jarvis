@@ -2475,8 +2475,13 @@ async def test_une_source_evincee_par_son_propre_rangement_n_est_pas_citee(tmp_p
     assert len(held) == MAX_WORKING_SET_SOURCES
 
     # Bras de contrôle : une source fraîche est toujours rendue. Sans lui,
-    # « ne jamais rien rendre » passerait aussi.
-    kept = fresh(ResourceKind.WEB_PAGE, "https://example.org/fraiche", "Fraîche")
+    # « ne jamais rien rendre » passerait aussi. Fraîche = plus récente que les
+    # douze retenues : datée du même instant, elle ne départagerait les égalités
+    # que par son identifiant aléatoire (`sort_key` = date puis `source_id`) et
+    # serait elle-même évincée une fois sur treize.
+    newer = source_recorder(store, session_id="pres-race",
+                            clock=lambda: now + timedelta(seconds=1))
+    kept = newer(ResourceKind.WEB_PAGE, "https://example.org/fraiche", "Fraîche")
     assert kept is not None
     assert kept in {s.record_id for s in store.snapshot.working_set.sources}
 
