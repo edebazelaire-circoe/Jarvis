@@ -47,10 +47,17 @@ def test_speech_publications_and_legacy_announcements_coexist_on_the_poll() -> N
     assert [item.publication.mode for item in speech] == ["silent_context", "speak"]
     legacy = [item for item in poll["announcements"] if not mb.is_speech_announcement(item)]
     assert sa.Announcement.from_payload(legacy[0]).kind == "delegated_mission_report"
-    # A protocol-1 parser rejects the new items rather than speaking them (its announcement object is closed).
+    # Slice 03: the poll reads the Speech publications on their own (`publications`), never as prose to speak; the
+    # closed historical `Announcement` still refuses them, so a publication can never reach the legacy spoken path.
     parsed = sa.ActionsPoll.from_payload(poll)
-    assert parsed.rejected_announcements == 2 and [item.kind for item in parsed.announcements] == [
+    assert parsed.rejected_announcements == 0 and [item.kind for item in parsed.announcements] == [
         "delegated_mission_report"]
+    assert [item.publication.candidate_id for item in parsed.publications] == [
+        "cand-dentist-2026-12-08", "cand-mission-notes-done"]
+    with pytest.raises(sa.WireError):
+        sa.Announcement.from_payload(poll["announcements"][0])
+    broken = {**poll, "announcements": [{**poll["announcements"][0], "publication": {"mode": "ignore"}}]}
+    assert sa.ActionsPoll.from_payload(broken).rejected_announcements == 1  # an invalid publication is dropped alone
 
 
 def test_verbatim_and_corrections_are_carried() -> None:

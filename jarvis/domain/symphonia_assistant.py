@@ -972,6 +972,10 @@ class ActionsPoll:
     `announcements` (§ 6.5, additive, protocole 1 inchangé) : la clé est ABSENTE quand il n'y en a pas, jamais `[]`.
     Une annonce hors forme est écartée seule (`rejected_announcements`) : elle ne coûte ni le long-poll ni la
     connexion — seulement sa parole, comme une réponse perdue (le serveur garde la ligne de conversation).
+
+    `publications` (maestro-brains-v1, Slice 03) : les annonces de genre `speech_publication`, lues par
+    `maestro_brains.SpeechAnnouncement` (objet fermé, avec `publication`) au lieu d'être rejetées ; jamais rangées
+    dans `announcements`, qui reste la voie historique de la prose (`delegated_mission_report`).
     """
 
     session_id: str
@@ -980,6 +984,7 @@ class ActionsPoll:
     actions: tuple[ActionRequest, ...] = ()
     announcements: tuple[Announcement, ...] = ()
     rejected_announcements: int = 0
+    publications: tuple[Any, ...] = ()  # `maestro_brains.SpeechAnnouncement` (import circulaire évité)
 
     def __post_init__(self) -> None:
         _match(self.session_id, "poll.session_id", _OPAQUE_ID)
@@ -1000,18 +1005,26 @@ class ActionsPoll:
                        required=frozenset({"ok", "session_id", "state", "lease_expires_at", "actions"}))
         if data["ok"] is not True or not isinstance(data["actions"], list):
             raise WireError("actions poll must be ok with an actions list")
+        # Import local : `maestro_brains` lit ses instants et ses erreurs ici (sens unique au chargement).
+        from jarvis.domain.maestro_brains import SpeechAnnouncement, is_speech_announcement
+
         raw = data.get("announcements")
         announcements: list[Announcement] = []
+        publications: list[SpeechAnnouncement] = []
         rejected = 0
         for item in raw if isinstance(raw, list) else ():
             try:
-                announcements.append(Announcement.from_payload(item))
+                if is_speech_announcement(item):
+                    publications.append(SpeechAnnouncement.from_payload(item))
+                else:
+                    announcements.append(Announcement.from_payload(item))
             except WireError:
                 rejected += 1
         if raw is not None and not isinstance(raw, list):
             rejected += 1
         return cls(data["session_id"], data["state"], parse_instant(data["lease_expires_at"], "poll.lease_expires_at"),
-                   tuple(ActionRequest.from_payload(item) for item in data["actions"]), tuple(announcements), rejected)
+                   tuple(ActionRequest.from_payload(item) for item in data["actions"]), tuple(announcements), rejected,
+                   tuple(publications))
 
 
 @dataclass(frozen=True, slots=True)

@@ -131,6 +131,7 @@ from jarvis.core.voice_ledger import VoiceLedgerService
 from jarvis.core.live_lifecycle import LiveLifecycleService
 from jarvis.core.live_reaper import LiveLifecycleWatchdog
 from jarvis.domain.brain_context import BrainPrefabEvent
+from jarvis.domain.speech_bridge import NOTICE_CHANNEL_KEY, NOTICE_CHANNEL_QUIET
 from jarvis.domain.brain_notice import NOTICE_TYPING_FIELDS
 from jarvis.domain.v2 import BrainTurnInput, Device, Job, MissedRunPolicy, Notification, NotificationPriority, ProtocolEnvelope, ScheduledItem, ScheduledStatus, TurnKind, utc_now
 from jarvis.domain.capture import CaptureChannel
@@ -767,6 +768,13 @@ class JarvisCoreApplication:
         attach_ui_scene = getattr(brain_backend, "attach_ui_scene", None)
         if callable(attach_ui_scene):
             attach_ui_scene(self.scene, self.boards, self.prefabs)
+        # Pont Voice / Speech (tâche maestro-brains-v1, Slice 03) : le backend observe le registre vocal de CE Core (ce
+        # que Voice a réellement dit et entendu) pour le rendre au Speech Brain, et sert le briefing permanent qu'une
+        # séance vocale neuve reçoit au démarrage (`speech_briefing`). Capacités optionnelles, sondées comme les autres.
+        attach_voice_ledger = getattr(brain_backend, "attach_voice_ledger", None)
+        if callable(attach_voice_ledger):
+            attach_voice_ledger(self.voice_ledger)
+        self._speech_briefing = getattr(brain_backend, "speech_briefing", None)
         observe_mode = getattr(brain_backend, "observe_interaction_mode", None)
         if callable(observe_mode):
             self.interaction_mode.add_listener(observe_mode)
@@ -1176,6 +1184,11 @@ class JarvisCoreApplication:
         retenu par la porte de parole. Absente : la conversation qui parle.
         """
         try:
+            if isinstance(notice, Mapping) and notice.get(NOTICE_CHANNEL_KEY) == NOTICE_CHANNEL_QUIET:
+                # Publication silencieuse de Speech (Slice 03) : un contexte discret, jamais une parole.
+                refs = {name: notice.get(name) for name in ("announcement_ids", "candidate_ids") if notice.get(name)}
+                await self.brain.announce_context(str(notice.get("text") or ""), refs=refs)
+                return
             if isinstance(notice, Mapping):
                 origin = notice.get("conversation_id")
                 await self.brain.announce_notice(
@@ -1190,6 +1203,22 @@ class JarvisCoreApplication:
             self._diagnostics.emit(BRAIN_NOTICE_DROPPED_KIND, "relais du cerveau non annoncé : l'annonce a échoué",
                                    level="error", data={"reason": "announce_failed", "code": "announce_failed",
                                                         "exception_type": type(exc).__name__, "error": str(exc)[:300]})
+
+    def speech_briefing(self) -> str | None:
+        """Le briefing permanent de Speech pour une séance vocale neuve (Slice 03) ; `None` sans Speech.
+
+        Lu par la route du contexte de conversation ; ne lève jamais (une panne coûte le briefing, pas la séance)."""
+
+        reader = self._speech_briefing
+        if not callable(reader):
+            return None
+        try:
+            text = reader()
+        except Exception as exc:  # noqa: BLE001 - optional capability: captured, the voice session starts un-briefed
+            self._diagnostics.emit("core.brain.speech_briefing_failed", "briefing de Speech illisible : séance sans",
+                                   level="error", data={"exception_type": type(exc).__name__, "error": str(exc)[:300]})
+            return None
+        return text if isinstance(text, str) and text.strip() else None
 
     async def _stop_brain_notice_loop(self) -> None:
         task, self._brain_notice_task = self._brain_notice_task, None

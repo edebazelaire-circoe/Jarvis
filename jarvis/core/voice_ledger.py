@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 import hashlib
 
@@ -13,7 +14,9 @@ from jarvis.domain.v2 import utc_now
 from jarvis.domain.voice_event_codec import decode_voice_correlation, decode_voice_event
 from jarvis.domain.voice_events import VoiceGenerationStatus, VoicePlaybackStatus
 from jarvis.domain.voice_frontend import FrontendState
-from jarvis.domain.voice_state import VoiceSpeechRecord, VoiceSpeechState, VoiceTurnOrder, state_id
+from jarvis.domain.voice_state import (
+    VoiceConversationSnapshot, VoiceSpeechRecord, VoiceSpeechState, VoiceTurnOrder, state_id,
+)
 from jarvis.domain.voice_admission import VoiceTurnAdmissionRequest
 from jarvis.ports.v2 import DiagnosticSink
 
@@ -42,6 +45,33 @@ class VoiceLedgerService:
         self._ledgers: dict[str, _ConversationLedger] = {}
         self._lock = asyncio.Lock()
         self.diagnostic_failures = 0
+        #: Lecteurs de l'évidence vocale (maestro-brains-v1, Slice 03 : le pont vers le Speech Brain). Appelés après
+        #: chaque lot ingéré, avec l'instantané immuable ; jamais une autorité, jamais une écriture.
+        self._observers: list[Callable[[str, VoiceConversationSnapshot], None]] = []
+
+    def add_observer(self, observer: Callable[[str, VoiceConversationSnapshot], None]) -> None:
+        """Être appelé `(conversation_id, instantané)` après chaque lot d'observations appliqué. Synchrone et bref : un
+        lecteur qui lève est tracé (`voice.ledger.observer_failed`) et n'empêche ni l'ingestion ni les autres."""
+
+        self._observers.append(observer)
+
+    def _notify(self, conversation_id: str, snapshot: VoiceConversationSnapshot) -> None:
+        for observer in tuple(self._observers):
+            try:
+                observer(conversation_id, snapshot)
+            except Exception as exc:  # noqa: BLE001 - a faulty reader never breaks canonical ingestion; captured
+                self._diagnose("voice.ledger.observer_failed", "error",
+                               {"code": "voice_ledger_observer_failed", "conversation_id": conversation_id,
+                                "exception_type": type(exc).__name__, "error": str(exc)[:300]})
+
+    @classmethod
+    def speech_was_cut(cls, speech: VoiceSpeechRecord) -> bool:
+        """LA règle d'une parole coupée : close `interrupted` / `cancelled`, ou close `unknown` avec un reste reçu mais
+        non joué nettement audible (`UNHEARD_TAIL_MS`). Partagée par `interrupted_speeches` et le pont de Speech."""
+
+        played = max(0, int(speech.played_ms or 0))
+        return (speech.state in (VoiceSpeechState.INTERRUPTED, VoiceSpeechState.CANCELLED)
+                or (speech.state == VoiceSpeechState.UNKNOWN and speech.received_audio_ms - played > cls.UNHEARD_TAIL_MS))
 
     async def has_ledger(self, conversation_id: str) -> bool:
         return conversation_id in self._ledgers or await self._conversations.state.get_voice_snapshot(conversation_id) is not None
@@ -119,6 +149,7 @@ class VoiceLedgerService:
             updates = await self._project(conversation_id, ledger)
             if ledger.state.snapshot.lifecycle == FrontendState.STOPPED:
                 await self._conversations.state.save_voice_snapshot(ledger.state.snapshot)
+            self._notify(conversation_id, ledger.state.snapshot)
             return self._response(conversation_id, ledger, results=results, history_updates=updates)
 
     async def register_speech(self, conversation_id: str, correlation: object, intended_text: object) -> dict:
@@ -232,9 +263,7 @@ class VoiceLedgerService:
                 if speech.correlation.session_id != snapshot.current_session_id or not speech.intended_text or speech.local_active:
                     continue
                 played = max(0, int(speech.played_ms or 0))
-                if not (speech.state in (VoiceSpeechState.INTERRUPTED, VoiceSpeechState.CANCELLED)
-                        or (speech.state == VoiceSpeechState.UNKNOWN
-                            and speech.received_audio_ms - played > self.UNHEARD_TAIL_MS)):
+                if not self.speech_was_cut(speech):
                     continue
                 generated = " ".join(item.text.strip() for item in speech.generated if item.text.strip())
                 heard = estimate_heard_text(generated or speech.intended_text, played, speech.received_audio_ms)

@@ -10,6 +10,7 @@ import uuid
 from jarvis.adapters.openai_live_frontend import OpenAILiveFrontend, aiohttp_live_connector
 from jarvis.domain.live_prompt import ASSISTANT_PROMPT_COMPATIBILITY
 from jarvis.domain.prompt_registry import PromptTarget
+from jarvis.domain.speech_bridge import live_commentary
 from jarvis.domain.v2 import PlaybackCursor, ProtocolEnvelope, SpeechRequest
 from jarvis.domain.voice_architecture import DuplexVoiceConfig, VoiceModelRef
 from jarvis.domain.voice_events import (
@@ -387,6 +388,12 @@ class LiveFrontendSession:
             self._lifecycle_owner.assert_active()
         await self._append_chunked("thinking", text, VoiceCorrelation(self.session_id))
 
+    async def append_briefing(self, text: str) -> None:
+        """Contexte discret de Speech (maestro-brains-v1, Slice 03) : `session.thinking`, jamais une parole.
+
+        GPT-Live le garde dans son contexte (et le compacte lui-même) ; il ne le dit pas de lui-même."""
+        await self.send_context(text)
+
     async def keepalive(self) -> None:
         return None
 
@@ -408,7 +415,10 @@ class LiveFrontendSession:
         # La réponse d'une délégation de CETTE séance part sur son `delegation_id` (contrat fournisseur : « include it
         # unchanged in updates about this task ») ; l'accueil, les annonces du PA et une réponse d'avant une
         # reconnexion partent en contexte de session (`null`), comme avant.
-        await self._append_chunked("commentary", request.text, correlation if delegation is None else
+        # Une publication de Speech (Slice 03 maestro-brains-v1) est encadrée : « avec tes mots », ou « mot pour mot »
+        # pour le seul verbatim. Toute autre parole part telle quelle.
+        await self._append_chunked("commentary", live_commentary(request.work_id, request.text),
+                                   correlation if delegation is None else
                                    replace(correlation, provider_delegation_id=ProviderDelegationId(delegation)))
         return output_id or str(uuid.uuid4())
 

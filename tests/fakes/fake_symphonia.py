@@ -152,6 +152,8 @@ class FakeSymphonia:
         self.result_refusals: list[tuple[int, str]] = []
         #: Réponse de `GET /api/maestro/brains` (contrat `maestro-brains.md` § 3.1) ; `None` : route absente (404).
         self.brains_payload: dict[str, Any] | None = None
+        #: Corps reçus par `POST …/observations` (contrat `maestro-brains.md` § 5.4, Slice 03), dans l'ordre.
+        self.observation_batches: list[dict[str, Any]] = []
         self._runner: web.AppRunner | None = None
 
     # -- cycle de vie ------------------------------------------------------------------------------------
@@ -172,6 +174,7 @@ class FakeSymphonia:
             web.get("/api/assistant/threads/main/messages/{turn_id}", self.turn),
             web.post("/api/assistant/threads/main/stop", self.stop_turn),
             web.get("/api/maestro/brains", self.brains),
+            web.post("/api/maestro/sessions/{session_id}/observations", self.observations),
         ])
         self._runner = web.AppRunner(app, access_log=None, shutdown_timeout=0.5)
         await self._runner.setup()
@@ -234,6 +237,13 @@ class FakeSymphonia:
         session.announcements.append(item)
         session.action_event.set()
         return item
+
+    def queue_publication(self, publication: dict[str, Any], content: str, *,
+                          announcement_id: str | None = None) -> dict[str, Any]:
+        """Remettre une publication de Speech (`speech_publication`, contrat `maestro-brains.md` § 5.2)."""
+
+        return self.queue_announcement(content, announcement_id=announcement_id, kind="speech_publication",
+                                       publication=publication)
 
     def live_session(self) -> MaestroSession | None:
         live = [item.record for item in self.sessions.values() if item.state == "live"]
@@ -309,6 +319,22 @@ class FakeSymphonia:
         if self.brains_payload is None:
             return _refusal(404, "not_found", "Route inconnue.")
         return web.json_response(self.brains_payload)
+
+    async def observations(self, request: web.Request) -> web.Response:
+        refused = self._authenticate(request) or self._protocol(request)
+        if refused is not None:
+            return refused
+        session = self._live_session(request.match_info["session_id"])
+        if isinstance(session, web.Response):
+            return session
+        body = await request.json()
+        items = body.get("observations") if isinstance(body, dict) else None
+        if not isinstance(items, list) or not 1 <= len(items) <= 32 or set(body) != {"observations"}:
+            return _refusal(400, "voice_observation_invalid", "Observations hors contrat.")
+        if any(item.get("maestro_session_id") != session.record.session_id for item in items):
+            return _refusal(400, "voice_observation_session_mismatch", "Une observation nomme une autre session.")
+        self.observation_batches.append(body)
+        return web.json_response({"ok": True, "accepted": len(items)})
 
     async def register(self, request: web.Request) -> web.Response:
         refused = self._authenticate(request) or self._protocol(request)

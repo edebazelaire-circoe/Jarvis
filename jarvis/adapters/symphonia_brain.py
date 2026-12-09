@@ -30,6 +30,12 @@ exécute ; elle relit le rôle `ui` (`GET /api/maestro/brains`) à chaque enregi
 `BRAINS_REFRESH_S`, et en publie l'état (`runtime/maestro-ui-brain.json`, `tool_brain_ownership.write_ui_brain`) :
 lié, les outils d'écran de Jarvis sont refusés `ui_delegated` et le Tool Brain local s'efface (un seul propriétaire).
 
+Pont Voice / Speech (tâche maestro-brains-v1, Slice 03, `docs/maestro-brains.md` § Pont Voice / Speech) : les
+publications du Speech Brain arrivent par le même long-poll et passent par la boîte `PublicationInbox` — contexte
+discret (`silent_context`), parole formulée par Voice (`speak`), texte exact (`verbatim`) — rendues à Core par
+`next_notices` ; ce que Voice a réellement dit et entendu (registre vocal de Core, `attach_voice_ledger`) repart à
+Speech par `POST …/observations`, seulement quand le rôle Speech est lié. Jamais au PA.
+
 Secrets : le jeton d'un lien, le cookie et le texte d'un tour n'entrent dans aucun journal ni message d'erreur ;
 `details` d'un refus n'est jamais lu en entier (seulement `details.reason`, par `refusal_from_payload`).
 """
@@ -37,7 +43,7 @@ Secrets : le jeton d'un lien, le cookie et le texte d'un tour n'entrent dans auc
 from __future__ import annotations
 
 import asyncio
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -57,7 +63,12 @@ import aiohttp
 import jarvis
 from jarvis.adapters.control_center_brain import public_answer_kind
 from jarvis.adapters.symphonia_capabilities import BarehandsControl, CoreTools, LocalCapabilityExecutor
-from jarvis.domain.maestro_brains import BRAINS_PATH, BrainsSnapshot
+from jarvis.core.speech_observations import SpeechObservationFeed
+from jarvis.domain.maestro_brains import BRAINS_PATH, BrainsSnapshot, SpeechAnnouncement, observations_request
+from jarvis.domain.speech_bridge import (
+    NOTICE_CHANNEL_KEY, NOTICE_CHANNEL_QUIET, BridgeItem, PublicationInbox, quiet_context_texts,
+)
+from jarvis.domain.brain_notice import MAX_NOTICE_TTL_S, MIN_NOTICE_TTL_S
 from jarvis.runtime.tool_brain_ownership import UiBrainView, write_ui_brain
 from jarvis.domain.symphonia_assistant import (
     ANNOUNCEMENT_KIND_MISSION_REPORT,
@@ -160,6 +171,9 @@ ACTION_RESULT_MARGIN_S = 1.0
 #: Relecture des rôles de Symphonia (`GET /api/maestro/brains`) : au plus tous les ceci, entre deux long-polls, et
 #: aussitôt après chaque enregistrement. La publication du rôle UI vaut `UI_BRAIN_TTL_S` (120 s) : quatre relectures.
 BRAINS_REFRESH_S = 30.0
+#: Observations de la voix (Slice 03 maestro-brains-v1) : regroupées au plus ce délai avant l'envoi (`POST
+#: …/observations`, ≤ 32 par envoi) ; un envoi refusé est tracé et abandonné (la route est idempotente, rien ne bloque).
+OBSERVATIONS_FLUSH_S = 1.0
 
 _REDACTIONS = (
     (re.compile(r"(token=)[^&\s'\"]+"), r"\1<redacted>"),
@@ -330,10 +344,22 @@ class SymphoniaConnection:
         self._identity_dirty = False
         #: Une tâche par action en cours (jamais dans la tâche du long-poll) ; annulées à la déconnexion.
         self._action_tasks: set[asyncio.Task[None]] = set()
-        #: Annonces du PA remises par le long-poll (§ 6.5), pas encore confiées à Core (`next_announcement`).
-        self._announcements: asyncio.Queue[Announcement] = asyncio.Queue()
+        #: Annonces du PA remises par le long-poll (§ 6.5), pas encore confiées à Core (`pending_announcements`).
+        self._announcements: deque[Announcement] = deque()
         #: `announcement_id` déjà reçus (borné) : une annonce n'est jamais dite deux fois, même remise deux fois.
         self._seen_announcements: OrderedDict[str, None] = OrderedDict()
+        #: Pont Voice / Speech (Slice 03) : les publications de Speech reçues, pas encore remises à Voice.
+        self.speech_inbox = PublicationInbox()
+        #: Posé à chaque annonce ou publication rangée : réveille `next_notices`.
+        self.notice_ready = asyncio.Event()
+        #: Ce que Maestro croit du rôle Speech (`None` avant toute lecture) : les observations ne partent que lié.
+        self._speech_bound: bool | None = None
+        self.speech_feed = SpeechObservationFeed(
+            session_id=lambda: self._session.session_id if self._session is not None else None,
+            enabled=lambda: self._speech_bound is True, candidate_of=self.speech_inbox.candidate_of,
+            on_confirmed_spoken=self.speech_inbox.note_confirmed_spoken, clock=self._clock_utc)
+        self._observations_ready = asyncio.Event()
+        self._observation_task: asyncio.Task[None] | None = None
         self.identity = ClientIdentity(CLIENT_NAME, _client_version(), INSTANCE_PREFIX + secrets.token_hex(8),
                                        _client_platform())
         self._diagnostics: Any = _NullSink()
@@ -443,6 +469,10 @@ class SymphoniaConnection:
             return
         self._emit("connection", "connexion à Symphonia en cours", data=self._state_data())
         self._task = asyncio.create_task(self._supervise(), name="jarvis-symphonia-connection")
+        self._observation_task = asyncio.create_task(self._send_observations(), name="jarvis-symphonia-observations")
+
+    def _clock_utc(self) -> datetime:
+        return self._clock()
 
     @property
     def state(self) -> ConnectionState:
@@ -523,6 +553,10 @@ class SymphoniaConnection:
         if task is not None:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
+        sender, self._observation_task = self._observation_task, None
+        if sender is not None:
+            sender.cancel()
+            await asyncio.gather(sender, return_exceptions=True)
         self._cancel_actions("closing")
         actions = [task for task in self._action_tasks if not task.done()]
         if actions:
@@ -848,6 +882,7 @@ class SymphoniaConnection:
             self._emit("brains.read_invalid", "lecture des rôles de Symphonia hors contrat : rôle UI inchangé",
                        level="error", data={"code": exc.code, "error": str(exc)[:300]})
             return None
+        self._note_speech_role(snapshot)
         ui = snapshot.by_graph_id("tool_brain")
         view = UiBrainView(ui.runs, f"ui_role_{ui.state}" + (f":{ui.degraded_reason}" if ui.degraded_reason else ""),
                            ui.agent_key or "", ui.display_name)
@@ -859,6 +894,23 @@ class SymphoniaConnection:
         self._ui_brain_bound = view.bound
         self._publish_ui_brain(view)
         return snapshot
+
+    def _note_speech_role(self, snapshot: BrainsSnapshot) -> None:
+        """Le rôle Speech (nœud `luna`) : lié, Voice lui rend ce qu'elle a dit et entendu (observations)."""
+
+        speech = snapshot.by_graph_id("luna")
+        if speech.runs != self._speech_bound:
+            self._emit("brains.speech_role", "Speech Brain de Symphonia lié : Voice lui rend ce qu'elle dit et entend"
+                       if speech.runs else "Speech Brain de Symphonia non lié : aucune observation envoyée",
+                       data={"bound": speech.runs, "state": speech.state, "degraded_reason": speech.degraded_reason,
+                             "agent_key": speech.agent_key, "fallback": speech.fallback})
+        self._speech_bound = speech.runs
+
+    @property
+    def speech_brain_bound(self) -> bool | None:
+        """Le rôle Speech lu au dernier rafraîchissement ; `None` avant toute lecture réussie."""
+
+        return self._speech_bound
 
     def _publish_ui_brain(self, view: UiBrainView) -> None:
         try:
@@ -901,20 +953,97 @@ class SymphoniaConnection:
                 # Contrat § 6.5 : un genre inconnu se dit de la même façon.
                 data["unknown_kind"] = True
             self._emit("announcement.received", "annonce du PA reçue : elle sera dite", data=data)
-            self._announcements.put_nowait(item)
+            self._announcements.append(item)
+            self.notice_ready.set()
+        for publication in poll.publications:
+            self._receive_publication(publication)
 
-    async def next_announcement(self) -> Announcement:
-        """Attendre la prochaine annonce reçue (lue par `SymphoniaPersonalAssistantBrainBackend.next_notices`)."""
+    def _receive_publication(self, item: SpeechAnnouncement) -> None:
+        """Une publication de Speech (Slice 03) : rangée dans la boîte du pont, jamais dite telle quelle.
 
-        return await self._announcements.get()
+        Journal sans texte ni fait : identifiants, voie, issue (`queued`, `revised`, `expired`, `duplicate`,
+        `already_spoken`) et les candidats retirés par `supersedes`."""
+
+        publication = item.publication
+        data: dict[str, object] = {"announcement_id": item.announcement_id, "candidate_id": publication.candidate_id,
+                                   "mode": publication.mode, "verbatim": publication.verbatim,
+                                   "supersedes": list(publication.supersedes)}
+        if item.announcement_id in self._seen_announcements:
+            self._emit("speech.duplicate", "publication de Speech déjà reçue : pas remise deux fois", data=data)
+            return
+        self._seen_announcements[item.announcement_id] = None
+        while len(self._seen_announcements) > self.SEEN_ANNOUNCEMENTS_MAX:
+            self._seen_announcements.popitem(last=False)
+        receipt = self.speech_inbox.receive(item, self._clock())
+        data.update(outcome=receipt.outcome, delivery=receipt.delivery.value, withdrawn=list(receipt.withdrawn))
+        if receipt.outcome in ("queued", "revised"):
+            self._emit("speech.received", "publication de Speech reçue : remise à Voice", data=data)
+            self.notice_ready.set()
+        else:
+            self._emit("speech.dropped", "publication de Speech non remise à Voice", data=data)
+
+    def now(self) -> datetime:
+        return self._clock()
+
+    def announcements_empty(self) -> bool:
+        return not self._announcements
+
+    def peek_announcement_id(self) -> str | None:
+        """L'identifiant de la plus ancienne annonce en attente (historique, sinon publication), pour le journal."""
+
+        if self._announcements:
+            return self._announcements[0].announcement_id
+        return self.speech_inbox.first_pending_announcement()
 
     def pending_announcements(self) -> list[Announcement]:
-        """Les annonces déjà reçues et pas encore prises, sans attendre."""
+        """Les annonces historiques reçues et pas encore prises, retirées de la file."""
 
-        items: list[Announcement] = []
-        while not self._announcements.empty():
-            items.append(self._announcements.get_nowait())
+        items = list(self._announcements)
+        self._announcements.clear()
         return items
+
+    # -- observations de la voix (Slice 03 ; contrat Symphonia `maestro-brains.md` § 5.4) -----------------------
+
+    def observe_voice(self, conversation_id: str, snapshot: Any) -> None:
+        """Lecteur du registre vocal de Core (`VoiceLedgerService.add_observer`) : met en file ce qui s'est clos."""
+
+        if self.speech_feed.observe(conversation_id, snapshot):
+            self._observations_ready.set()
+
+    async def _send_observations(self) -> None:
+        """Envoyer les observations en file, par lots de 32 au plus, regroupées `OBSERVATIONS_FLUSH_S`. Ne lève que
+        `CancelledError` : un envoi refusé ou perdu est tracé (`observation.post_failed`) et abandonné."""
+
+        while True:
+            await self._observations_ready.wait()
+            self._observations_ready.clear()
+            await asyncio.sleep(OBSERVATIONS_FLUSH_S)
+            while batch := self.speech_feed.take_batch():
+                session_id = batch[0].maestro_session_id
+                data: dict[str, object] = {
+                    "session_id": session_id, "count": len(batch),
+                    "kinds": sorted({item.kind for item in batch}),
+                    "announcement_ids": [item.announcement_id for item in batch if item.announcement_id]}
+                try:
+                    answer = await self.call("POST", f"{SESSIONS_PATH}/{quote(session_id, safe='')}/observations",
+                                             json_body=observations_request(batch), operation="observations")
+                except asyncio.CancelledError:
+                    raise
+                except SymphoniaCallError as error:
+                    self._emit("observation.post_failed", "observations de la voix refusées ou perdues : abandonnées",
+                               level="warning", data={**data, **error.log_data()})
+                    continue
+                except Exception as exc:  # noqa: BLE001 - a defect here must not end the sender; captured, batch lost
+                    self._emit("observation.post_failed", "envoi des observations de la voix en échec : abandonnées",
+                               level="error", data={**data, "code": "observation_send_failed",
+                                                    "exception_type": type(exc).__name__, "error": str(exc)[:300]})
+                    continue
+                self._emit("observation.posted", "observations de la voix rendues au Speech Brain",
+                           data={**data, "accepted": answer.get("accepted")})
+            if self.speech_feed.dropped:
+                self._emit("observation.dropped", "observations de la voix abandonnées : file pleine", level="warning",
+                           data={"count": self.speech_feed.dropped})
+                self.speech_feed.dropped = 0
 
     # -- actions du PA (§ 10 ; contrat Symphonia § 8) ---------------------------------------------------------
 
@@ -1130,26 +1259,106 @@ class SymphoniaPersonalAssistantBrainBackend:
         self.connection.attach_ui_scene(scene, boards, prefabs)
 
     async def next_notices(self) -> tuple[dict[str, object], ...]:
-        """Les annonces du PA (§ 6.5), rendues à la boucle des relais de Core (`v2_app._brain_notice_loop`).
+        """Ce que Voice doit savoir ou dire sans qu'on le lui demande, rendu à la boucle des relais de Core
+        (`v2_app._brain_notice_loop`). Attend longuement ; ne lève que `CancelledError`. Jamais un tour : rien n'est
+        renvoyé au PA, rien n'est compté comme les mots de la personne.
 
-        Core les fait dire par `announce_notice` : une parole `result` du cerveau, comme la réponse d'un tour —
-        même ordonnanceur (jamais par-dessus la personne qui parle), même coupure par la voix, et une voix au repos
-        se rouvre pour la dire (`CompletionWatcher`). Ce n'est jamais un tour : rien n'est renvoyé au PA, rien
-        n'est compté comme les mots de la personne. Tant qu'un tour de la personne est en vol chez le PA,
-        l'annonce attend, puis passe juste après sa réponse. Attend longuement ; ne lève que `CancelledError`.
+        Trois sources, une file :
+
+        - **contexte discret** (publication `silent_context`, Slice 03) : une notice `channel: quiet_context`, que Core
+          publie en `brain.context.requested` (jamais une parole) ; rendue AUSSITÔT, même pendant un tour ;
+        - **parole de Speech** (`speak`, `verbatim`) : une parole `result` (même ordonnanceur, même coupure) dont le
+          `work_id` porte la publication (`speech_publication:<voie>:<announcement_id>`) et dont l'emplacement de parole
+          (`supersedes_key`) est celui du candidat corrigé ; échéance = `expires_at` ;
+        - **annonce historique** (`delegated_mission_report`, prose du PA) : voie de compatibilité
+          `_legacy_report_notices` (`docs/legacy/prose-mission-report-announcements.md`).
+
+        Les paroles (Speech et historiques) attendent qu'aucun tour de la personne ne soit en vol chez le PA, puis
+        passent juste après sa réponse.
         """
 
-        first = await self.connection.next_announcement()
-        if self._turns_in_flight:
-            self._emit("announcement.held", "annonce du PA gardée : un tour de la personne est en vol",
-                       data={"announcement_id": first.announcement_id})
-        await self._no_turn_in_flight.wait()
-        items = [first, *self.connection.pending_announcements()]
+        connection = self.connection
+        held = False
+        while True:
+            connection.notice_ready.clear()
+            quiet, expired = connection.speech_inbox.take(connection.now(), include_spoken=False)
+            self._log_expired(expired)
+            if quiet:
+                return tuple(self._quiet_notices(quiet))
+            legacy_waiting = not connection.announcements_empty()
+            spoken_waiting = legacy_waiting or connection.speech_inbox.has_pending
+            if spoken_waiting and not self._turns_in_flight:
+                ready, expired = connection.speech_inbox.take(connection.now(), include_spoken=True)
+                self._log_expired(expired)
+                notices = [*self._legacy_report_notices(connection.pending_announcements()),
+                           *(self._spoken_notice(item, connection.now()) for item in ready)]
+                notices = [item for item in notices if item is not None]
+                if notices:
+                    return tuple(notices)
+                continue
+            if spoken_waiting and not held:
+                held = True
+                first = connection.peek_announcement_id()
+                self._emit("announcement.held", "annonce du PA gardée : un tour de la personne est en vol",
+                           data={"announcement_id": first})
+            waits = [asyncio.ensure_future(connection.notice_ready.wait())]
+            if spoken_waiting:
+                waits.append(asyncio.ensure_future(self._no_turn_in_flight.wait()))
+            try:
+                await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                for waiter in waits:
+                    waiter.cancel()
+                await asyncio.gather(*waits, return_exceptions=True)
+
+    def _legacy_report_notices(self, items: list[Announcement]) -> list[dict[str, object]]:
+        """COMPATIBILITÉ (PM-D2, `docs/legacy/prose-mission-report-announcements.md`) : la prose du PA
+        (`delegated_mission_report`, Speech non lié) dite telle quelle, comme avant la Slice 03. À retirer quand la
+        Slice 07 aura prouvé la voie de Speech et que Symphonia ne produira plus de prose à dire."""
+
         for item in items:
             self._emit("announcement.relayed", "annonce du PA confiée à la parole de Core",
                        data={"announcement_id": item.announcement_id, "kind": item.kind, "chars": len(item.content)})
-        return tuple({"text": item.content, "kind": SpeechKind.RESULT.value, "supersedes_key": None, "ttl_s": None,
-                      "work_id": None} for item in items)
+        return [{"text": item.content, "kind": SpeechKind.RESULT.value, "supersedes_key": None, "ttl_s": None,
+                 "work_id": None} for item in items]
+
+    def _quiet_notices(self, items: list[BridgeItem]) -> list[dict[str, object]]:
+        by_id = {item.announcement_id: item for item in items}
+        notices = []
+        for text, ids in quiet_context_texts([(item.announcement_id, item.text) for item in items]):
+            data = {"announcement_ids": ids, "candidate_ids": [by_id[aid].candidate_id for aid in ids]}
+            self._emit("speech.relayed", "publication de Speech confiée au contexte discret de Voice",
+                       data={**data, "delivery": "quiet", "chars": len(text)})
+            notices.append({NOTICE_CHANNEL_KEY: NOTICE_CHANNEL_QUIET, "text": text, **data})
+        return notices
+
+    def _spoken_notice(self, item: BridgeItem, now: datetime) -> dict[str, object] | None:
+        ttl = item.ttl_s(now)
+        if ttl is not None and ttl < MIN_NOTICE_TTL_S:
+            self._log_expired([item])
+            return None
+        data = {"announcement_id": item.announcement_id, "candidate_id": item.candidate_id,
+                "delivery": item.delivery.value, "slot": item.slot, "chars": len(item.text)}
+        self._emit("speech.relayed", "publication de Speech confiée à la parole de Core", data=data)
+        return {"text": item.text, "kind": SpeechKind.RESULT.value, "supersedes_key": item.slot,
+                "ttl_s": None if ttl is None else min(ttl, MAX_NOTICE_TTL_S), "work_id": item.work_id}
+
+    def _log_expired(self, items: list[BridgeItem]) -> None:
+        for item in items:
+            self._emit("speech.expired", "publication de Speech échue avant d'être remise : jamais dite",
+                       data={"announcement_id": item.announcement_id, "candidate_id": item.candidate_id,
+                             "delivery": item.delivery.value})
+
+    def attach_voice_ledger(self, ledger: Any) -> None:
+        """Recevoir le registre vocal de Core (capacité optionnelle sondée par `v2_app`, Slice 03) : ce que Voice a
+        réellement dit et entendu repart au Speech Brain (observations), jamais au PA."""
+
+        ledger.add_observer(self.connection.observe_voice)
+
+    def speech_briefing(self) -> str | None:
+        """Le briefing permanent de Speech, pour une séance vocale neuve (capacité optionnelle lue par Core)."""
+
+        return self.connection.speech_inbox.standing(self.connection.now())
 
     async def start_connection(self) -> None:
         """Établir la connexion au démarrage de Core, avant le premier tour (§ 4). Rend la main aussitôt."""

@@ -10,6 +10,7 @@ from aiohttp import web
 
 from jarvis.core.v2_app import JarvisCoreApplication
 from jarvis.core.assistant_welcome import WELCOME_LOCAL_MODE, WELCOME_REQUESTERS, AssistantWelcome, WelcomeRefused
+from jarvis.domain.speech_bridge import CONTEXT_BRIEFING_KEY
 from jarvis.domain.scene import SceneActor, SceneCommand
 from jarvis.domain.scene_purge import ScenePurgeCode, ScenePurgeError
 from jarvis.domain.symphonia_assistant import (
@@ -414,7 +415,14 @@ class LocalProtocolServer:
     async def context(self, request: web.Request) -> web.Response:
         conversation_id = request.match_info["conversation_id"]
         context = await self.core.voice_ledger.context(conversation_id)
-        return web.json_response(context if context is not None else await self.core.conversations.rehydration_context(conversation_id))
+        if context is None:
+            context = await self.core.conversations.rehydration_context(conversation_id)
+        # Briefing permanent de Speech (maestro-brains-v1, Slice 03) : une séance vocale neuve démarre en le sachant.
+        briefing = getattr(self.core, "speech_briefing", None)
+        text = briefing() if callable(briefing) else None
+        if text:
+            context = {**context, CONTEXT_BRIEFING_KEY: text}
+        return web.json_response(context)
 
     def _voice_unavailable(self) -> web.Response | None:
         if not self.core.health.ready:

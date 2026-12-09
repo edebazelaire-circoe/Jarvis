@@ -22,15 +22,97 @@
 
 ## Compatibilité
 
-`symphonia_assistant.Announcement` est un objet fermé : une annonce qui porte `publication` y est **refusée**
-(`rejected_announcements`), jamais dite. Un Maestro qui ne connaît pas encore les publications ne lit donc jamais à voix
-haute un briefing silencieux. Les annonces `delegated_mission_report` sont inchangées.
+`symphonia_assistant.Announcement` reste un objet fermé : une annonce qui porte `publication` n'y entre jamais. Depuis
+la Slice 03, `ActionsPoll` range les annonces `speech_publication` à part (`publications`, lues par
+`SpeechAnnouncement`) ; elles ne rejoignent donc jamais la voie historique de la prose. Une publication hors forme est
+écartée seule (`rejected_announcements`). Les annonces `delegated_mission_report` sont inchangées (voie de
+compatibilité, ci-dessous).
 
-## Ce qui n'est pas encore branché
+## Pont Voice / Speech (Slice 03) — [construit] [éprouvé sur un vrai Speech Brain, GPT-Live simulé]
 
-Hors UI Brain (ci-dessous), rien n'appelle encore ces types : le pont vers Live (quiet context / parole), l'envoi des observations, l'extension du
-graphe et de `brain_config` viennent avec les Slices 03, 02 et 06, après la fusion de la Slice 02 de la tâche Duplex
-(décision H1 : les fichiers de la voix ne sont pas touchés avant).
+Contrat : Symphonia `docs/concepts/maestro-brains.md` § 5.2 (sémantique client), § 5.4 / § 5.7 (observations), § 5.8
+(re-briefing). Décisions D003 (Voice formule), D005 (trois issues), D006 (corrections explicites), D007 (pas de
+compacteur : Speech re-briefe), D009 (Speech observe ce que Voice a vécu). Voice n'exécute rien ; aucun échange réflexe
+ne monte au PA (décision Duplex Q3) : une observation va à la Speech Projection, jamais au fil du PA.
+
+### Chaque publication, une seule voie
+
+| Publication | Côté Core (`SymphoniaPersonalAssistantBrainBackend.next_notices`) | Côté Voice, Duplex (GPT-Live) | Côté Voice, `continuous_brain` (Realtime) |
+| --- | --- | --- | --- |
+| `silent_context` | notice `channel: quiet_context` → `BrainOrchestrator.announce_context` → `brain.context.requested` (jamais `brain.speech.requested`) ; rendue **aussitôt**, même pendant un tour | `SpeechScheduler` → `LiveFrontendSession.append_briefing` → `session.thinking.append` (rien n'est dit) | `RealtimeFrontendSession.append_briefing` → message de contexte **sans** `response.create` |
+| `speak` | une parole `result` (même ordonnanceur, même garde, même coupure qu'une réponse du PA), texte = les faits en phrases ; `work_id = speech_publication:speak:<announcement_id>`, `supersedes_key = speech:<candidate>` ; échéance = `expires_at` | `session.commentary.append` encadré par `LIVE_SPEAK_FRAME` (« avec tes propres mots… ce n'est pas un texte à lire ») | dit tel quel (Realtime lit la parole du cerveau) |
+| `speak` + `verbatim` | idem, texte = `content` exact, `work_id = speech_publication:verbatim:…` | commentary encadré par `LIVE_VERBATIM_FRAME` (« mot pour mot ») | dit tel quel |
+
+Règles de la boîte (`jarvis/domain/speech_bridge.PublicationInbox`, domaine pur) :
+
+- **`supersedes`** : les candidats nommés encore en attente sont retirés ; la correction **hérite de leur emplacement
+  de parole** (`supersedes_key`) — l'ordonnanceur remplace alors la parole pas encore commencée (règle existante) ; la
+  ligne de briefing dit « corrige et remplace : « ancien sujet » » (le contexte du fournisseur ne s'efface pas).
+- **`expires_at`** : passée à la réception ou à la remise → jamais remise (`speech.dropped expired` / `speech.expired`) ;
+  sinon l'échéance de la parole (`ttl_s`, bornée à 1 h).
+- **Doublons** : même `announcement_id` → ignoré ; même candidat, même voie, même contenu → pas redit (`duplicate`) ;
+  version que Voice a **confirmé** avoir dite en entier → `already_spoken`.
+- **Ordre** : les contextes discrets passent même pendant un tour de la personne chez le PA ; les paroles attendent
+  sa réponse (comme les annonces historiques). Un lot de contextes discrets (re-briefing) devient **un** contexte
+  discret de ≤ 4 000 caractères par texte, aucune ligne perdue — jamais un monologue.
+
+### Une séance neuve démarre briefée
+
+GPT-Live se compacte seul et une séance fermée (veille) perd son contexte. La boîte garde un **briefing permanent**
+(≤ 24 sujets encore valables, corrigés retirés, échus oubliés) ; Core l'ajoute au contexte de conversation
+(`GET /v1/conversations/<id>/context`, clé `speech_briefing`) et `selected_voice_context` le place en premier message
+`developer` de la séance (≤ 3 000 octets, lignes entières ; avec lui, les tours récents partagent le budget de 8 192
+octets du démarrage GPT-Live). Une Voice au repos ne reçoit pas `brain.context.requested` : la séance suivante l'a au
+démarrage. Le re-briefing de Symphonia (§ 5.8, à chaque nouvelle Maestro Session) arrive, lui, comme contexte discret.
+
+### Ce que Voice a vécu repart à Speech (observations)
+
+`SpeechObservationFeed` (`jarvis/core/speech_observations.py`) lit le registre vocal canonique de Core
+(`VoiceLedgerService.add_observer`, branché par la capacité `attach_voice_ledger`) — la même évidence que l'historique :
+
+- `voice_output` à la clôture d'une parole : texte confirmé (Realtime) ou transcription de sortie du fournisseur
+  (GPT-Live) → `confirmed` ; coupée (`VoiceLedgerService.speech_was_cut`, la règle de `interrupted_speeches`) →
+  `interrupted: true`, texte entendu estimé au prorata (`estimated`) ; sinon texte voulu (`estimated`). Une parole de
+  publication porte `announcement_id` + `candidate_id` : Speech la marque `spoken` (confirmée, non coupée) et ne la
+  republie pas ; la boîte locale la note aussi (`already_spoken`).
+- `user_heard` à la clôture d'une transcription de la personne (validée, suivie d'une autre, ou séance arrêtée).
+- Seulement la séance vocale courante, une fois par énoncé ; regroupées 1 s, **≤ 32 par envoi**
+  (`POST /api/maestro/sessions/<id>/observations`) ; refus ou perte → `observation.post_failed`, abandonnées (route
+  idempotente) ; file bornée à 256.
+- **Rien ne part tant que le rôle Speech n'est pas `bound`** (relu à chaque enregistrement puis toutes les 30 s ;
+  `brains.speech_role`) : le texte de la personne ne quitte pas le poste sans destinataire.
+
+« Remplacée » (`superseded`) et « échue » ne voyagent pas : Speech les connaît déjà (c'est lui qui les décide) ; une
+parole retirée par l'ordonnanceur de Voice n'est simplement jamais rapportée comme dite.
+
+### Journal (jamais un fait ni un texte)
+
+Core : `core.brain.symphonia.speech.received` / `dropped` (`outcome` : `queued`, `revised`, `expired`, `duplicate`,
+`already_spoken` ; `withdrawn`), `speech.relayed` (voie, emplacement), `speech.expired`, `speech.duplicate`,
+`observation.posted` (`accepted`) / `post_failed` / `dropped`, `brains.speech_role` ; `core.brain.context_relayed` /
+`context_dropped`. Voice : `voice.speech.briefing_appended` / `briefing_failed` / `briefing_unsupported`. Registre :
+`voice.ledger.observer_failed`.
+
+### Preuves
+
+`tests/unit/test_speech_bridge.py` : chaque voie, correction + emplacement, échéance, doublon / déjà dit, cadre Live,
+ordonnanceur (injecté, jamais dit ; séance sans contexte discret ; échec), budget du briefing de démarrage, observations
+(confirmée, coupée, entendue, Speech non lié, lots de 32), lecteur fautif du registre, long-poll → notices pendant un
+tour, rafale de re-briefing, envoi des observations seulement lié, vrai Core de bout en bout, Realtime sans réponse.
+**Trace réelle (2026-12-09)** : un vrai Speech Brain (Haiku, Symphonia de la tâche) réveillé par un vrai
+`assistant.task.reported.v1` `needs_user` a publié `SPEAK` (`open_question`) ; le vrai client l'a remis comme parole
+`result` portant la publication, l'ordonnanceur l'a confiée à la séance Live (fournisseur simulé) en commentary
+encadré ; l'observation `confirmed` est revenue et Speech a marqué l'item `spoken` ; une nouvelle Maestro Session a
+reçu le re-briefing en `thinking` seulement. **Non prouvé ici** : le comportement du vrai GPT-Live face au cadre
+« avec tes mots » / « mot pour mot » et au `thinking` (recette Windows de la tâche Duplex).
+
+### Migration (historique → Speech)
+
+- Speech **non lié** : Symphonia produit la prose `delegated_mission_report`, dite telle quelle par la voie de
+  compatibilité `SymphoniaPersonalAssistantBrainBackend._legacy_report_notices`
+  ([docs/legacy/prose-mission-report-announcements.md](legacy/prose-mission-report-announcements.md)).
+- Speech **lié** : Symphonia n'en produit plus (Slice 04) ; seules les publications arrivent.
+- Un Maestro d'avant la Slice 03 rejette les publications (objet fermé) : un briefing n'est jamais lu à voix haute.
 
 ## UI Brain (Slice 05) — [construit]
 

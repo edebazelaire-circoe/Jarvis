@@ -337,6 +337,13 @@ Détails fixés par l'implémentation :
  GPT-Live dit la réponse du PA (paraphrasée, jamais complétée)
 ```
 
+Le Speech Brain (maestro-brains-v1, Slice 03) emprunte les mêmes deux canaux, sans délégation : ses publications
+`silent_context` entrent en `session.thinking` (`append_briefing`, rien n'est dit), ses `speak` en
+`session.commentary` encadré (« avec tes propres mots », « mot pour mot » pour le seul verbatim), et chaque séance
+GPT-Live neuve démarre avec son briefing permanent (`speech_briefing` du contexte). Les réflexes restent locaux : ce
+que Voice dit et entend repart à la Speech Projection (observations), jamais au PA. Détail :
+[maestro-brains.md](maestro-brains.md) § Pont Voice / Speech.
+
 **Tour délégué.** `LiveFrontendSession._observe` remet chaque `session.delegation.created` à
 `LiveDelegationController.offer` (`jarvis/runtime/live_delegation.py`) : un événement répété pour le même
 `delegation_id` ne crée **aucun** second tour (trace `duplicate`) ; sinon une tâche `_dispatch_brain_turn` écrit les
@@ -555,6 +562,16 @@ eu lieu depuis le démarrage de Core). Une réponse de poll perdue perd la parol
 inconnu, sans clé, attente du tour en vol, vrai Core qui publie une parole `result` qui réveille la voix, gardée tant
 que la personne parle puis dite une fois, aucun tour envoyé), `test_symphonia_assistant_contract.py`. **Non vérifié
 ici** : l'audio réel (poste sans micro ni haut-parleur).
+
+**Depuis maestro-brains-v1 Slice 03 : deux sortes d'annonces.** Ce tableau décrit la **prose** du PA
+(`delegated_mission_report`), devenue une voie de compatibilité : Symphonia ne la produit plus que si le rôle Speech
+n'est pas lié ([legacy](legacy/prose-mission-report-announcements.md)). Quand Speech est lié, le long-poll remet des
+**publications** (`speech_publication`), lues à part (`ActionsPoll.publications`) et jamais dites telles quelles :
+`silent_context` → contexte discret (`brain.context.requested` → `thinking` en Duplex, message de contexte sans réponse
+en `continuous_brain`), rendu aussitôt même pendant un tour ; `speak` → parole `result` que GPT-Live formule avec ses
+mots (commentary encadré), après le tour en vol ; `verbatim` → texte exact ; `supersedes` et `expires_at` honorés. Ce
+que Voice a réellement dit et entendu repart au Speech Brain (`POST …/observations`, ≤ 32 par envoi), jamais au PA.
+Contrat client complet : [maestro-brains.md](maestro-brains.md) § Pont Voice / Speech.
 
 ## 8. Où l'état se lit
 
