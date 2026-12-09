@@ -1,4 +1,4 @@
-/* Voix de Maestro (GPT-Live) dans Voix & audio › Voix & transcription (maestro-duplex-live11-custom-voices, Slice 04 ;
+/* Voix de Maestro (GPT-Live) dans `voice_audio` › `voice_output` (maestro-duplex-live11-custom-voices, Slice 04 ;
    contrat des routes : `docs/voice-profiles.md` § 7, guide d'usage § 10).
 
    Ce que la personne vient voir : la voix choisie, celle qui parle vraiment, et la liste où en choisir une autre.
