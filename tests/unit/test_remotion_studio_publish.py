@@ -17,6 +17,7 @@ import base64
 import json
 import os
 from pathlib import Path
+import sys
 
 import pytest
 
@@ -501,7 +502,9 @@ async def test_a_file_replaced_while_it_is_read_is_refused(bench, monkeypatch):
     real_lstat, seen = R.os.lstat, []
 
     def lstat_swapping_on_the_second_look(path, *args, **kwargs):
-        if str(path).endswith("Scene.tsx"):
+        # Only the looks of `_read_regular` itself: `R.os` is the global `os`, and under POSIX `_final_path` resolves
+        # `/proc/self/fd/N` with `os.path.realpath`, whose own `lstat` of each component must not count as a look.
+        if str(path).endswith("Scene.tsx") and sys._getframe(1).f_code.co_name == "_read_regular":
             seen.append(path)
             if len(seen) == 2:  # the look AFTER the read: another file now holds the name
                 fresh = target.with_name("fresh.part")
