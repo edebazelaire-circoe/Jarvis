@@ -1065,9 +1065,17 @@ async def _run_core_v2() -> int:
     # Accueil de lancement (§ 9.5, Slice 03 maestro-hands-welcome-open-pages) : en mode assistant seulement.
     assistant_welcome = (_assistant_welcome(core, assistant_status, RuntimeJournal(settings.runtime_root))
                          if assistant_mode.is_symphonia and assistant_status is not None else None)
+    # Rôles des cerveaux de Symphonia pour le graphe de Maestro (maestro-brains-v1 Slice 06) : sur la connexion
+    # authentifiée du backend, en mode assistant seulement (`/v1/maestro/brains*`, relayées par le Control Center).
+    brain_connection = getattr(brain_backend, "connection", None)
+    maestro_brains = None
+    if assistant_mode.is_symphonia and brain_connection is not None and callable(getattr(brain_connection, "call", None)):
+        from jarvis.adapters.symphonia_brain_roles import SymphoniaBrainRoles
+        maestro_brains = SymphoniaBrainRoles(brain_connection, journal=RuntimeJournal(settings.runtime_root))
     server = LocalProtocolServer(core, host=settings.core_host, port=settings.core_port, token=token,
                                  installation=installation, assistant_status=assistant_status,
-                                 assistant_mode=assistant_mode, assistant_welcome=assistant_welcome)
+                                 assistant_mode=assistant_mode, assistant_welcome=assistant_welcome,
+                                 maestro_brains=maestro_brains)
     # Tool Brain (handoff jarvis-tool-brain-ui-orchestrator, Slice 5) : `JARVIS_TOOL_BRAIN=shadow` l'observe et
     # l'enregistre sans rien exécuter ; `off` (défaut) ne construit rien. Le cerveau principal n'est pas touché.
     from jarvis.runtime.tool_brain_wiring import build_tool_brain

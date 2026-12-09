@@ -52,6 +52,7 @@ from jarvis.protocol.export_routes import ExportProtocolRoutes
 from jarvis.protocol.remotion_studio_routes import RemotionStudioProtocolRoutes
 from jarvis.protocol.prefab_routes import PrefabProtocolRoutes
 from jarvis.protocol.memory_routes import MemoryProtocolRoutes
+from jarvis.protocol.maestro_brain_routes import MaestroBrainProtocolRoutes, SymphoniaBrainRoles
 from jarvis.protocol.mission_routes import MissionProtocolRoutes
 from jarvis.protocol.work_method_routes import WorkMethodProtocolRoutes
 from jarvis.protocol.presentation_studio_playback_routes import PresentationStudioPlaybackRoutes
@@ -134,8 +135,13 @@ class LocalProtocolServer:
                  installation: Mapping[str, object] | None = None,
                  assistant_status: Callable[[], Mapping[str, object]] | None = None,
                  assistant_mode: AssistantModeConfig | None = None,
-                 assistant_welcome: AssistantWelcome | None = None) -> None:
+                 assistant_welcome: AssistantWelcome | None = None,
+                 maestro_brains: "SymphoniaBrainRoles | None" = None) -> None:
         self.core = core
+        #: Rôles des cerveaux de Symphonia pour le graphe de Maestro (maestro-brains-v1 Slice 06,
+        #: `jarvis/adapters/symphonia_brain_roles.py`) : construit en mode assistant seulement ; sans lui,
+        #: `/v1/maestro/brains*` répond `409 maestro_brains_local_mode`.
+        self._maestro_brains = maestro_brains
         #: Mode et provenance des racines (`jarvis.data_root.installation_diagnostics`), sans chemin absolu.
         self.installation = dict(installation) if installation is not None else None
         #: Bloc `assistant` de `/v1/health` (docs/symphonia-assistant-mode.md § 8) : lu du backend cerveau en mode
@@ -314,6 +320,7 @@ class LocalProtocolServer:
             *UploadProtocolRoutes(getattr(self.core, "uploads", None)).routes(),
             # Mémoire à long terme (jarvis-memory-intelligence-knowledge, Slice 05) : lectures seules, `memory_routes.py`.
             *MemoryProtocolRoutes(self.core).routes(),
+            *MaestroBrainProtocolRoutes(self._maestro_brains).routes(),
             # Historique des missions et déclarations de sous-agents (organic-agent-orchestration, Slice 05) :
             # `mission_routes.py`, ingestion stricte du relais du Control Center et lectures.
             *MissionProtocolRoutes(self.core).routes(),

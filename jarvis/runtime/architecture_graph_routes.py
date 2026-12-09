@@ -10,6 +10,10 @@
 
 Succès : `200 {"ok": true, "snapshot": {…}}` (et `"changed"`). Refus : `{"ok": false, "code", "reason",
 "snapshot"}` avec le statut du code (`ERROR_STATUS`). Contrat : docs/architecture-graph.md.
+
+Mode assistant (maestro-brains-v1, Slice 06, § 8) : chaque snapshot servi porte l'état des rôles de Symphonia, relu par
+Core à chaque réponse (`maestro_brain_graph.overlay_brains`) ; Symphonia injoignable = nœuds des rôles indisponibles,
+avec la raison, et `maestro_brains.status = "unavailable"`.
 """
 
 from __future__ import annotations
@@ -20,6 +24,8 @@ from typing import Any
 from aiohttp import web
 
 from jarvis.domain.architecture_graph import APPLY_FAILED, REQUEST_INVALID, ArchitectureGraphError
+from jarvis.domain.maestro_brain_graph import agent_editor_url, overlay_brains, refusal_words
+from jarvis.domain.symphonia_assistant import WireError
 from jarvis.runtime.architecture_graph import ArchitectureGraphService
 from jarvis.runtime.architecture_layout import ArchitectureLayoutStore
 
@@ -31,8 +37,15 @@ MAX_BODY_BYTES = 64 * 1024
 
 
 class ArchitectureGraphRoutes:
-    def __init__(self, service: ArchitectureGraphService, layout: ArchitectureLayoutStore, *, journal: Any = None):
+    #: Échéance de la lecture des rôles par Core pour un snapshot : au-delà, les rôles sont dits indisponibles.
+    BRAINS_READ_TIMEOUT_S = 6.0
+
+    def __init__(self, service: ArchitectureGraphService, layout: ArchitectureLayoutStore, *, journal: Any = None,
+                 brains: Any = None):
         self.service, self.layout, self.journal = service, layout, journal
+        #: `MaestroBrainsClient` (mode assistant) : l'état des rôles de Symphonia posé sur le snapshot servi.
+        self.brains = brains
+        self._brains_last_problem: str | None = None
 
     def routes(self) -> list[web.RouteDef]:
         return [
@@ -46,13 +59,53 @@ class ArchitectureGraphRoutes:
 
     async def get_snapshot(self, _request: web.Request) -> web.Response:
         try:
-            return web.json_response(self.service.snapshot().to_dict())  # doc 11 : le snapshot, sans enveloppe
+            snapshot = self.service.snapshot()
         except Exception as exc:  # noqa: BLE001 - capture: the route answers a coded failure, never a traceback
             self._emit("architecture.snapshot.failed", "Snapshot d'architecture impossible",
                        {"error_class": type(exc).__name__, "error": str(exc)[:300]}, level="error")
             return web.json_response({"ok": False, "code": SNAPSHOT_FAILED,
                                       "reason": f"Lecture de l'architecture impossible : {type(exc).__name__}: {exc}",
                                       "snapshot": None}, status=500)
+        return web.json_response(await self._payload(snapshot))  # doc 11 : le snapshot, sans enveloppe
+
+    async def _payload(self, snapshot) -> dict[str, Any]:  # noqa: ANN001 - ArchitectureSnapshot
+        """Le snapshot servi ; en mode assistant, avec l'état des rôles de Symphonia (jamais supposé)."""
+
+        data = snapshot.to_dict()
+        if not any((node.get("details") or {}).get("brain_role") for node in data["nodes"]):
+            return data  # mode local : le graphe d'avant, inchangé
+        from jarvis.runtime.maestro_brains_http import LOCAL_MODE, MaestroBrainsUnavailable
+
+        origin = getattr(self.brains, "symphonia_origin", None)
+        try:
+            if self.brains is None:
+                raise MaestroBrainsUnavailable(LOCAL_MODE, 409, refusal_words(LOCAL_MODE))
+            out = overlay_brains(data, await self.brains.read(timeout_s=self.BRAINS_READ_TIMEOUT_S))
+        except MaestroBrainsUnavailable as exc:
+            self._brains_problem(exc.code)
+            out = overlay_brains(data, None, problem=(exc.code, exc.message))
+        except WireError:
+            self._brains_problem("maestro_brains_invalid")
+            out = overlay_brains(data, None, problem=("maestro_brains_invalid", refusal_words("maestro_brains_invalid")))
+        else:
+            self._brains_problem(None)
+        out["maestro_brains"]["symphonia_origin"] = origin
+        for node in out["nodes"]:
+            brain = (node.get("details") or {}).get("brain")
+            if isinstance(brain, dict):  # « Ouvrir dans Symphonia » : l'éditeur canonique de l'agent, jamais un double
+                brain["editor_url"] = agent_editor_url(origin, brain.get("agent_key"))
+        return out
+
+    def _brains_problem(self, code: str | None) -> None:
+        """Dit une fois par série que les rôles n'ont pas pu être posés sur le graphe, puis leur retour."""
+        if code == self._brains_last_problem:
+            return
+        previous, self._brains_last_problem = self._brains_last_problem, code
+        if code is None:
+            self._emit("architecture.brains.recovered", "Rôles de Symphonia relus sur le graphe", {"previous": previous})
+        else:
+            self._emit("architecture.brains.unavailable", "Rôles de Symphonia illisibles : nœuds indisponibles",
+                       {"code": code}, level="warning")
 
     async def toggle_connection(self, request: web.Request) -> web.Response:
         conn_id = request.match_info["connection_id"]
@@ -94,14 +147,14 @@ class ArchitectureGraphRoutes:
                        {**context, "code": exc.code, "status": exc.status},
                        level="error" if exc.status >= 500 else "warning")
             return web.json_response({"ok": False, "code": exc.code, "reason": exc.reason,
-                                      "snapshot": self._snapshot_or_none()}, status=exc.status)
+                                      "snapshot": await self._snapshot_or_none()}, status=exc.status)
         except Exception as exc:  # noqa: BLE001 - capture: unexpected failure, coded and logged, nothing assumed
             self._emit("architecture.write.failed", "Écriture d'architecture en échec inattendu",
                        {**context, "error_class": type(exc).__name__, "error": str(exc)[:300]}, level="error")
             return web.json_response({"ok": False, "code": APPLY_FAILED,
                                       "reason": f"Échec inattendu : {type(exc).__name__}: {exc}",
-                                      "snapshot": self._snapshot_or_none()}, status=500)
-        return web.json_response({"ok": True, "changed": result.changed, "snapshot": result.snapshot.to_dict()})
+                                      "snapshot": await self._snapshot_or_none()}, status=500)
+        return web.json_response({"ok": True, "changed": result.changed, "snapshot": await self._payload(result.snapshot)})
 
     @staticmethod
     async def _body(request: web.Request) -> dict[str, Any]:
@@ -115,13 +168,14 @@ class ArchitectureGraphRoutes:
             raise ArchitectureGraphError(REQUEST_INVALID, "Le corps doit être un objet JSON.")
         return body
 
-    def _snapshot_or_none(self) -> dict[str, object] | None:
+    async def _snapshot_or_none(self) -> dict[str, object] | None:
         try:
-            return self.service.snapshot().to_dict()
+            snapshot = self.service.snapshot()
         except Exception as exc:  # noqa: BLE001 - capture: the refusal is still answered, without a snapshot
             self._emit("architecture.snapshot.failed", "Snapshot d'architecture impossible après un refus",
                        {"error_class": type(exc).__name__}, level="error")
             return None
+        return await self._payload(snapshot)
 
     def _emit(self, kind: str, message: str, data: dict, *, level: str = "info") -> None:
         if self.journal is None:

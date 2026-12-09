@@ -114,6 +114,15 @@ reçu le re-briefing en `thinking` seulement. **Non prouvé ici** : le comportem
 - Speech **lié** : Symphonia n'en produit plus (Slice 04) ; seules les publications arrivent.
 - Un Maestro d'avant la Slice 03 rejette les publications (objet fermé) : un briefing n'est jamais lu à voix haute.
 
+## Graphe d'architecture (Slice 06) — [construit]
+
+Les quatre rôles sont les cerveaux du graphe en mode assistant : Speech sur `luna` (même identifiant, aucune migration),
+Task sur `core`, UI sur `tool_brain`. La personne y lie un agent de Symphonia, coupe ou rallume Speech et UI, règle les
+réglages déclarés du rôle et ouvre l'agent dans Symphonia ; le graphe montre l'état de chaque rôle et pulse au fil
+d'activité de Symphonia. Contrat : [architecture-graph.md](architecture-graph.md) § 8 (projection, chemin Core,
+pulsations, `luna`), [brain-config.md](brain-config.md) § 7 (fenêtre, écriture). Domaine :
+`jarvis/domain/maestro_brain_graph.py`.
+
 ## UI Brain (Slice 05) — [construit]
 
 Contrat : Symphonia `maestro-brains.md` § 12 et `maestro-interface.md` § 8.7 (décision H4). L'UI Brain est un agent
