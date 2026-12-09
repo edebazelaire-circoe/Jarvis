@@ -1021,7 +1021,7 @@ async def test_run_core_v2_starts_the_connection_after_core_and_publishes_its_st
     assert await app._run_core_v2() == 0
     assert calls == ["core.start", "start_connection", "server.start", "core.stop", "backend.close"]
     assert servers[0]["assistant_status"] is status
-    rows = [row for row in map(json.loads, RuntimeJournal(tmp_path / "runtime").trace_path.read_text().splitlines())
+    rows = [row for row in map(json.loads, RuntimeJournal(tmp_path / "runtime").trace_path.read_text(encoding="utf-8").splitlines())
             if row["kind"] == "brain.backend"]
     assert rows[-1]["message"] == "Cerveau relié à l'Assistant personnel de Symphonia"
 
