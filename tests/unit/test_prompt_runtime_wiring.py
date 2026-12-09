@@ -88,13 +88,14 @@ async def test_live_start_sends_resolved_addition_and_keeps_only_fingerprints_as
     addition = "Use a restrained speaking style."
     task = asyncio.create_task(LiveFrontendSession.connect(
         api_key="test", voice="marin", context={},
-        architecture_config=DuplexVoiceConfig(VoiceModelRef("openai", "gpt-live-1")),
+        architecture_config=DuplexVoiceConfig(VoiceModelRef("openai", "gpt-live-1.1")),
         connector=lambda: asyncio.sleep(0, result=wire),
         prompt_overrides=override("live.duplex.addition", addition),
     ))
     while not wire.sent:
         await asyncio.sleep(0)
     assert wire.sent[0]["session"]["instructions"] == LIVE_OPERATING_RULES + "\n" + addition
+    assert wire.sent[0]["session"]["model"] == "gpt-live-1.1"
     wire.incoming.put_nowait({"type": "session.started", "session": {"id": "provider", "status": "active"}})
     session = await task
     evidence = session.prompt_applications[0]

@@ -9,6 +9,7 @@ Contrat : `docs/presentation-studio.md` > *Persistence and undo contract*.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -38,7 +39,9 @@ def test_the_write_order_is_file_fsync_then_replace_then_folder_flush(tmp_path, 
     store.create(PID, "{}\n", {VID: "{}\n"})
     calls.clear()
     store.write_variant(PID, VID, '{"gen": 1}\n')
-    assert calls == ["fsync", "replace", "folder"]
+    # Sous POSIX, le vidage du dossier est lui-même un `os.fsync` (du descripteur du dossier), donc compté après
+    # « folder » ; sous Windows c'est `FlushFileBuffers`, hors de `os.fsync`.
+    assert calls == ["fsync", "replace", "folder", *(["fsync"] if os.name != "nt" else [])]
     assert store.read_variant(PID, VID) == '{"gen": 1}\n'
 
 

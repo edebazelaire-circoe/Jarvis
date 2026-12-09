@@ -1,0 +1,23 @@
+{
+  "test": "tests/unit/test_control_center_shell_browser.py::test_zoom_200 (state shot_audit: 720x450 CSS px at scale 2, presentation rail open, audio recording + screenshot taken, preview open)",
+  "machine": "Linux VPS, headless Chrome; ui-monospace/Consolas resolve to DejaVu Sans Mono (advance 0.602 em vs Consolas 0.550 em)",
+  "before_fix": {
+    "failure": "['.dock', '#recIndicators'] overlap",
+    "dock_box": {"l": 18, "r": 172, "t": 18, "b": 55},
+    "recIndicators_box": {"l": 170.8, "r": 430, "t": 18, "b": 52},
+    "root_cause": "#recIndicators is right-anchored at gutter + open rail/panel (right edge 430) but its max-width (100vw - 2*gutter - launcher - 12px = 518px) ignored that offset; the real free band is 246px (184..430). Two chips need 259px with DejaVu, so the row grew over the launcher dock. Same formula on .live-banner."
+  },
+  "fix": "max-width also subtracts max(--shell-rails-open-w, --shell-panel-open-w) for #recIndicators and .live-banner (<=700px keeps the old width, the anchor moves to the gutter there). Chips now wrap instead of covering the launcher; the rest of test_control_center_shell_browser.py passes (75 passed, 1 skipped).",
+  "after_fix_linux": {
+    "failure": "['#screenshotPreview', '#recIndicators'] overlap",
+    "second_row_chip": {"l": 298.6, "r": 430, "t": 58, "b": 92},
+    "screenshotPreview_box": {"l": 32, "r": 304, "t": 69.6, "b": 278},
+    "overlap": "x 298.6..304, y 69.6..92 (5.4 px wide)"
+  },
+  "consolas_advance_emulated": {
+    "how": "letter-spacing -0.627px on #recIndicators text (12px * (0.602 - 0.550) em)",
+    "chips": [{"l": 191.0, "r": 307.4, "t": 18, "b": 52}, {"l": 313.4, "r": 430, "t": 18, "b": 52}],
+    "result": "both chips fit on one row (239px of 246px): no overlap with the dock (r 172) nor the preview (t 69.6)"
+  },
+  "verdict": "Real CSS defect (width ignoring the open rail) fixed; the remaining red is font-metric only: with Windows' Consolas the two chips share one row. Test not weakened. Proof on the Windows PC: run test_zoom_200 there."
+}

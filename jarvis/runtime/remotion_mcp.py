@@ -25,7 +25,7 @@ import tempfile
 from typing import Any
 
 from jarvis.runtime.journal import RuntimeJournal
-from jarvis.runtime.mcp_tool_meta import tool_annotations, tool_names
+from jarvis.runtime.mcp_tool_meta import model_visible_description, tool_annotations, tool_names
 from jarvis.runtime.presentation_studio_mcp_support import PresentationMcpTarget, PresentationToolError
 from jarvis.runtime.presentation_studio_mcp_tools import ControlCenterCaller, CoreCaller
 from jarvis.runtime.remotion_mcp_tools import EXPORT_FORMATS, RemotionTools
@@ -99,6 +99,7 @@ def build_server(target: PresentationMcpTarget | None = None, *, tools: Remotion
             listed = await super().list_tools()
             for tool in listed:
                 tool.inputSchema = {**_without_titles(tool.inputSchema), "additionalProperties": False}
+                tool.description = model_visible_description(tool.description)  # §5.3 : même texte en 3.12/3.14
             return listed
 
         async def call_tool(self, name: str, arguments: dict[str, Any]):  # noqa: ANN201 - type de FastMCP

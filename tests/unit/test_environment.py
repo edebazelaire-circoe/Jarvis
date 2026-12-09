@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -10,6 +11,7 @@ import jarvis.app as app
 import jarvis.environment as environment
 from jarvis.domain.errors import ConfigurationError
 from jarvis.runtime.control_center import ControlCenter
+from jarvis.runtime.settings_pages import settings_destination
 from jarvis.v2_config import V2Settings
 
 
@@ -143,7 +145,10 @@ async def test_voice_missing_key_explains_how_to_configure_it(tmp_path):
     (runtime_root / "core.token").write_text("local-token", encoding="utf-8")
     os.environ["JARVIS_RUNTIME_DIR"] = str(runtime_root)
 
-    with pytest.raises(RuntimeError, match=r"Connexions.*OPENAI_API_KEY.*\.env"):
+    # La page des clés porte le nom que la personne voit dans son édition (« Plugins & MCP › Fournisseurs » en
+    # complète, « Connexions › Fournisseurs » en produit) : `settings_destination`, jamais un libellé recopié.
+    where = re.escape(settings_destination("connections", "providers"))
+    with pytest.raises(RuntimeError, match=rf"{where}.*OPENAI_API_KEY.*\.env"):
         await app._amain(["voice"])
 
 

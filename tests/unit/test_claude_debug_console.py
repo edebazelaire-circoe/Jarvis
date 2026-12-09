@@ -12,7 +12,9 @@ Aucun test n'ouvre de fenêtre : le lanceur est remplacé.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
+import types
 
 import pytest
 
@@ -43,6 +45,21 @@ class FakeConsoleProcess:
         self.alive = False
 
 
+def claude_local_sees_os(monkeypatch, name: str) -> None:
+    """`claude_local`, et lui seul, se croit sur le système `name` (`"nt"` : la console de debug y existe).
+
+    Ne jamais patcher `os.name` sur le module `os` partagé : `pathlib` le lit aussi, et sous Linux tout `Path(...)`
+    construit pendant le test (la lecture de l'édition produit, `installation.read_product_marker`) devenait un
+    `WindowsPath` impossible à instancier (`posix` sous Windows : l'inverse). Ici, seule la vue de `claude_local`
+    change ; le reste du processus garde son vrai système.
+    """
+
+    seen = types.ModuleType("os")
+    seen.__dict__.update(vars(os))
+    seen.name = name
+    monkeypatch.setattr(claude_local, "os", seen)
+
+
 @pytest.fixture
 def spawner(monkeypatch):
     """Remplace Popen : les tests ne doivent jamais ouvrir de vraie fenêtre."""
@@ -53,7 +70,7 @@ def spawner(monkeypatch):
         return FakeConsoleProcess()
 
     monkeypatch.setattr(claude_local.subprocess, "Popen", fake_popen)
-    monkeypatch.setattr(claude_local.os, "name", "nt")
+    claude_local_sees_os(monkeypatch, "nt")
     monkeypatch.setattr(claude_local, "raise_console_window", lambda pid: True)
     return calls
 
@@ -198,7 +215,7 @@ async def test_closing_a_console_that_is_not_open_is_harmless(tmp_path, spawner)
 
 async def test_console_reports_a_spawn_failure_instead_of_failing_silently(tmp_path, monkeypatch):
     agent = _agent(tmp_path)
-    monkeypatch.setattr(claude_local.os, "name", "nt")
+    claude_local_sees_os(monkeypatch, "nt")
     monkeypatch.setattr(claude_local.subprocess, "Popen", _raise_oserror)
 
     with pytest.raises(RuntimeError, match="Impossible d'ouvrir la console Claude"):
@@ -227,7 +244,7 @@ async def test_control_center_surfaces_a_console_failure_as_503(tmp_path, monkey
     from aiohttp import web
 
     control = ControlCenter(runtime_root=tmp_path, project_root=tmp_path)
-    monkeypatch.setattr(claude_local.os, "name", "nt")
+    claude_local_sees_os(monkeypatch, "nt")
     monkeypatch.setattr(claude_local.subprocess, "Popen", _raise_oserror)
 
     with pytest.raises(web.HTTPServiceUnavailable):
@@ -236,7 +253,7 @@ async def test_control_center_surfaces_a_console_failure_as_503(tmp_path, monkey
 
 def test_console_is_refused_outside_windows(tmp_path, monkeypatch):
     agent = _agent(tmp_path)
-    monkeypatch.setattr(claude_local.os, "name", "posix")
+    claude_local_sees_os(monkeypatch, "posix")
 
     assert agent.console_snapshot()["supported"] is False
 

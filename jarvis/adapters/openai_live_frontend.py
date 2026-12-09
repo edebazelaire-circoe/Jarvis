@@ -14,6 +14,7 @@ from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Protocol
 import math
+import re
 import time
 import uuid
 
@@ -32,11 +33,54 @@ from jarvis.domain.voice_frontend import (
     VoiceTextUpdate, VoiceTranscriptId,
 )
 from jarvis.ports.live_sideband import LiveTerminalReceipt
+from jarvis.v2_config import LIVE_MODELS
 
 
 LIVE_URL = "wss://api.openai.com/v1/live/sessions"
-MAX_APPEND_UTF8 = 500  # Conservative preflight for the provider's 500-token cap.
+# Local bound in UTF-8 *bytes*, deliberately stricter than the provider's limit of
+# 500 *tokens* per thinking/commentary/instructions append (same limit for every
+# model in LIVE_MODELS). A token is at least one byte here, so a 500-byte append can
+# never exceed 500 tokens; callers segment at 450 bytes. Do not loosen it to tokens
+# without a tokenizer-exact check (PM-D2, maestro-duplex-live11-custom-voices).
+MAX_APPEND_UTF8 = 500
 MAX_STREAM_TEXT = 8192
+
+
+def _supported_config(config: VoiceFrontendConfig) -> bool:
+    """Duplex on an OpenAI GPT-Live model this adapter speaks, at a supported input rate."""
+    mode = config.mode
+    return (isinstance(mode, DuplexVoiceConfig) and mode.conversation_model.provider_id == "openai"
+            and mode.conversation_model.model_id in LIVE_MODELS
+            and config.input_format.sample_rate_hz in {16000, 24000})
+
+
+# Custom (Prompt-to-Voice) voice id: `voice_…`, 1-128 characters (`audio.output.voice` object form). GPT-Live is the
+# only provider surface that accepts it (`docs/voice-profiles.md`); built-in names stay plain strings.
+_CUSTOM_VOICE_ID = re.compile(r"voice_[A-Za-z0-9_-]{1,122}", re.ASCII)
+# Provider error code kept in a failure's safe message: a short identifier only, never the provider's text.
+_PROVIDER_CODE = re.compile(r"[a-z0-9_.-]{1,64}", re.ASCII)
+
+
+def wire_voice(voice: str) -> str | dict[str, str]:
+    """`audio.output.voice`: `{"id": "voice_…"}` for a custom voice, the plain name for a built-in one."""
+    return {"id": voice} if _CUSTOM_VOICE_ID.fullmatch(voice) else voice
+
+
+# Dated snapshot suffix a provider may echo for the requested alias (`gpt-live-1.1-2026-11-20`).
+_SNAPSHOT_SUFFIX = re.compile(r"-[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])", re.ASCII)
+
+
+def _echo_matches(requested: str, echoed: object) -> bool:
+    """True when the session.started model echo is absent, the requested id, or its dated snapshot.
+
+    The snapshot must extend exactly the requested id: `gpt-live-1-2026-11-20` is a snapshot of
+    `gpt-live-1`, never of `gpt-live-1.1`, and `gpt-live-1.1` is never a snapshot of `gpt-live-1`.
+    Tolerated because the real 1.1 echo is not yet observed (proof runs on the Human's PC only).
+    """
+    if echoed is None or echoed == requested:
+        return True
+    return (isinstance(echoed, str) and echoed.startswith(requested)
+            and _SNAPSHOT_SUFFIX.fullmatch(echoed[len(requested):]) is not None)
 
 
 class LiveTransport(Protocol):
@@ -147,6 +191,10 @@ class OpenAILiveFrontend:
         self._known_delegations: set[str] = set()
         self._used_append_ids: set[str] = set()
         self._stop_requested = asyncio.Event()
+        #: First failure observed while `start` waits for `session.started` (provider refusal, EOF): it wakes the
+        #: start at once with its real code instead of letting it run into the start timeout (an unknown voice id
+        #: must fail fast so the caller can reopen with the previous voice, PM-D4).
+        self._start_failure: VoiceErrorCode | None = None
         self._provider_close_reason: str | None = None
         self._expires_at: int | None = None
         self._context_usage_ratio: float | None = None
@@ -222,6 +270,9 @@ class OpenAILiveFrontend:
         return VoiceFrontendError(code, kind, self._state, retryable=code in {VoiceErrorCode.TRANSPORT, VoiceErrorCode.TIMEOUT}, safe_message=message[:512])
 
     def _fail(self, code: VoiceErrorCode, kind: Kind | None, message: str = "") -> None:
+        if not self._started.is_set() and self._start_failure is None:
+            self._start_failure = code
+            self._started.set()
         if self._state not in {FrontendState.STOPPED, FrontendState.UNKNOWN_REAP_REQUIRED}:
             self._transition(FrontendState.UNKNOWN_REAP_REQUIRED)
             self._enqueue_terminal(VoiceFrontendFailed(self._error(code, kind, message)))
@@ -252,7 +303,7 @@ class OpenAILiveFrontend:
             return replace(await asyncio.shield(self._start_task), operation=operation)
         if self._state is not FrontendState.NEW:
             return self._result(operation, Kind.START, Status.REJECTED, VoiceErrorCode.INVALID_STATE)
-        if not isinstance(config.mode, DuplexVoiceConfig) or config.mode.conversation_model.provider_id != "openai" or config.mode.conversation_model.model_id != "gpt-live-1" or config.input_format.sample_rate_hz not in {16000, 24000}:
+        if not _supported_config(config):
             self._correlation = operation.correlation
             return self._result(operation, Kind.START, Status.REJECTED, VoiceErrorCode.INVALID_INPUT)
         self._config, self._correlation = config, operation.correlation
@@ -261,7 +312,7 @@ class OpenAILiveFrontend:
 
     def validate_start(self, config: VoiceFrontendConfig, operation: VoiceOperation) -> None:
         """Validate and bound the exact provider payload without opening a socket."""
-        if not isinstance(config.mode, DuplexVoiceConfig) or config.mode.conversation_model.provider_id != "openai" or config.mode.conversation_model.model_id != "gpt-live-1" or config.input_format.sample_rate_hz not in {16000, 24000}:
+        if not _supported_config(config):
             raise ValueError("invalid GPT-Live frontend config")
         self._start_payload(config, str(operation.operation_id))
 
@@ -292,6 +343,8 @@ class OpenAILiveFrontend:
         except Exception:
             self._fail(VoiceErrorCode.TRANSPORT, Kind.START, "Live startup failed")
             return self._result(operation, Kind.START, Status.FAILED, VoiceErrorCode.TRANSPORT)
+        if self._start_failure is not None and self._state is not FrontendState.ACTIVE:
+            return self._result(operation, Kind.START, Status.FAILED, self._start_failure)
         if self._state is not FrontendState.ACTIVE:
             return self._result(operation, Kind.START, Status.UNKNOWN, VoiceErrorCode.CLOSE_UNCONFIRMED)
         return self._result(operation, Kind.START, Status.COMPLETED)
@@ -309,10 +362,10 @@ class OpenAILiveFrontend:
         if len(messages) > 128 or total > 8192:
             raise ValueError("Live initial context exceeds conservative token bound")
         return {"type": "session.start", "event_id": event_id, "session": {
-            "model": "gpt-live-1", "instructions": instructions,
+            "model": config.mode.conversation_model.model_id, "instructions": instructions,
             "delegation": {"type": "client"}, "audio": {
                 "format": {"type": "audio/pcm", "rate": config.input_format.sample_rate_hz},
-                "output": {"voice": self._voice},
+                "output": {"voice": wire_voice(self._voice)},
             }, "store": False, "input": messages,
         }}
 
@@ -331,9 +384,13 @@ class OpenAILiveFrontend:
                     return
         except asyncio.CancelledError:
             raise
-        except Exception:
+        except Exception as exc:
             await self._notify_uncertain("provider_event_failure")
-            self._fail(VoiceErrorCode.PROVIDER, None, "Invalid or failed Live event")
+            # Keep the real cause in `safe_message` only for this module's own validation
+            # errors (exact ValueError, content-free text such as the model echo mismatch);
+            # any other exception text might carry provider content and stays out.
+            detail = f": {str(exc)[:200]}" if type(exc) is ValueError else ""
+            self._fail(VoiceErrorCode.PROVIDER, None, f"Invalid or failed Live event{detail}")
 
     async def _notify_uncertain(self, reason: str) -> None:
         if self._lifecycle_hooks is None:
@@ -380,8 +437,13 @@ class OpenAILiveFrontend:
             if not isinstance(session, dict):
                 raise ValueError("missing Live session")
             provider_id = self._identity(session.get("id"), "session id")
-            if session.get("model") not in (None, "gpt-live-1"):
-                raise ValueError("unexpected Live model")
+            # The provider may omit the echo; when present it must be the model we asked for
+            # or a dated snapshot of exactly that model.
+            if self._config is None:
+                raise ValueError("session.started before any start request")
+            requested, echoed = self._config.mode.conversation_model.model_id, session.get("model")
+            if not _echo_matches(requested, echoed):
+                raise ValueError(f"unexpected Live model {str(echoed)[:64]!r}, requested {requested!r}")
             expires = session.get("expires_at")
             if expires is not None and (type(expires) is not int or expires < 0):
                 raise ValueError("invalid expiry")
@@ -532,7 +594,9 @@ class OpenAILiveFrontend:
                 if pending is not None and not pending[1].done():
                     pending[1].set_exception(RuntimeError("provider rejected operation"))
             else:
-                self._fail(VoiceErrorCode.PROVIDER, None, "Live provider error")
+                code = error.get("code")
+                detail = f": {code}" if isinstance(code, str) and _PROVIDER_CODE.fullmatch(code) else ""
+                self._fail(VoiceErrorCode.PROVIDER, None, f"Live provider error{detail}")
         # Forward-compatible unknown events carry no canonical authority.
 
     def _enter_direction(self, direction: str) -> None:

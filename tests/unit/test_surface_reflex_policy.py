@@ -467,13 +467,23 @@ def test_no_provider_model_id_reaches_core_or_domain():
     Le défaut recommandé vit dans la couche de configuration ; s'il descend d'un
     étage, la logique métier se met à dépendre d'un catalogue fournisseur qui
     change plus vite que l'architecture (Décision 18).
+
+    Lu dans les **valeurs** du code (chaînes littérales, f-strings comprises), pas dans les commentaires ni les
+    docstrings : citer `claude-sonnet-4-5` pour expliquer qu'on le ramène à sa famille (`model_family.py`) n'est pas
+    en dépendre, et c'était le seul « contrevenant » que la lecture du texte brut trouvait.
     """
     needles = ("gpt-realtime", "gpt-4o", "gemini-", "claude-3", "claude-opus", "claude-sonnet")
     offenders: list[str] = []
     for package in ("core", "domain"):
         for path in sorted((SOURCE_ROOT / package).rglob("*.py")):
-            text = path.read_text(encoding="utf-8")
-            offenders.extend(f"{path.name}: {needle}" for needle in needles if needle in text)
+            tree = ast.parse(path.read_text(encoding="utf-8-sig"), filename=str(path))
+            docstrings = {id(node.body[0].value) for node in ast.walk(tree)
+                          if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+                          and node.body and isinstance(node.body[0], ast.Expr)
+                          and isinstance(node.body[0].value, ast.Constant) and isinstance(node.body[0].value.value, str)}
+            values = [node.value for node in ast.walk(tree) if isinstance(node, ast.Constant)
+                      and isinstance(node.value, str) and id(node) not in docstrings]
+            offenders.extend(f"{path.name}: {needle}" for needle in needles if any(needle in value for value in values))
 
     assert offenders == []
 

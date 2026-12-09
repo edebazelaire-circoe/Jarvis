@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import json
+import os
 from pathlib import Path
 import re
 
@@ -262,6 +263,8 @@ def test_m1_the_temporary_name_is_shorter_than_every_managed_name():
         assert len(temporary.name) <= len(context_workspace.ENRICHMENT_CURSOR_FILE)
 
 
+# Le chemin « non inscriptible » est simulé par la garde MAX_PATH, qui n'existe que sous Windows.
+@pytest.mark.skipif(os.name != "nt", reason="MAX_PATH is a Windows limit")
 async def test_m1_an_unwritable_cursor_path_fails_before_any_paid_call_and_writes_nothing(core, monkeypatch):
     clock, model = Clock(), FakeModel()
     rec = await recording(core)

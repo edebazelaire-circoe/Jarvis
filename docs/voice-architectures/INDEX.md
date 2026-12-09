@@ -130,12 +130,56 @@ reference. Parent acceptance: focused105, independent QA178 and full release
 
 Task12 implementation adds `adapters/openai_live_frontend.py` behind the neutral
 frontend port, `runtime/live_frontend_session.py` and `live_delegation.py`, and
-`domain/live_prompt.py`. Explicit Duplex uses `openai/gpt-live-1`, client
+`domain/live_prompt.py`. Explicit Duplex uses an OpenAI GPT-Live model, client
 delegation, one provider reader and canonical Core evidence. Restricted native
 Claude now executes typed speculative Jobs from complete bounded provisional
 dependencies; unsupported profiles remain durable unavailable. Existing
 JobService/SQLite own acceptance, result retention, freshness and cancellation;
 no fake committed turn or action authority is created.
+
+Symphonia assistant mode (Maestro, 2026-12-08, task `maestro-duplex-live11-custom-voices` Slice 02, D04
+revised): Duplex is **the default composition** of assistant mode, no longer closed. `assistant_containment.
+contained_voice_settings` builds the selection itself (`gpt-live-1.1`, `brain_orchestration=true`, client
+delegation, no Back Brain delegation) whatever is stored; `continuous_brain` stays selectable as the rollback
+(`assistant_voice_composition`); Simple, Front Brain and the speculative path stay closed. The session gets the
+Maestro rules (`maestro.live.assistant.v1`, `domain/live_prompt.py`) and every delegation becomes one brain turn for
+the Symphonia PA; reflex exchanges are traced locally (`runtime/live_exchange_trace.py`). Contract:
+[symphonia-assistant-mode.md](../symphonia-assistant-mode.md) §§ 3 and 5 bis.
+
+Convergence and real-provider recette (2026-12-09, same task, Slice 05). The same French task list runs through Duplex
+1.1 and `continuous_brain` against one fake PA (`tests/integration/test_maestro_assistant_convergence.py`: one PA turn
+per business request in both, none for Duplex reflexes, no duplicate speech, failure said, one voice switch on the same
+PA conversation). The real-provider proof is `scripts/maestro_duplex_recette.py`, run on the Human's Windows PC; until
+it passes, the Duplex default is **shipped pending that recette**. Contract: symphonia-assistant-mode.md § 5 bis.
+
+Original voices (Prompt-to-Voice, 2026-12-08, same task, Slice 03). Duplex reads its own voice selection
+(`live_voice`: a built-in name or a `voice_…` id of the local inventory `custom_voices`), separate from the shared
+Realtime voice that every other composition keeps; `VoiceComposition.configuration_id` carries it only when it is
+set, so a voice change requests one switch and unchanged settings keep their identity. The adapter sends
+`audio.output.voice` as `{"id"}` for a custom voice; the voice description follows the session rules as a delimited
+performance note. Modules: `runtime/voice_profiles.py`, `adapters/openai_voices.py`, `runtime/live_voice_runtime.py`,
+`runtime/voice_preview.py`, `runtime/voice_profile_routes.py`. Contract: [voice-profiles.md](../voice-profiles.md).
+
+Supported GPT-Live models (2026-12-08, task `maestro-duplex-live11-custom-voices`
+Slice 01). `LIVE_MODELS` in `jarvis/v2_config.py` is the single list the adapter,
+the capability registry, the provider catalog (`model_catalog._openai_roles`) and
+the composition read: `gpt-live-1.1` and `gpt-live-1`, exact ids, never a prefix
+(an unknown `gpt-live-2` is not offered as Duplex). Both speak the same wire:
+`wss://api.openai.com/v1/live/sessions`, `session.start` carrying the configured
+`session.model`, and a `session.started` echo that must be absent or equal to it
+(a mismatch fails the session with the two ids in the failure message). New Duplex
+configurations default to `DEFAULT_LIVE_MODEL` = `gpt-live-1.1` (first option of
+the settings registry, `LiveFrontendSession.connect` without a config, benchmark);
+a stored `gpt-live-1` is read back and sent as is, never rewritten. Append bound:
+the provider allows 500 **tokens** per thinking/commentary/instructions append;
+Jarvis keeps its stricter local bound of 500 UTF-8 **bytes** (`MAX_APPEND_UTF8`,
+results cut into 450-byte segments by `MAX_APPEND_CHUNK_UTF8`), which can never
+exceed the token limit. `audio.output.voice` is still a built-in voice name.
+Evidence is controlled transport only (`tests/unit/test_openai_live_frontend.py`,
+frozen wire `tests/fixtures/live_wire/session_start_gpt_live_1_1.json`); **a real
+`gpt-live-1.1` session is not yet proven** — no provider key on the VPS; the opt-in
+smoke (`JARVIS_LIVE_GPT_LIVE=1`, `OPENAI_LIVE_MODEL` to pick the other model) targets
+1.1 by default, and `scripts/maestro_duplex_recette.py --steps session` records the real echo.
 
 Canonical flush and local input watermarks guard result injection. Thinking is
 quiet; commentary requests speech; neither ACK nor generated transcript proves

@@ -1,0 +1,5 @@
+# Stratégie
+
+00 : audit et gate, inventaire des tâches concurrentes, résoudre types/branches, preuve du contrat provider et accès. 01 : contrat et migration du modèle/adapter Live 1.1 sans ouvrir la voie locale. 02 : politique réflexe/Core, délégation et composition assistant; mettre à jour les gardes et tests D04. 03 : fournisseur Prompt-to-Voice, profil et intégration session/switch. 04 : surface Réglages minimale et aperçu. 05 : convergence et validation en conditions réelles.
+
+Ordre conservateur : 01 → 02 → 03 → 04, puis 05, afin d'éviter les conflits dans la composition et l'adapter. Le PM peut paralléliser 03/02 si les interfaces et fichiers sont bien séparés. Conserver choix enregistrés et mode local; éviter toute réécriture silencieuse du profil. Ne pas utiliser d'autres moteurs par défaut ni ouvrir deux sessions audibles. Gate runtime avant l'activation définitive du défaut. En cas de blocage réel fournisseur, ne pas présenter le prototype simulé comme fonctionnalité livrée. Rollback explicite à continuous_brain, sans modification de l'autorité du PA.

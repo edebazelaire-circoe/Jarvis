@@ -24,7 +24,7 @@ from jarvis.adapters.webrtc_echo import echo_cancellation_installed
 from jarvis.domain.errors import ConfigurationError
 from jarvis.domain.symphonia_assistant import AssistantModeConfig
 from jarvis.domain.voice_architecture import VoiceConfigError
-from jarvis.runtime import assistant_containment
+from jarvis.runtime import assistant_containment, voice_profiles
 from jarvis.runtime.assistant_status import AssistantStatusView
 from jarvis.runtime.voice_architecture_config import (
     parse_voice_mode, store_voice_architecture, voice_architecture_query,
@@ -862,6 +862,10 @@ MEMORY_SETTINGS_SCRIPT_MARKER = "/*__CONTROL_CENTER_MEMORY_SETTINGS_JS__*/"
 #: jamais de valeur (`window.JarvisConnectionsSettings`). Contrat : `docs/settings/connections.md`.
 CONNECTIONS_SETTINGS_SCRIPT_FILE = "control_center_connections_settings.js"
 CONNECTIONS_SETTINGS_SCRIPT_MARKER = "/*__CONTROL_CENTER_CONNECTIONS_SETTINGS_JS__*/"
+#: Voix de Maestro (GPT-Live) dans Voix & transcription (maestro-duplex-live11-custom-voices, Slice 04) : voix choisie et
+#: en service, voix originales, création, écoute, retrait (`window.JarvisVoiceProfiles`). Contrat : `docs/voice-profiles.md`.
+VOICE_PROFILES_SCRIPT_FILE = "control_center_voice_profiles.js"
+VOICE_PROFILES_SCRIPT_MARKER = "/*__CONTROL_CENTER_VOICE_PROFILES_JS__*/"
 #: Onglet Réglages « Sous-agents » (jarvis-organic-agent-orchestration, Slice 10) : lit `GET /api/subagent-roles` et
 #: `GET /api/agent/tasks`, n'écrit que par `POST /api/prompts/subagent_role.<id>`. Contrat : `docs/subagent-roles.md` § 8.
 SUBAGENTS_SETTINGS_SCRIPT_FILE = "control_center_subagents_settings.js"
@@ -908,7 +912,7 @@ BOARD_DROP_SCRIPT_MARKER = "/*__CONTROL_CENTER_BOARD_DROP_JS__*/"
 SCREENSHOT_PREVIEW_SCRIPT_FILE = "control_center_screenshot_preview.js"
 SCREENSHOT_PREVIEW_SCRIPT_MARKER = "/*__CONTROL_CENTER_SCREENSHOT_PREVIEW_JS__*/"
 
-#: Architectures vocales proposées dans Réglages › Avancé & diagnostic › Architecture &
+#: Architectures vocales proposées dans Réglages › Avancé & Diagnostics › Architecture &
 #: compatibilité (l'ancien onglet « Mode vocal »). Comme le reste
 #: de l'écran, leur libellé vit ici et non dans la page. `{key}` est remplacé
 #: par la touche de réveil courante.
@@ -1646,6 +1650,13 @@ class ControlCenter:
         self.studio_turn = AddressedTurnTracker()
         self._install_architecture_services(runtime_root)
         self._apply_agent_settings(settings)
+        # Voix originales (maestro-duplex-live11-custom-voices, Slice 03, `docs/voice-profiles.md`) : inventaire,
+        # création chez OpenAI, retrait local, écoute ; la sélection passe par `POST /api/settings` (`live_voice`).
+        from jarvis.runtime.voice_profile_routes import VoiceProfileRoutes
+        self.voice_profile_routes = VoiceProfileRoutes(
+            runtime_root=self.runtime_root, settings=self._settings, write_settings=self._write_settings,
+            journal=self.journal, composition=self._effective_voice_composition,
+            preview_busy=self._voice_preview_busy)
 
         self._app = web.Application(middlewares=[self._origin_guard, self._mcp_json_errors])
         self._app.add_routes([
@@ -1659,6 +1670,7 @@ class ControlCenter:
             web.post("/api/errors/archive", self.archive_errors),
             web.get("/api/settings", self.get_settings),
             web.post("/api/settings", self.save_settings),
+            *self.voice_profile_routes.routes(),
             web.get("/api/prompts", self.get_prompts),
             web.post("/api/prompts/{prompt_id}", self.update_prompt),
             # Registre des rôles de sous-agent (Settings > Sous-agents) : lecture seule, l'édition passe par
@@ -2932,6 +2944,7 @@ class ControlCenter:
                              (SCENE_ROLES_SCRIPT_MARKER, SCENE_ROLES_SCRIPT_FILE),
                              (MEMORY_SETTINGS_SCRIPT_MARKER, MEMORY_SETTINGS_SCRIPT_FILE),
                              (CONNECTIONS_SETTINGS_SCRIPT_MARKER, CONNECTIONS_SETTINGS_SCRIPT_FILE),
+                             (VOICE_PROFILES_SCRIPT_MARKER, VOICE_PROFILES_SCRIPT_FILE),
                              (SUBAGENT_ROUTING_SCRIPT_MARKER, SUBAGENT_ROUTING_SCRIPT_FILE),
                              (SUBAGENTS_SETTINGS_SCRIPT_MARKER, SUBAGENTS_SETTINGS_SCRIPT_FILE),
                              (ARCHITECTURE_SETTINGS_SCRIPT_MARKER, ARCHITECTURE_SETTINGS_SCRIPT_FILE),
@@ -3073,7 +3086,7 @@ class ControlCenter:
             # Mode assistant Symphonia (`docs/symphonia-assistant-mode.md` § 8) : l'état de connexion au PA tel que Core
             # le publie (`{"mode": "local"}` en mode local ou Core injoignable), et ce que CE processus verrouille.
             "assistant": assistant,
-            "assistant_containment": assistant_containment.containment_payload(self.assistant),
+            "assistant_containment": assistant_containment.containment_payload(self.assistant, settings),
         })
 
     async def _interaction_mode_status(self, active: _ActiveBoardRead | None = None) -> dict[str, Any]:
@@ -3386,6 +3399,21 @@ class ControlCenter:
             for path in (bus.LIVE_STOP_REQUEST_FILE, bus.LIVE_STOP_RECEIPT_FILE):
                 (self.runtime_root / path).unlink(missing_ok=True)
         return payload
+
+    async def _voice_preview_busy(self, settings: dict[str, Any]) -> str | None:
+        """Pourquoi une écoute de voix serait audible en même temps que Maestro, ou `None` (`docs/voice-profiles.md`).
+
+        Deux sorties audio à la fois, et le micro de Maestro entendrait l'écoute : refusé tant que Voice écoute, réfléchit
+        ou parle (battement et état publiés), ou qu'une session GPT-Live est ouverte ou non résolue chez Core.
+        """
+
+        signal = read_voice_signal(self.runtime_root, max_age_s=VOICE_HEARTBEAT_MAX_AGE_S)
+        if signal.online and signal.state not in {"idle", "sleep"}:
+            return f"voice_{signal.state}"
+        live = await self._live_status(settings, voice_online=signal.online)
+        if live.get("visible") and isinstance(live.get("session_id"), str):
+            return "live_session_open"
+        return None
 
     async def live_stop(self, request: web.Request) -> web.Response:
         del request
@@ -4274,6 +4302,8 @@ class ControlCenter:
                     bool(composition is not None and composition.selection.uses_compatibility_runtime),
                 ),
                 "switch": self._voice_switch_payload(),
+                # Voix de GPT-Live (Duplex) choisie, `None` = voix partagée ; le détail est `GET /api/voices`.
+                "live_voice": voice_profiles.explicit_live_voice(settings) or None,
             },
             "cli": {
                 "agent": agent_id,
@@ -4329,8 +4359,9 @@ class ControlCenter:
             "claude_permission_modes": list(PERMISSION_MODES),
             # Manifeste de capacités des agents de l'édition (Slice 04) : l'interface affiche le verrou, n'élargit rien.
             "agent_capabilities": edition_capabilities().to_payload(),
-            # Mode assistant Symphonia (§ 3) : la page verrouille le CLI du cerveau et l'architecture vocale.
-            "assistant_containment": assistant_containment.containment_payload(self.assistant),
+            # Mode assistant Symphonia (§ 3) : la page verrouille le CLI du cerveau et l'architecture vocale, et offre
+            # le seul choix de voix de ce mode (`voice_composition` : Duplex par défaut, `continuous_brain` en retour).
+            "assistant_containment": assistant_containment.containment_payload(self.assistant, settings),
         }
 
     async def get_settings(self, request: web.Request) -> web.Response:
@@ -5681,9 +5712,10 @@ class ControlCenter:
                      {"text": ""}),
                 ))
         elif isinstance(config, DuplexVoiceConfig):
+            from jarvis.domain.live_prompt import ASSISTANT_PROMPT_COMPATIBILITY
             targets.append(("Conversation Duplex / GPT-Live", PromptTarget(
                 "conversation", "duplex", "openai", config.conversation_model.model_id,
-                "explicit", "session",
+                ASSISTANT_PROMPT_COMPATIBILITY if composition.assistant_mode else "explicit", "session",
             ), {"context": {}}))
         else:
             conversation_model = config.reflex_model if isinstance(config, FrontBrainVoiceConfig) else config.conversation_model
@@ -5929,6 +5961,16 @@ class ControlCenter:
         try:
             self._validate_delegation_aliases(payload)
             self._apply_voice(current, payload)
+            # Composition vocale du mode assistant (D04 révisée, Q2) : écrite dans les deux modes, sans effet en mode
+            # local ; une valeur inconnue est refusée (`VoiceConfigError` → 400 codé), jamais corrigée.
+            # Voix de GPT-Live (Duplex) : intégrée ou de l'inventaire, sinon 400 codé ; `""` = voix partagée. La
+            # précédente est gardée comme reprise si le fournisseur refuse la nouvelle (`docs/voice-profiles.md`).
+            if voice_profiles.LIVE_VOICE_SETTING in payload:
+                voice_profiles.select_live_voice(current, payload[voice_profiles.LIVE_VOICE_SETTING])
+            if assistant_containment.ASSISTANT_VOICE_COMPOSITION_SETTING in payload:
+                current[assistant_containment.ASSISTANT_VOICE_COMPOSITION_SETTING] = (
+                    assistant_containment.parse_assistant_voice_composition(
+                        payload[assistant_containment.ASSISTANT_VOICE_COMPOSITION_SETTING]))
             # Champ plat, pendant de `voice_turn_mode` ; vide = revenir au défaut.
             if payload.get("voice_arch") is not None:
                 self._store_voice_arch(current, payload["voice_arch"])
@@ -5959,6 +6001,7 @@ class ControlCenter:
             AgendaSettingsError,
             MemorySettingsError,
             VoiceConfigError,
+            voice_profiles.VoiceProfileError,
         ) as exc:
             # Le corps reste le message en clair (ce que la page affiche) ; le
             # code stable voyage à côté, pour les clients et les tests.

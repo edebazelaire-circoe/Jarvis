@@ -86,7 +86,7 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:15px 
    animée, la durée, un carré d'arrêt ; l'état ne s'écrit qu'hors du régime normal (arrêt, clôture incertaine…) et
    le détail (usage, coût, veille auto) se lit au survol et au lecteur d'écran. Jamais plus large que l'espace à
    gauche du lanceur. */
-.live-banner{position:absolute;z-index:35;top:var(--shell-gutter);right:calc(var(--shell-gutter) + max(var(--shell-rails-open-w),var(--shell-panel-open-w)));max-width:calc(100vw - 2 * var(--shell-gutter) - var(--shell-launcher-w) - 12px);display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:6px;pointer-events:auto;font:12px/1.2 ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--text)}
+.live-banner{position:absolute;z-index:35;top:var(--shell-gutter);right:calc(var(--shell-gutter) + max(var(--shell-rails-open-w),var(--shell-panel-open-w)));max-width:calc(100vw - 2 * var(--shell-gutter) - var(--shell-launcher-w) - 12px - max(var(--shell-rails-open-w),var(--shell-panel-open-w)));display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:6px;pointer-events:auto;font:12px/1.2 ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--text)}
 .live-chip{--live-ink:var(--danger);display:inline-flex;align-items:center;gap:8px;height:var(--shell-control);padding:0 5px 0 10px;border:1px solid color-mix(in srgb,var(--live-ink) 55%,transparent);border-radius:var(--shell-radius);background:var(--shell-glass-strong);backdrop-filter:blur(12px);color:var(--live-ink)}
 .live-banner.uncertain .live-chip{--live-ink:var(--warn);border-style:dashed}
 /* Le logo : trois barres qui respirent tant que la session est ouverte. */
@@ -690,14 +690,16 @@ html:root .panel.chat-panel{top:0;bottom:0;right:0;left:auto;width:var(--shell-c
    capture d'écran prise ; côte à côte, à la ligne vers le bas ; la note d'un refus s'ouvre
    sous elles. Haut-gauche, à la gouttière : sous rien (le lanceur est à droite, les panneaux
    commencent à `--shell-panel-top`, la roue est centrée sur le bord gauche ; la puce GPT-Live,
-   affichée, les fait descendre d'une rangée), et leur largeur s'arrête avant le lanceur. Caché tant qu'il n'y a rien à dire :
+   affichée, les fait descendre d'une rangée), et leur largeur s'arrête avant le lanceur (haut-gauche, `.dock`) : la
+   largeur ôte aussi le rail ou le panneau ouvert qui les décale à droite, sinon une seconde puce les poussait sur le
+   lanceur (zoom 200 %, rail de présentation ouvert : maestro-duplex-live11-custom-voices, Slice 05). Caché tant qu'il n'y a rien à dire :
    aucun encombrement sans enregistrement. */
-#recIndicators{position:absolute;z-index:40;right:calc(var(--shell-gutter) + max(var(--shell-rails-open-w),var(--shell-panel-open-w)));top:var(--shell-gutter);max-width:calc(100vw - 2 * var(--shell-gutter) - var(--shell-launcher-w) - 12px);display:flex;flex-direction:column;align-items:flex-end;pointer-events:auto}
+#recIndicators{position:absolute;z-index:40;right:calc(var(--shell-gutter) + max(var(--shell-rails-open-w),var(--shell-panel-open-w)));top:var(--shell-gutter);max-width:calc(100vw - 2 * var(--shell-gutter) - var(--shell-launcher-w) - 12px - max(var(--shell-rails-open-w),var(--shell-panel-open-w)));display:flex;flex-direction:column;align-items:flex-end;pointer-events:auto}
 #recIndicators[hidden]{display:none}
 /* Petit écran : les deux bandes ne font plus toute la hauteur (elles recouvriraient le lanceur, la puce, le centre d'état) ; comme un panneau latéral, elles
    vont de `--shell-panel-top` à `--shell-panel-bottom`, et la puce, les enregistrements et le centre d'état n'ont plus à s'écarter d'elles. */
 @media(max-width:700px){html:root .panel.chat-panel{top:var(--shell-panel-top);bottom:var(--shell-panel-bottom)}
-  .live-banner,#recIndicators{right:var(--shell-gutter)}
+  .live-banner,#recIndicators{right:var(--shell-gutter);max-width:calc(100vw - 2 * var(--shell-gutter) - var(--shell-launcher-w) - 12px)}
   .status-centre{left:calc(var(--shell-gutter) + 64px);right:calc(var(--shell-gutter) + 64px)}}
 /* Aperçu de capture d'écran (orbital-ui Slice 05, `control_center_screenshot_preview.js`) : zone
    `left-low`, à droite de l'ancre de la roue et AU-DESSUS du contexte bas-gauche (carte Board et
@@ -1479,6 +1481,96 @@ button.action.conn-danger{border-color:color-mix(in srgb,var(--danger) 55%,trans
 .conn-field label{font-size:12.5px;color:var(--set-ink-2)}
 .conn-field input{width:100%;padding:8px 10px;border:1px solid var(--set-hair-2);border-radius:8px;background:var(--set-field-bg);color:var(--set-ink);font:inherit;font-size:14px}
 .conn :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+/* Voix de Maestro (GPT-Live), Slice 04 de maestro-duplex-live11-custom-voices (`control_center_voice_profiles.js`) : la voix
+   choisie d'abord, la liste où en choisir une autre, la création derrière un bouton. Aucun texte coupé : tout passe à la
+   ligne (`overflow-wrap`), un fait par élément (libellé + valeur). */
+.vp-host{margin-bottom:8px}
+.vp-host-hint{margin:0 0 12px}
+.vp{display:grid;gap:16px;max-width:900px}
+.vp-body{display:grid;gap:18px;min-width:0}
+.vp-live:empty{display:none}
+.vp-live{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:9px 13px;border:1px solid color-mix(in srgb,var(--ok) 32%,transparent);border-radius:10px;background:rgba(104,224,160,.06);font-size:13px;overflow-wrap:anywhere}
+.vp-error{display:grid;gap:4px;border-color:color-mix(in srgb,var(--danger) 40%,transparent);background:rgba(255,101,119,.07)}
+.vp-error:not(:empty){position:sticky;top:0;z-index:1;background:color-mix(in srgb,var(--danger) 10%,#060d12)}
+.vp-error .linkish{justify-self:start;font-size:12.5px}
+.vp-err-title{font-weight:600;color:var(--set-ink)}
+.vp-err-line{font-size:12.5px;color:var(--set-ink-2)}
+.vp-k{color:var(--set-ink-3)}
+.vp-spin{width:10px;height:10px;border-radius:50%;border:2px solid color-mix(in srgb,var(--accent) 30%,transparent);border-top-color:var(--accent);animation:vp-spin .9s linear infinite}
+@keyframes vp-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.vp-spin{animation-duration:2.4s}}
+.vp-elapsed{font-variant-numeric:tabular-nums;color:var(--set-ink-3)}
+.vp-current{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:12px 20px;margin:0;padding:14px 16px;border:1px solid var(--set-hair-2);border-radius:12px;background:rgba(113,144,160,.04)}
+.vp-fact{display:grid;gap:3px;align-content:start;min-width:0}
+.vp-facts-small .vp-fact dd{font-size:12.5px;color:var(--set-ink-2)}
+.vp-fact dt{font-size:12px;color:var(--set-ink-3)}
+.vp-fact dd{margin:0;font-size:13.5px;color:var(--set-ink);overflow-wrap:anywhere}
+.vp-current-name{font-size:16px;font-weight:600;margin-right:6px}
+.vp .notice{margin:0}
+.vp-group{display:grid;gap:8px;min-width:0}
+.vp-group-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 12px}
+.vp-group h4{margin:0;font-size:13.5px;font-weight:600;color:var(--set-ink)}
+.vp-builtin>summary{cursor:pointer;font-size:13px;color:var(--set-ink-2);padding:2px 0}
+.vp-builtin[open]>summary{margin-bottom:8px}
+.vp-list{display:grid;gap:8px;margin:0;padding:0;list-style:none}
+.vp-list-builtin{grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr))}
+.vp-voice{display:grid;gap:6px;min-width:0;padding:10px 12px;border:1px solid var(--set-hair);border-radius:10px}
+.vp-voice.is-selected{border-color:color-mix(in srgb,var(--ok) 45%,transparent);background:rgba(104,224,160,.045)}
+.vp-voice-head{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px}
+.vp-name{font-weight:600;font-size:14px;color:var(--set-ink);overflow-wrap:anywhere}
+.vp-synth{color:var(--set-ink-3)}
+.vp-desc{margin:0;max-width:72ch;font-size:13px;color:var(--set-ink-2);overflow-wrap:anywhere}
+.vp-row-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.vp button.action.primary{border-color:rgba(110,231,255,.5);color:var(--accent)}
+.vp button.action.primary:hover:not(:disabled){background:rgba(110,231,255,.08)}
+.vp button.action.vp-quiet{color:var(--set-ink-2)}
+.vp button.action.vp-danger{border-color:color-mix(in srgb,var(--danger) 55%,transparent);color:var(--danger)}
+.vp button.action:disabled{cursor:not-allowed}
+.vp-chosen{align-self:center}
+.vp-confirm{display:grid;gap:6px;padding:10px 12px;border:1px solid color-mix(in srgb,var(--danger) 30%,transparent);border-radius:8px}
+.vp-confirm p{margin:0;font-size:13px;max-width:72ch}
+.vp-audio{display:grid;gap:6px}
+.vp-audio audio{width:min(100%,420px);height:36px}
+.vp-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:10px 18px;margin:0}
+.vp-facts-inline{grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),max-content))}
+.vp-bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px}
+.vp-bar .linkish{font-size:12.5px}
+.vp-create{display:grid;gap:14px;padding:16px 18px;border:1px solid var(--set-hair-2);border-radius:12px;background:rgba(113,144,160,.035)}
+.vp-create h4{margin:0;font-size:15px;font-weight:600;color:var(--set-ink)}
+.vp-rule{margin:0;max-width:72ch;font-size:13px;color:var(--set-ink-2)}
+.vp-form{display:grid;gap:14px}
+.vp-field{display:grid;gap:5px;min-width:0}
+.vp-field label{font-size:13px;color:var(--set-ink-2)}
+.vp-field input,.vp-field textarea{width:100%;box-sizing:border-box;padding:9px 11px;border:1px solid var(--set-hair-2);border-radius:8px;background:var(--set-field-bg);color:var(--set-ink);font:inherit;font-size:14px}
+.vp-field textarea{resize:vertical;min-height:4.5em}
+.vp-field [aria-invalid=true]{border-color:color-mix(in srgb,var(--danger) 60%,transparent)}
+.vp-field .hint{margin:0}
+.vp-field-error{margin:0;font-size:12.5px;color:var(--danger)}
+.vp-example{justify-self:start;font-size:12.5px}
+.vp-hint-text>summary{cursor:pointer;font-size:13px;color:var(--accent)}
+.vp-hint-text[open]>summary{margin-bottom:8px}
+.vp-form-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.vp :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+/* Composition de la voix en mode assistant (`JarvisVoiceProfiles.compositionHtml`, voix & Avancé) : deux options en
+   contrôle segmenté, la phrase de l'option choisie dessous. */
+.vc{display:grid;gap:8px;margin:0 0 18px;padding:12px 14px;border:1px solid var(--set-hair-2);border-radius:12px;min-width:0;max-width:900px}
+.vc>legend{padding:0 6px;font-size:13px;font-weight:600;color:var(--set-ink)}
+.vc .notice{margin:0}
+.vc>.hint{margin:0}
+.vc-seg{display:flex;flex-wrap:wrap;gap:3px;justify-self:start;max-width:100%;padding:3px;border:1px solid var(--set-hair-2);border-radius:10px;background:var(--set-field-bg)}
+.vc-opt{flex:1 1 auto;min-height:32px;padding:5px 12px;border:0;border-radius:7px;background:transparent;color:var(--set-ink-2);font:inherit;font-size:13px;cursor:pointer;overflow-wrap:anywhere;text-align:center}
+.vc-opt:hover:not(:disabled){color:var(--set-ink)}
+.vc-opt[aria-pressed=true]{background:rgba(110,231,255,.12);color:var(--accent);box-shadow:inset 0 0 0 1px rgba(110,231,255,.45);font-weight:600}
+.vc-opt:disabled{cursor:wait;opacity:.6}
+.vc-opt:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.vc-desc{margin:0;max-width:72ch;font-size:12.5px;color:var(--set-ink-2);overflow-wrap:anywhere}
+.vc .tag{white-space:nowrap;display:inline-block}
+.vc-live:empty{display:none}
+.vc-live{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:7px 11px;border:1px solid color-mix(in srgb,var(--ok) 32%,transparent);border-radius:9px;background:rgba(104,224,160,.06);font-size:12.5px;overflow-wrap:anywhere}
+.vc-live.vp-error{position:static}
+.vc-live.vp-error:not(:empty){display:grid;gap:4px}
+.vp-composition:empty{display:none}
+.vp-composition .vc{margin:0}
 .shortcut{display:grid;grid-template-columns:1fr 190px;gap:14px;align-items:center;padding:12px 0;border-bottom:1px solid rgba(113,144,160,.12)}
 .shortcut .desc{font-size:11px;color:var(--muted);line-height:1.5;margin-top:3px}
 .keycap{width:100%;border:1px solid var(--line);background:#0b141a;color:var(--text);padding:9px;border-radius:5px;font:inherit;cursor:pointer;text-align:center;letter-spacing:.06em}
@@ -3806,6 +3898,9 @@ const STATUS={
 /* Connexions des Réglages (jarvis-settings-ui-reorganization, Slice 07) : `window.JarvisConnectionsSettings`, monté par
    la section `connections` › `providers` (`CONNECTIONS_SECTION`). */
 /*__CONTROL_CENTER_CONNECTIONS_SETTINGS_JS__*/
+/* Voix de Maestro (GPT-Live), Slice 04 de maestro-duplex-live11-custom-voices : `window.JarvisVoiceProfiles`, monté en
+   tête de la section `voice_audio` › `voice_output` (`mountVoiceProfiles`). */
+/*__CONTROL_CENTER_VOICE_PROFILES_JS__*/
 /* Sous-agents des Réglages (jarvis-organic-agent-orchestration, Slice 10) : `control_center_subagents_settings.js`,
    `window.JarvisSubagentSettings`, monté par les sections `subagents` et `work_methods` (`mountSubagentSettings`). */
 /* Politique de routage par rôle (Slice 06 de jarvis-architecture-agents-settings-editor) : `window.JarvisSubagentRouting`,
@@ -5291,16 +5386,44 @@ function voiceContextHtml(section){
       +`<div class="hint">${esc(meta.help)} Lecture seule ici : la touche se règle dans ${esc(home)}.</div></div>`;
   }).join('');
 }
+/* Mode assistant (décision Human Q2 de maestro-duplex-live11-custom-voices) : la seule composition choisissable de ce
+   mode, `assistant_voice_composition`. Un seul contrôle, `JarvisVoiceProfiles.createComposition`, monté ici (Avancé ›
+   Architecture & compatibilité) et en tête du bloc « Voix de Maestro » ; il s'enregistre tout de suite, sans le pied.
+   `assistantComposition()` : le réglage servi, `null` hors du mode assistant. */
+function assistantComposition(){
+  const c=SET.data&&SET.data.assistant_containment;
+  return c&&c.active===true&&c.voice_composition?c.voice_composition:null;
+}
+function voiceSwitchPending(){return !!(SET.data&&SET.data.voice&&SET.data.voice.switch&&SET.data.voice.switch.pending===true)}
+/* Un enregistrement de la voix (composition, voix Live) renvoie tous les réglages : seuls la composition, la voix Live et
+   l'état de bascule en sont repris, pour ne jamais écraser un brouillon du pied en cours. */
+function keepVoiceSettings(data){
+  if(!data||!data.voice||!SET.data)return;
+  SET.data={...SET.data,assistant_containment:data.assistant_containment||SET.data.assistant_containment,
+    voice:{...SET.data.voice,live_voice:data.voice.live_voice,switch:data.voice.switch}};
+}
+function destroyAssistantComposition(){if(SET.assistantComposition){SET.assistantComposition.destroy();SET.assistantComposition=null}}
+function mountAssistantComposition(revision){
+  destroyAssistantComposition();
+  const slot=$('#voicePanel [data-assistant-composition-slot]');
+  if(!slot||!currentVoicePanel(revision,'architecture_compat')||!assistantComposition())return;
+  if(!window.JarvisVoiceProfiles){console.error('voice_profiles_module_missing');slot.innerHTML='<div class="notice bad">Module des voix absent de la page : rechargez le Control Center.</div>';return}
+  SET.assistantComposition=JarvisVoiceProfiles.createComposition(slot,{idPrefix:'archComposition',
+    isCurrent:()=>currentVoicePanel(revision,'architecture_compat'),setting:assistantComposition,switchPending:voiceSwitchPending,
+    onSettings:keepVoiceSettings,openKeys:()=>openSettingsLink('providers')});
+  SET.assistantComposition.render();
+}
 /* `advanced_diagnostics` › `architecture_compat` : architecture versionnée, pile et mode historiques, invariants,
    réglage fin de la détection de parole et du vérificateur de locuteur. */
 async function voiceArchitectureHtml(){
   const records=voiceOptions('architecture_compat'),isArch=item=>String(item.persistence||'').startsWith('voice_architecture.config.');
   const arch=records.filter(isArch),compatibility=records.filter(item=>!isArch(item)&&item.runtime_status==='live-compatibility'),tuning=records.filter(item=>!isArch(item)&&item.runtime_status!=='live-compatibility');
   const query=SET.data.voice.architecture,config=voiceArchitectureConfig(),profile=(query.architectures||[]).find(item=>item.id===config.architecture);
-  /* Mode assistant Symphonia (docs/symphonia-assistant-mode.md § 3) : la voix tourne en continu, chaque phrase part au PA
-     par Core ; le choix d'architecture est montré, conservé, mais verrouillé (le serveur refuse un changement, 409). */
+  /* Mode assistant Symphonia (docs/symphonia-assistant-mode.md §§ 3, 5 bis) : le PA est seul à répondre sur le fond ; la
+     composition de la voix se choisit (Duplex par défaut, Continu en retour arrière) ; le choix d'architecture locale est
+     montré, conservé, mais verrouillé (le serveur refuse un changement, 409). */
   const assistant=SET.data.assistant_containment&&SET.data.assistant_containment.active===true?SET.data.assistant_containment:null;
-  let html=assistant?`<div class="notice" data-assistant-lock>Mode assistant Symphonia : la voix capte et chaque phrase complète part à ${esc(window.JarvisAssistantStatus?JarvisAssistantStatus.phrase():'votre assistant Symphonia')} par Maestro Core, en conversation continue. Le choix ci-dessous est conservé et reprendra effet en mode local.</div><fieldset class="assistant-locked" disabled>`:'';
+  let html=assistant?`<div class="notice" data-assistant-lock>Mode assistant Symphonia : ${esc(window.JarvisAssistantStatus?JarvisAssistantStatus.phrase():'votre assistant Symphonia')} est seul à répondre sur le fond, par Maestro Core. L’architecture locale ci-dessous est conservée et reprendra effet en mode local.</div><div data-assistant-composition-slot></div><fieldset class="assistant-locked" disabled>`:'';
   html+='<h4 class="voice-group">Architecture versionnée</h4>'+arch.filter(item=>item.id==='architecture').map(voiceOptionHtml).join('');
   if(profile)html+=`<div class="hint">${esc(profile.description)}</div>`;
   if(query.compatibility_runtime&&!SET.architectureDirty)html+='<div class="notice">Compatibilité conservée. Enregistrer sans modifier l’architecture garde le fonctionnement actuel.</div><button class="action" data-architecture-activate>Utiliser explicitement cette architecture</button>';
@@ -5313,7 +5436,7 @@ async function voiceArchitectureHtml(){
   /* Mode assistant : la pile et le modèle de compatibilité SONT ceux de la voix (OpenAI Realtime exigée) ; seul le mode
      vocal historique (`voice_arch`) est verrouillé. */
   const compatHtml=item=>assistant&&item.id==='voice_arch'?`<fieldset class="assistant-locked" disabled>${voiceOptionHtml(item)}</fieldset>`:voiceOptionHtml(item);
-  html+=`<h4 class="voice-group">Pile de compatibilité</h4><div class="hint">${assistant?'Utilisée par la voix en mode assistant Symphonia : choisissez OpenAI Realtime.':'Lue seulement sans architecture versionnée.'}</div>${compatibility.map(compatHtml).join('')}`;
+  html+=`<h4 class="voice-group">Pile de compatibilité</h4><div class="hint">${assistant?'Utilisée en mode assistant par la composition Continu (retour arrière) : choisissez OpenAI Realtime.':'Lue seulement sans architecture versionnée.'}</div>${compatibility.map(compatHtml).join('')}`;
   html+=`<h4 class="voice-group">Réglage fin : détection de parole et vérificateur de locuteur</h4><div class="hint">Points de départ des mesures, pas des valeurs réglées : ne les changez qu’après mesure (docs/SPEAKER_BENCHMARK.md). Vide = défaut.</div>${tuning.map(voiceOptionHtml).join('')}`;
   return html;
 }
@@ -5350,6 +5473,11 @@ function voiceAudioExtraHtml(){
 async function voicePanelHtml(){
   const section=SET.voiceTab,records=voiceOptions(section);
   let content=section==='architecture_compat'?await voiceArchitectureHtml():section==='diagnostics'?voiceDiagnosticHtml(records):voiceRecordsHtml(records);
+  /* Ce qu'on vient voir dans Voix & transcription : la voix de Maestro et la liste où la choisir (Slice 04 de
+     maestro-duplex-live11-custom-voices). Enregistrée à chaque action, sans le pied « Enregistrer ». */
+  if(section==='voice_output')content=`<div class="vp-host"><h4 class="voice-group" id="voiceProfilesTitle">Voix de Maestro (GPT-Live)</h4>`
+    +`<p class="hint vp-host-hint">Chaque action ici est enregistrée tout de suite.</p><div id="voiceProfiles" aria-labelledby="voiceProfilesTitle"></div></div>`
+    +`<h4 class="voice-group">Modèles et transcription</h4>${content}`;
   content+=voiceContextHtml(section);
   if(section==='voice_output')content+=`<details class="rd"><summary>Comparer les modèles vocaux</summary>${voiceCatalogHtml()}</details>`;
   if(section==='microphone_sound')content+=voiceAudioExtraHtml();
@@ -6161,7 +6289,7 @@ function voiceSectionSpec(spec){
         advanced:!!spec.advanced,applies:'next_voice_start',body:`${voiceRestartHtml()}<div id="voicePanel"></div>`});
       return renderVoicePanel(context.revision);
     },
-    destroy(){destroyVoiceCatalog();++SET.voiceGeneration},
+    destroy(){destroyVoiceCatalog();destroyVoiceProfiles();destroyAssistantComposition();++SET.voiceGeneration},
   };
 }
 
@@ -6638,12 +6766,29 @@ function mountVoiceCatalog(revision){
 }
 async function renderVoicePanel(revision){
   if(!currentVoicePanel(revision))return;
-  const requestId=++SET.voiceGeneration;destroyVoiceCatalog();
+  const requestId=++SET.voiceGeneration;destroyVoiceCatalog();destroyVoiceProfiles();destroyAssistantComposition();
   const panel=$('#voicePanel');if(!panel)return;
   const html=await voicePanelHtml();
   if(!currentVoicePanel(revision)||requestId!==SET.voiceGeneration)return;
   panel.innerHTML=html;
-  bindVoicePanel(revision);if(SET.voiceTab==='voice_output')mountVoiceCatalog(revision);
+  bindVoicePanel(revision);if(SET.voiceTab==='voice_output'){mountVoiceProfiles(revision);mountVoiceCatalog(revision)}
+  if(SET.voiceTab==='architecture_compat')mountAssistantComposition(revision);
+}
+/* Voix de Maestro (GPT-Live) : `control_center_voice_profiles.js`. Chaque rendu du panneau remonte la vue (l'ancien hôte
+   a disparu) ; le dernier état lu est montré pendant la relecture. En mode assistant, la composition est en tête du
+   bloc (`assistantComposition`) ; les réglages renvoyés par un choix passent par `keepVoiceSettings`. */
+function destroyVoiceProfiles(){if(SET.voiceProfiles){SET.voiceProfiles.destroy();SET.voiceProfiles=null}}
+function mountVoiceProfiles(revision){
+  if(!currentVoicePanel(revision,'voice_output'))return;
+  const host=$('#voiceProfiles');if(!host)return;
+  destroyVoiceProfiles();
+  if(!window.JarvisVoiceProfiles){console.error('voice_profiles_module_missing');host.innerHTML='<div class="notice bad">Module des voix absent de la page : rechargez le Control Center.</div>';return}
+  SET.voiceProfiles=JarvisVoiceProfiles.create(host,{state:SET.voiceProfilesState||null,
+    isCurrent:()=>currentVoicePanel(revision,'voice_output'),
+    onState:state=>{SET.voiceProfilesState=state},
+    composition:assistantComposition,switchPending:voiceSwitchPending,onSettings:keepVoiceSettings,
+    openKeys:()=>openSettingsLink('providers')});
+  SET.voiceProfiles.load();
 }
 function voiceChanged(element,revision){
   const meta=voiceOption(element.dataset.voiceMeta),persistence=element.dataset.voicePersistence;

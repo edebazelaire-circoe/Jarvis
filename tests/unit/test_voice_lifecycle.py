@@ -336,7 +336,7 @@ def view(**kw):
 def test_projection_matrix(kw, state, code):
     got = view(**kw)
     assert (got["state"], got["code"]) == (state, code)
-    assert got["message"] == V.MESSAGES.get(code or "", "")
+    assert got["message"] == V.message_for(code)
 
 
 def test_the_wake_is_armed_only_in_sleep_and_the_voice_word_only_with_its_engine():

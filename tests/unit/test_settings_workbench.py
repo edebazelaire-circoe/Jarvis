@@ -19,6 +19,7 @@ import pytest
 
 from jarvis.runtime import cli_catalog, credentials as creds, shortcuts, voice_stack
 from jarvis.runtime.model_catalog import CatalogError, ModelCatalog
+from jarvis.runtime.settings_pages import settings_destination
 
 
 # ===========================================================================
@@ -232,7 +233,7 @@ async def test_a_missing_key_says_so_instead_of_returning_an_empty_catalogue(tmp
     with pytest.raises(CatalogError) as excinfo:
         await catalog.models("openai", "")
     assert excinfo.value.code == "catalog_no_key"
-    assert "Réglages › Connexions" in str(excinfo.value)
+    assert settings_destination("connections", "providers") in str(excinfo.value)
 
 
 @pytest.mark.asyncio

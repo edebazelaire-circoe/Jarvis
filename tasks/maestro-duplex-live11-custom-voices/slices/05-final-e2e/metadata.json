@@ -1,0 +1,8 @@
+{
+  "slice_id": "05-final-e2e",
+  "depends_on": [
+    "04-voice-settings"
+  ],
+  "task_type": null,
+  "task_type_note": "Workspace Task Type not verified; resolve before dispatch."
+}

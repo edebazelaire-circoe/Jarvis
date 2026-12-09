@@ -459,6 +459,9 @@ def test_the_guard_resolves_dotdot_and_case_and_ignores_an_ancestor_of_the_allow
 
     data = tmp_path / "data"
     context = seeded_global_context(data)
+    # `prefabs/` existe comme dans une vraie racine : Windows résout `..` lexicalement, POSIX traverse `prefabs`
+    # (absent, `lstat` y lèverait FileNotFoundError et `remove_tree` rendrait « rien à effacer » sans juger la garde).
+    (data / "prefabs").mkdir()
     sneaky = data / "prefabs" / ".." / "context_global" / "user_habits.md"
     assert is_global_context_path(sneaky) and is_global_context_path(sneaky, within=data)
     with pytest.raises(GlobalContextProtected):

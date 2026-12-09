@@ -1424,8 +1424,8 @@ button.sc-note.sc-full .sc-note-meta{color:#ff9aa6}
     if(reset)reset.disabled=!model.custom;
   }
 
-  /* Installation dans Réglages › Interface & interactions › Thème & scène
-     visuelle (Slice 06 de jarvis-settings-ui-reorganization). La section est
+  /* Installation dans Réglages › Personnalisation › Thème & scène visuelle
+     (Slice 06 de jarvis-settings-ui-reorganization ; Personnalisation depuis le hub du 2026-10-23). La section est
      enregistrée par `control_center_work.js`, qui dessine le thème puis appelle
      `JarvisSceneViewSettings.mount(slot)` : plus d'enveloppe de `renderTab`.
      `destroy` lâche la section quand on quitte l'entrée ; les valeurs sont

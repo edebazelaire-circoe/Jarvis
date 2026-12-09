@@ -29,7 +29,7 @@ from jarvis.core.v2_app import JarvisCoreApplication
 from jarvis.domain.v2 import VoiceLifecycleState
 from jarvis.protocol.server import LocalProtocolServer
 from jarvis.runtime import realtime_audio
-from jarvis.v2_config import V2Settings, VoiceArchitecture
+from jarvis.v2_config import DEFAULT_LIVE_MODEL, V2Settings, VoiceArchitecture
 from tests.fakes.audio_device import BufferedOutputStream
 from tests.integration.test_live_openai_multi_turn import synthesize_pcm24, trace_kinds
 
@@ -116,7 +116,8 @@ async def test_real_gpt_live_closes_at_idle_reopens_on_speech_and_sleeps(tmp_pat
     real_settings = app._control_settings(ROOT / "runtime")
     overrides = {**real_settings, "voice_stack": "openai_realtime", "voice_architecture": {
         "schema_version": 1, "compatibility": None,
-        "config": {"architecture": "duplex", "conversation_model": {"provider_id": "openai", "model_id": "gpt-live-1"},
+        "config": {"architecture": "duplex", "conversation_model": {"provider_id": "openai",
+                                                                  "model_id": os.getenv("OPENAI_LIVE_MODEL", DEFAULT_LIVE_MODEL)},
                    "client_delegation": True, "idle_timeout_s": IDLE_AFTER_S, "sleep_timeout_s": SLEEP_AFTER_S,
                    "brain_orchestration": False, "barge_in_decider": "provider"}}}
     stack = dict((overrides.get("voice_stack_settings") or {}).get("openai_realtime") or {})

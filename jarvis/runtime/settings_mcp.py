@@ -77,7 +77,7 @@ def interaction_mode_refusal(edition: ProductEditionPolicy) -> str:
         return INTERACTION_MODE_PRESENTATION_EDITION_MESSAGE
     return INTERACTION_MODE_DERIVED_MESSAGE + INTERACTION_MODE_TOOLS_HINT
 from jarvis.runtime.journal import RuntimeJournal
-from jarvis.runtime.mcp_tool_meta import tool_annotations, tool_names
+from jarvis.runtime.mcp_tool_meta import model_visible_description, tool_annotations, tool_names
 from jarvis.v2_config import validate_loopback_host
 
 SERVER_NAME = "jarvis-console"
@@ -176,7 +176,7 @@ BAREHANDS_OPTIONS: tuple[dict[str, Any], ...] = (
 #: et ne sont pas recopiées : elles sont lues dans la projection. Celles-ci sont
 #: les familles que la projection ne nomme pas elle-même.
 EXTRA_CATEGORIES: tuple[tuple[str, str], ...] = (
-    ("hands", "Bare Hands (Réglages › Interface & interactions › Bare Hands)"),
+    ("hands", "Bare Hands (Réglages › Interface & Interactions › Bare Hands)"),
     ("scene", "Scène constellation"),
     ("agent", "Agent / CLI"),
     ("self_development", "Auto-développement"),
@@ -972,6 +972,7 @@ def build_server(target: ConsoleMcpTarget | None = None, *, tools: ConsoleSettin
             listed = await super().list_tools()
             for tool in listed:
                 tool.inputSchema = {**tool.inputSchema, "additionalProperties": False}
+                tool.description = model_visible_description(tool.description)  # §5.3 : même texte en 3.12/3.14
             return listed
 
         async def call_tool(self, name: str, arguments: dict[str, Any]):  # noqa: ANN201 - type de FastMCP

@@ -22,6 +22,7 @@ from jarvis.environment import load_project_environment
 from jarvis.runtime.crash_guard import install_asyncio_crash_guard, install_crash_guard, report_fatal
 from jarvis.runtime.factory import create_runtime
 from jarvis.runtime.health import run_health_checks
+from jarvis.runtime.settings_pages import settings_destination
 from jarvis.runtime.voice import VoiceRuntime
 from jarvis.security.session_token import generate_session_token
 
@@ -1330,10 +1331,14 @@ async def _run_voice_v2() -> int:
     # JARVIS_VOICE_ARCH. Laissée vide, la variable puis `default_voice_arch()`
     # décident, exactement comme avant que le réglage n'existe.
     arch_override = str(overrides.get("voice_arch") or "").strip()
-    # Mode assistant Symphonia (`docs/symphonia-assistant-mode.md` § 3) : un seul cerveau répond, le PA par Core. La
-    # composition ci-dessous est forcée en `continuous_brain` sans délégation (`resolve_voice_composition`), quel que
-    # soit le choix enregistré ou `JARVIS_VOICE_ARCH` ; le mode est relu ici par le même résolveur, pour le dire.
-    from jarvis.runtime.assistant_containment import CONTAINED_VOICE_ARCH, VOICE_STACK_REFUSED, process_assistant_mode
+    # Mode assistant Symphonia (`docs/symphonia-assistant-mode.md` § 3, D04 révisée) : un seul cerveau de fond, le PA
+    # par Core. La composition ci-dessous est Duplex GPT-Live (réflexes, délégation de tout le reste au PA) ou, en
+    # retour arrière, `continuous_brain` (`assistant_voice_composition`), sans délégation Back Brain
+    # (`resolve_voice_composition`), quel que soit le choix enregistré ou `JARVIS_VOICE_ARCH` ; le mode est relu ici
+    # par le même résolveur, pour le dire.
+    from jarvis.runtime.assistant_containment import (
+        ASSISTANT_VOICE_COMPOSITION_SETTING, CONTAINED_VOICE_ARCH, VOICE_STACK_REFUSED, process_assistant_mode,
+    )
     assistant_mode = process_assistant_mode()
     try:
         composition = resolve_voice_composition(overrides)
@@ -1350,20 +1355,35 @@ async def _run_voice_v2() -> int:
         switch_bus.mark_pending_restart_failed(code="replacement_configuration_invalid")
         raise RuntimeError(
             f"Architecture vocale inconnue ou configuration invalide dans les réglages du Control Center : « {arch_override} ». "
-            "Choisissez-la de nouveau dans Réglages › Avancé & diagnostic › Architecture & compatibilité, puis relancez Voice."
+            "Choisissez-la de nouveau dans Réglages › Avancé & Diagnostics › Architecture & compatibilité, puis relancez Voice."
         ) from exc
     arch_source = "settings" if arch_override else ("env" if os.getenv("JARVIS_VOICE_ARCH", "").strip() else "default")
     if assistant_mode.is_symphonia:
-        if direct_conversation or voice_arch is not VoiceArchitecture.CONTINUOUS_BRAIN:
+        assistant_config = composition.selection.config
+        duplex_to_core = (isinstance(assistant_config, DuplexVoiceConfig) and assistant_config.brain_orchestration
+                          and assistant_config.client_delegation and composition.assistant_mode
+                          and not composition.back_brain_delegation)
+        continuous_to_core = (not direct_conversation and voice_arch is VoiceArchitecture.CONTINUOUS_BRAIN
+                              and not composition.back_brain_delegation)
+        if not (duplex_to_core or continuous_to_core):
             # Invariant de `resolve_voice_composition` : jamais atteint ; dit plutôt que de laisser un modèle local répondre.
-            raise RuntimeError("Mode assistant Symphonia : la voix doit tourner en continuous_brain ; composition "
-                               f"refusée ({voice_arch.value}).")
+            raise RuntimeError("Mode assistant Symphonia : la voix doit tourner en Duplex GPT-Live délégant au PA, ou "
+                               f"en continuous_brain ; composition refusée ({operational_architecture}).")
         arch_source = "assistant_mode"
         RuntimeJournal(settings.runtime_root).emit(
             "voice.assistant_mode.contained",
+            "Mode assistant Symphonia : voix Duplex GPT-Live, réflexes seulement, tout le reste délégué au PA par Core"
+            if duplex_to_core else
             "Mode assistant Symphonia : voix en continuous_brain, chaque tour complet part à Core (aucun outil, "
             "aucune délégation, aucune passerelle vers l'agent local)",
-            data={"arch": CONTAINED_VOICE_ARCH, "stored_arch": arch_override or None,
+            data={"composition": composition.assistant_composition,
+                  "arch": operational_architecture if duplex_to_core else CONTAINED_VOICE_ARCH,
+                  "live_model": assistant_config.conversation_model.model_id if duplex_to_core else None,
+                  "brain_orchestration": True if duplex_to_core else None,
+                  "back_brain_delegation": composition.back_brain_delegation,
+                  "configuration_id": composition.configuration_id,
+                  "stored_composition": overrides.get(ASSISTANT_VOICE_COMPOSITION_SETTING),
+                  "stored_arch": arch_override or None,
                   "stored_architecture": "voice_architecture" in overrides,
                   "env_arch": os.getenv("JARVIS_VOICE_ARCH", "").strip() or None,
                   "symphonia_origin": assistant_mode.symphonia_origin})
@@ -1393,7 +1413,7 @@ async def _run_voice_v2() -> int:
         switch_bus.mark_pending_restart_failed(code="replacement_credentials_missing")
         raise RuntimeError(
             f"La pile vocale « {stack.label} » a besoin d'une clé {provider.label}. "
-            "Ajoutez-la dans Réglages › Connexions du Control Center, "
+            f"Ajoutez-la dans {settings_destination('connections', 'providers')} du Control Center, "
             f"ou définissez {env_names} dans le .env du projet, puis relancez Voice."
         )
     core = LocalCoreClient(host=settings.core_host, port=settings.core_port, token=token)
@@ -1419,11 +1439,23 @@ async def _run_voice_v2() -> int:
     # ne change : délai réglé et fenêtre de 30 s.
     engagement_window_s = 30.0
     if assistant_mode.is_symphonia:
-        from jarvis.runtime.assistant_containment import MAESTRO_SLEEP_TIMEOUT_S, maestro_sleep_timeout
-        active_timeout = maestro_sleep_timeout(overrides)
+        from jarvis.runtime.assistant_containment import (
+            MAESTRO_SLEEP_TIMEOUT_S, live_session_close_after, maestro_sleep_timeout,
+        )
+        sleep_after_s = maestro_sleep_timeout(overrides)
+        live_config = composition.selection.config if isinstance(composition.selection.config, DuplexVoiceConfig) else None
+        # Duplex : GPT-Live sur WebSocket n'a pas de veille, la séance ouverte est facturée en actif. Le minuteur de
+        # Maestro remplace l'IDLE Duplex, mais « jamais » ne vaut pas pour elle (`live_session_close_after`).
+        active_timeout = live_session_close_after(sleep_after_s) if live_config is not None else sleep_after_s
         engagement_window_s = active_timeout if active_timeout > 0 else MAESTRO_SLEEP_TIMEOUT_S
-        journal.emit("voice.assistant_mode.sleep_timer", "Minuteur de veille de Maestro",
-                     data={"sleep_after_s": active_timeout, "engagement_window_s": engagement_window_s})
+        # `journal` (plus bas) n'existe pas encore ici : un journal de la même racine, comme les lignes du dessus.
+        RuntimeJournal(settings.runtime_root).emit(
+            "voice.assistant_mode.sleep_timer", "Minuteur de veille de Maestro",
+            data={"sleep_after_s": sleep_after_s, "session_close_after_s": active_timeout,
+                  "engagement_window_s": engagement_window_s, "composition": composition.assistant_composition,
+                  "replaced_live_idle_timeout_s": live_config.idle_timeout_s if live_config is not None else None,
+                  "live_standby": False if live_config is not None else None,
+                  "capped_never": live_config is not None and sleep_after_s <= 0})
 
     # Une voix vide enregistree (possible si le champ a ete vide a la main)
     # ferait refuser la session par le fournisseur : on retombe sur le defaut
@@ -1444,6 +1476,7 @@ async def _run_voice_v2() -> int:
     continuous_brain = voice_arch is VoiceArchitecture.CONTINUOUS_BRAIN and not direct_conversation
     continuous_capture = continuous_brain or direct_conversation
     effective_model = realtime_model
+    live_voices = None  # Duplex seulement (plus bas) : la voix GPT-Live et sa reprise
 
     if stack.id == voice_stack.GEMINI_LIVE.id:
         if continuous_brain:
@@ -1454,7 +1487,7 @@ async def _run_voice_v2() -> int:
             raise RuntimeError(
                 "La pile Gemini Live ne prend pas en charge l'architecture continuous_brain. "
                 "Choisissez la pile OpenAI Realtime dans les réglages, ou repassez l'architecture "
-                "sur « Un tour par appui » (Réglages › Avancé & diagnostic › Architecture & compatibilité, ou JARVIS_VOICE_ARCH=legacy)."
+                "sur « Un tour par appui » (Réglages › Avancé & Diagnostics › Architecture & compatibilité, ou JARVIS_VOICE_ARCH=legacy)."
             )
         if not realtime_model:
             raise RuntimeError(
@@ -1503,14 +1536,29 @@ async def _run_voice_v2() -> int:
             realtime_tools.tools_for(continuous_brain=continuous_brain),
             native_calendar=realtime_tools.edition_offers_native_calendar())
 
+        # Voix de GPT-Live (Duplex seulement, `docs/voice-profiles.md`) : la sélection `live_voice` (intégrée ou
+        # originale), sinon la voix partagée ; reprise de la précédente si le fournisseur la refuse (PM-D4). Les autres
+        # compositions (Realtime) ne lisent que `realtime_voice` : une voix `voice_…` ne leur parvient jamais.
+        if isinstance(composition.selection.config, DuplexVoiceConfig):
+            from jarvis.runtime.live_voice_runtime import LiveVoiceRuntime
+            from jarvis.runtime.voice_profiles import resolve_live_voice
+            live_voices = LiveVoiceRuntime(resolve_live_voice(overrides, realtime_voice),
+                                           runtime_root=settings.runtime_root,
+                                           journal=RuntimeJournal(settings.runtime_root))
+            live_voices.publish()
+
         async def realtime_factory(context: dict[str, object]):
-            if isinstance(composition.selection.config, DuplexVoiceConfig):
-                return await LiveFrontendSession.connect(
-                    api_key=api_key, voice=realtime_voice, context=context,
+            if live_voices is not None:
+                return await live_voices.open(lambda live_voice: LiveFrontendSession.connect(
+                    api_key=api_key, voice=live_voice.voice_id, context=context,
                     architecture_config=composition.selection.config,
                     core=core,
                     prompt_overrides=prompt_overrides,
-                )
+                    # Mode assistant : règles de Maestro (réflexes, le PA seul Core), `domain/live_prompt.py`.
+                    assistant_mode=composition.assistant_mode,
+                    # Voix originale : sa description devient la note d'interprétation, après les règles (PM-D5).
+                    voice_description=live_voice.description,
+                ))
             session = await RealtimeFrontendSession.connect(
                 api_key=api_key,
                 model=openai_model,
@@ -1874,6 +1922,8 @@ async def _run_voice_v2() -> int:
             "stack": stack.id,
             "model": realtime_model or "(défaut)",
             "voice": realtime_voice,
+            # Duplex : la voix GPT-Live réellement demandée (sélection Live ou voix partagée), `None` ailleurs.
+            "live_voice": live_voices.current.to_payload() if live_voices is not None else None,
             "auto_turn": auto_turn,
             "arch": composition.selection.config.architecture.value if direct_conversation else voice_arch.value,
             # D'où vient `arch` : réglage du Control Center, variable

@@ -91,13 +91,11 @@ def test_the_target_guard_refuses_the_live_ports_and_runtime_roots():
     out = _reasons({"ui": ["http://127.0.0.1:17654/", None], "core": ["http://127.77.0.1:17653/v1/health", None],
                     "sandbox": [SANDBOX, None], "file": ["C:/tmp/served.html", None],
                     "instance": [SANDBOX, instance], "checkout": [SANDBOX, "C:/Projects/jarvis/jarvis/runtime"],
-                    "checkout_sub": [SANDBOX, "c:\\projects\\jarvis\\jarvis\\runtime\\x"],
                     "worktree": [SANDBOX, "C:/Projects/jarvis/orch/runtime"],
                     "scratch": [SANDBOX, str(Path(tempfile.gettempdir()) / "s09" / "runtime")]})
     assert "17654" in out["ui"] and "17653" in out["core"] and out["ui"].startswith("refus")
     assert out["sandbox"] == "" and out["file"] == "" and out["worktree"] == "" and out["scratch"] == ""
     assert "racine d'instance" in out["instance"] and "checkout principale" in out["checkout"]
-    assert out["checkout_sub"].startswith("refus")
 
 
 def _short_name(path: Path) -> str:
@@ -114,6 +112,8 @@ def test_windows_spellings_of_a_live_root_are_refused():
         "unc": [SANDBOX, r"\\localhost\c$\Projects\jarvis\jarvis\runtime"],
         "unc_ip": [SANDBOX, r"\\127.0.0.1\C$\Projects\jarvis\jarvis\runtime\y"],
         "upper": [SANDBOX, r"C:\PROJECTS\JARVIS\JARVIS\RUNTIME"],
+        # Casse et séparateurs Windows : sous POSIX, `\` n'est pas un séparateur et la casse compte.
+        "lower_backslash": [SANDBOX, "c:\\projects\\jarvis\\jarvis\\runtime\\x"],
         "fine": [SANDBOX, str(Path(tempfile.gettempdir()) / "s09-sandbox" / "runtime")],
     }
     instances = Path.home() / ".jarvis" / "instances"
@@ -173,6 +173,7 @@ def test_a_harness_aimed_at_the_live_jarvis_stops_before_launching_chrome(harnes
     assert "JARVIS vivant" in done.stderr and "17654" in done.stderr
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="graphies de chemin Windows (préfixe \\\\?\\)")
 def test_a_harness_given_the_live_runtime_root_stops():
     done = subprocess.run([_node(), str(UNIT / "_interaction_mode_browser.mjs"), "http://127.0.0.1:27654/",
                            "no-chrome.exe", "[]", r"\\?\C:\Projects\jarvis\jarvis\runtime"],

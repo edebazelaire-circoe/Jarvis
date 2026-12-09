@@ -4012,12 +4012,13 @@ ${R} .jf-drop span{margin-top:-22px;font-family:var(--jf-sans);font-size:11px;le
        et compatibles ⇒ `resize`) ; `moved`/`sized` viennent de la boîte que
        `manipulateBox` a calculée sous la taille minimale et la non-inversion.
        C'est ce qui rend 6B infalsifiable : deux zones identiques
-       (`same_zone_rejected`), deux prises de corps (`both_captures_are_body`),
-       deux captures de la même main (`same_hand_twice`) ou une seule main
-       (`missing_capture` ⇒ `move`) ne produisent **jamais** un relâchement de
-       type `resize`, parce que le contrat les a refusées bien avant d'arriver
-       ici. Il n'y a donc aucune règle de compatibilité de zones écrite dans ce
-       module — il n'y en avait pas besoin. */
+       (`same_zone_rejected`), deux captures de la même main (`same_hand_twice`)
+       ou une seule main (`missing_capture` ⇒ `move`) ne produisent **jamais** un
+       relâchement de type `resize`, parce que le contrat les a refusées bien
+       avant d'arriver ici. Deux prises de corps attrapent la fenêtre par ses
+       coins (25/09/2026) : elles ne soldent 6B que si la taille a changé
+       (`sized`), jamais en la translatant. Il n'y a donc aucune règle de
+       compatibilité de zones écrite dans ce module — il n'y en avait pas besoin. */
     function pumpPractice(){
       if(!practiceOn||!practice)return false;
       let events=[];

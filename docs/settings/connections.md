@@ -13,6 +13,7 @@ La catégorie `connections` gère les identifiants des fournisseurs, une carte p
 
 | Section | Libellé | Enregistrée par | `save` | Alias |
 | --- | --- | --- | --- | --- |
+| `mcp_plugins` (order 5, surface `developer`) | Plugins MCP | `control_center.html` (`MCP_PLUGINS_SECTION`, generic-mcp-plugin-runtime Slice 06) : la catégorie s'ouvre sur cette section quand elle est montrée | `readonly` | — |
 | `providers` (order 10) | Fournisseurs | `control_center.html` (`CONNECTIONS_SECTION`), rendu par `control_center_connections_settings.js` (`window.JarvisConnectionsSettings`) | `self` (pied caché) | `keys` |
 
 Le module est inséré dans la page par `control_center.py` (`CONNECTIONS_SETTINGS_SCRIPT_FILE`).

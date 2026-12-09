@@ -267,13 +267,17 @@ class FileBoardMemoryStore:
         except safe_folders.SafeFolderError as exc:
             raise _refuse(_C.MEMORY_PATH_INVALID, f"{relative}: {exc.reason}") from exc
 
-    def _walk(self, root: Path, path: BoardMemoryPath) -> tuple[Path, os.stat_result | None, str]:
+    def _walk(self, root: Path, path: BoardMemoryPath, *,
+              final_link: bool = False) -> tuple[Path, os.stat_result | None, str]:
         """Chemin absolu de `path`, son `lstat` (`None` s'il manque, lui ou un parent) et son relatif sur disque.
 
         Chaque composant est cherché casse ignorée (`_lookup`) puis inspecté :
         lien/jonction -> `memory_path_escape`, fichier au milieu du chemin ->
         `memory_conflict`. Le relatif rendu porte les noms **tels que stockés**
         pour la partie existante, ceux de `path` pour la partie manquante.
+        `final_link` (suppression seulement) : le dernier composant peut être
+        un lien ou une jonction, rendu tel quel (son `lstat`) pour être retiré
+        lui-même ; un lien plus haut dans le chemin reste refusé.
         """
 
         current = root
@@ -297,6 +301,8 @@ class FileBoardMemoryStore:
             real.append(name)
             current = current / name
             if safe_folders.is_link(info):
+                if final_link and index == len(parts) - 1:
+                    return current, info, "/".join(real)
                 raise _refuse(_C.MEMORY_PATH_ESCAPE,
                               f"{sub}: is a symbolic link, junction or reparse point; never followed")
             if index < len(parts) - 1 and not stat.S_ISDIR(info.st_mode):
@@ -706,9 +712,13 @@ class FileBoardMemoryStore:
         """Retire une entrée ; récursif : chaque parent et chaque entrée revérifiés (`lstat`) juste avant retrait."""
 
         root = self._root(board_id)
-        target, info, relative = self._existing(root, path)
+        # Un lien ou une jonction se retire lui-même, sans jamais être suivi ni parcouru.
+        target, info, relative = self._walk(root, path, final_link=True)
+        if info is None:
+            raise _refuse(_C.MEMORY_NOT_FOUND, f"{path}: not found")
         chain = self._chain(root, tuple(relative.split("/")[:-1]), path.value)
-        is_folder = stat.S_ISDIR(info.st_mode)
+        is_link = safe_folders.is_link(info)
+        is_folder = stat.S_ISDIR(info.st_mode) and not is_link
         removed = 0
         try:
             if not is_folder or not recursive:

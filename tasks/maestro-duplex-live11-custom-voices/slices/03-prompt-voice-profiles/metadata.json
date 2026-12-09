@@ -1,0 +1,8 @@
+{
+  "slice_id": "03-prompt-voice-profiles",
+  "depends_on": [
+    "02-reflex-symphonia-core"
+  ],
+  "task_type": null,
+  "task_type_note": "Workspace Task Type not verified; resolve before dispatch."
+}

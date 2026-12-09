@@ -613,8 +613,10 @@ PRESENTATION = ServerMeta(
                              "de l'utilisateur, purge avec confirmation et confirmed=true ; seules les archivées partent, sauvegarde d'abord"),
             output_notes=(_SILENT_NOTE, "hidden / archived : l'état persistant après l'opération",
                           "purge : purged, deleted (comptes), backup (dossier de la sauvegarde, relatif à la racine de données)"),
-            # purge efface pour de bon (sauvegarde gardée, restauration manuelle seulement) : l'outil est classé au plus fort de ses ops
-            reversibility="irreversible"),
+            # purge efface pour de bon (sauvegarde gardée, restauration manuelle seulement) : l'outil est classé au plus fort de
+            # ses ops par `destructive`, que les garde-fous lisent. Pas de `reversibility` : c'est un champ de la projection
+            # d'interface du Tool Brain, réservé aux outils à `ui_surface` (contrat tool-brain §8), comme `scene_purge_archived`.
+            ),
         "presentation_play": ToolMeta(
             "Lire, répéter, naviguer", "write", False, "single_request", "untyped",
             parameter_rules=(_IDS_RULE, "goto : exactement un de item_id, scene_id, position", "reveal / hide : anchor_id",
@@ -725,8 +727,7 @@ MEMORY = ServerMeta(
             "Proposer un souvenir (candidat à valider)", "write", True, "single_request", "structured",
             parameter_rules=("ne crée qu'un candidat proposed : jamais une note durable, jamais une classe protégée",
                              "confiance plafonnée à 0.6 ; même proposition = même candidat (already_proposed)",
-                             _MEMORY_BUDGET_NOTE),
-            reversibility="reversible"),
+                             _MEMORY_BUDGET_NOTE)),
         "knowledge_search": ToolMeta(
             "Chercher wiki, code et compétences", "read", True, "none", "structured",
             parameter_rules=("limité au loadout du cerveau", _MEMORY_BUDGET_NOTE),
@@ -793,3 +794,23 @@ def tool_annotations(server: str, name: str) -> Any:
     from mcp.types import ToolAnnotations
 
     return ToolAnnotations(**annotation_hints(server, name))
+
+
+def model_visible_description(description: str | None) -> str | None:
+    """La description d'un outil natif telle que Python >= 3.13 la compile, quel que soit l'interprète (contrat §5.3).
+
+    FastMCP prend la docstring de la fonction. Depuis Python 3.13, le compilateur retire l'indentation commune des
+    lignes qui suivent la première ; Python 3.11/3.12 (installations de développement, `requires-python >= 3.11`)
+    la gardent, et le modèle recevait alors plusieurs centaines d'octets d'espaces par serveur (~970 o sur la
+    surface déclarée), hors des budgets mesurés sous Windows (Python 3.14). Même algorithme que CPython 3.13
+    (`_PyCompile_CleanDoc`) : sans effet sur une docstring déjà nettoyée, donc rien ne change sous 3.13+.
+    """
+
+    if not description:
+        return description
+    lines = description.expandtabs().split("\n")
+    margins = [len(line) - len(line.lstrip(" ")) for line in lines[1:] if line.lstrip(" ")]
+    margin = min(margins, default=0)
+    cleaned = [lines[0].lstrip(" ")]
+    cleaned.extend(line[margin:] for line in lines[1:])  # une ligne blanche plus courte que la marge devient vide
+    return "\n".join(cleaned)
