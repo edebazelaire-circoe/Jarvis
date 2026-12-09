@@ -112,6 +112,20 @@ Two former intermittents were fixed instead of listed (I-007 point 3): the rende
 for the `cleanup` call that the service makes after publishing the final state, and the isolation regex
 timing test measures the CPU time of its thread instead of the wall clock.
 
+### Browser tests on a host without the Windows fonts
+
+The Control Center is drawn with Consolas (`ui-monospace,SFMono-Regular,Consolas,monospace`) and Segoe UI, and
+its browser layout tests (a hint on one line, a description not cut, two chips in one row at 200 % zoom) are
+calibrated on those metrics. A Linux host has neither: Chrome falls back to DejaVu Sans Mono (0.602 em per
+character against Consolas's 0.550) and DejaVu Sans, wide enough to wrap and clip where Windows does not. The
+session fixture `headless_chrome_measures_text_with_windows_like_fonts` (`tests/conftest.py`) therefore points
+`FONTCONFIG_FILE` at a generated configuration that aliases the generic families to the closest installed
+metrics (`monospace` to Ubuntu Mono, 0.56 em; `sans-serif` / `system-ui` to Liberation Sans, Arial's metrics),
+only on a fontconfig host where Consolas / Segoe UI are missing and the stand-in is installed, and never when
+`FONTCONFIG_FILE` is already set (set it to `/etc/fonts/fonts.conf` to see the host's own fonts). Windows and
+macOS are untouched. This is the test environment only: the product itself still renders with DejaVu on Linux,
+which is a portability gap of its own, not hidden by the fixture.
+
 ### Release info (`scripts/release_info.py`)
 
 `release-info.json` is the identity of a candidate: product version, edition and channel (`production_blockers` for an internal build), `source_revision`,
