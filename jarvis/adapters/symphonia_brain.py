@@ -240,16 +240,22 @@ class SymphoniaTimings:
     retry_scale: float = 1.0
 
 
+#: Longueur gardée de la phrase d'un refus de Symphonia (`SymphoniaCallError.message`).
+REFUSAL_MESSAGE_MAX = 400
+
+
 class SymphoniaCallError(Exception):
     """Un appel à Symphonia qui n'a pas abouti, déjà classé par `classify_refusal`. Message sans secret.
 
     `transport` : la requête n'a pas reçu de réponse HTTP (connexion refusée, délai) ; `status` : le statut HTTP
-    quand il y en a un ; `code` : le code stable lu (`refusal_from_payload`) ou attribué ici.
+    quand il y en a un ; `code` : le code stable lu (`refusal_from_payload`) ou attribué ici ; `message` : la phrase
+    du refus telle que Symphonia l'a écrite (une ligne, bornée, vide si elle n'en donne pas) -- un appelant qui la
+    montre à la personne la préfère à sa propre table de mots. Elle n'entre jamais dans `str(error)` (journaux).
     """
 
     def __init__(self, operation: str, code: str, *, reaction: RefusalReaction, reason: DegradedReason | None,
                  status: int | None = None, transport: bool = False, exception_type: str | None = None,
-                 detail_reason: str | None = None) -> None:
+                 detail_reason: str | None = None, message: str = "") -> None:
         super().__init__(f"{operation}: {code}" + (f" (HTTP {status})" if status is not None else ""))
         self.operation = operation
         self.code = code
@@ -259,12 +265,13 @@ class SymphoniaCallError(Exception):
         self.transport = transport
         self.exception_type = exception_type
         self.detail_reason = detail_reason
+        self.message = " ".join(str(message or "").split())[:REFUSAL_MESSAGE_MAX]
 
     @classmethod
     def from_refusal(cls, operation: str, refusal: Refusal) -> SymphoniaCallError:
         reaction, reason = classify_refusal(refusal)
         return cls(operation, refusal.code, reaction=reaction, reason=reason, status=refusal.status,
-                   detail_reason=refusal.reason)
+                   detail_reason=refusal.reason, message=refusal.message)
 
     @classmethod
     def from_transport(cls, operation: str, exc: BaseException) -> SymphoniaCallError:

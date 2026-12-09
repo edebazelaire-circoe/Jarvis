@@ -369,8 +369,8 @@
       "label": "Sous-agents",
       "process": "cli",
       "system": true,
-      "state": "active",
-      "state_reason": "Lancés à la demande (outil Agent) ; rôle résolu par le registre des sous-agents.",
+      "state": "inactive",
+      "state_reason": "Mode assistant Symphonia : le cerveau CLI local n'est pas démarré, il ne lance aucun sous-agent. Le PA confie le travail à ses missions déléguées, dans Symphonia.",
       "activation": {
         "mutable": false,
         "reason": "Lancés à la demande par le cerveau ; rôles et modèles dans l'onglet Sous-agents."
@@ -548,7 +548,7 @@
       },
       "channel": "tool_call",
       "purpose": "Lancement de sous-agents (outil Agent) pour les rôles du registre",
-      "enabled": true,
+      "enabled": false,
       "mutability": "governed",
       "locked_reason": "",
       "impact_when_disabled": "Gouvernée par la tendance de délégation du cerveau Core (fenêtre du cerveau).",

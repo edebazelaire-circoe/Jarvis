@@ -252,6 +252,11 @@ async def test_prefabs_lists_the_catalog_with_data_keys(rig) -> None:
     data = (await run(rig, "ui_prefabs", query="table", limit=5)).result
     table = next(item for item in data["items"] if item["prefab_id"] == "jarvis.table")
     assert table["version"] >= 1 and set(table["data_keys"]) == {"columns", "rows"}
+    # Slice 07: the prefab's own sample is the shape to send (columns are objects, rows arrays of cells).
+    assert isinstance(table["sample_data"]["columns"][0], dict) and isinstance(table["sample_data"]["rows"][0], list)
+    presented = await run(rig, "ui_present", observed=(await run(rig, "ui_perceive")).result["state"], form="table",
+                          title="Échantillon", prefab={"prefab_id": "jarvis.table", "data": table["sample_data"]})
+    assert presented.status is ActionStatus.OK, presented
     assert data["total"] == len(data["items"])
     none = await MaestroUiCapabilities(rig.spy, rig.boards_, None, emit=Journal()).execute(action("ui_prefabs", {}))
     assert none.status is ActionStatus.UNAVAILABLE and none.error.code == "ui_form_unsupported"

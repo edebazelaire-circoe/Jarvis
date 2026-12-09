@@ -127,6 +127,9 @@ def test_assistant_mode_projects_speech_task_and_ui_on_the_existing_node_ids(tmp
     assert links[LINK_VOICE_OBSERVATIONS]["binding"] == "fixed:maestro.observations"
     # Duplex contenu : la voix délègue toujours au PA, le réglage enregistré n'est ni lu ni un interrupteur.
     assert links["voice.delegate->core.request"]["mutability"] == "required_locked"
+    # Slice 07 : le CLI local n'est pas démarré en mode assistant -- aucun second chemin d'exécution à côté du PA.
+    assert nodes["subagents"]["state"] == "inactive" and "missions déléguées" in nodes["subagents"]["state_reason"]
+    assert links["core.agents->subagents.spawn"]["enabled"] is False
 
 
 def test_without_the_slice_03_bridge_no_speech_voice_link_is_drawn(tmp_path, speech_bridge):
@@ -143,6 +146,7 @@ def test_local_mode_graph_is_unchanged(tmp_path):
     assert not {LINK_TASK_REPORTS, LINK_SPEECH_PUBLICATIONS, LINK_UI_REQUESTS, LINK_QUIET_CONTEXT,
                 LINK_VOICE_OBSERVATIONS} & {c.id for c in local.connections}
     assert local.revision != _graph(tmp_path, ASSISTANT).snapshot().revision
+    assert next(n for n in local.nodes if n.id == "subagents").state.value == "active"
 
 
 # ------------------------------------------------------------------ overlay
@@ -254,6 +258,25 @@ async def test_core_relays_a_refusal_with_its_code_and_status(error, code, statu
     with pytest.raises(BrainRolesRefused) as caught:
         await roles.update("speech", {"agent_id": "nobody"})
     assert (caught.value.code, caught.value.status) == (code, status) and caught.value.message
+
+
+async def test_core_relays_symphonias_own_refusal_sentence_and_falls_back_to_its_table_without_one():
+    from jarvis.domain.maestro_brain_graph import refusal_words
+    from jarvis.domain.symphonia_assistant import refusal_from_payload
+
+    said = "Cet agent n'a pas le module events : il ne peut pas être réveillé par un événement."
+    payload = {"ok": False, "error": {"code": "brain_agent_missing_module", "message": f"  {said}\n "}}
+    error = SymphoniaCallError.from_refusal("brains.update", refusal_from_payload(409, payload))
+    assert error.message == said and said not in str(error)  # the sentence never enters the logs
+    roles = SymphoniaBrainRoles(FakeConnection({("PUT", "/api/maestro/brains/speech"): error}))
+    with pytest.raises(BrainRolesRefused) as caught:
+        await roles.update("speech", {"agent_id": "nobody"})
+    assert (caught.value.code, caught.value.status, caught.value.message) == ("brain_agent_missing_module", 409, said)
+    silent = SymphoniaCallError.from_refusal("brains.update", refusal_from_payload(404, {"code": "brain_agent_not_found"}))
+    roles = SymphoniaBrainRoles(FakeConnection({("PUT", "/api/maestro/brains/speech"): silent}))
+    with pytest.raises(BrainRolesRefused) as caught:
+        await roles.update("speech", {"agent_id": "nobody"})
+    assert caught.value.message == refusal_words("brain_agent_not_found")
 
 
 async def test_core_refuses_voice_unknown_roles_and_unknown_fields_before_calling_symphonia():
@@ -385,6 +408,32 @@ async def test_binding_and_switching_a_role_go_to_symphonia_and_come_back_as_rea
         await client.close()
     assert brains.updates == [("ui", {"agent_id": "ui_brain"}),
                               ("ui", {"enabled": False, "settings": {"max_mutations_per_run": 4}})]
+
+
+async def test_a_bound_ui_role_locks_the_local_tool_brain_settings_in_its_window(tmp_path):
+    """Slice 07 (one screen owner): while UI is bound in Symphonia, the local Tool Brain decider is off the path, so its
+    model / activation / instructions are shown locked with the reason -- never offered as if they still decided."""
+    from jarvis.runtime.brain_config import UI_BOUND_LOCAL_REASON
+
+    brains = FakeBrains()
+    client = await _client(tmp_path, brains)
+    try:
+        ui = await (await client.get("/api/brains/tool_brain/config")).json()
+        assert ui["fields"]["model"]["editable"] is True  # unbound: the local Tool Brain may still act
+        bound = await (await client.patch("/api/brains/tool_brain/config", json={
+            "base_revision": ui["revision"], "symphonia": {"agent_id": "ui_brain"}})).json()
+        fields = bound["config"]["fields"]
+        for key in ("model", "activation", "instructions"):
+            assert fields[key]["editable"] is False and fields[key]["reason"] == UI_BOUND_LOCAL_REASON
+        assert fields["agent"]["editable"] is True and fields["role_enabled"]["editable"] is True
+        refused = await client.patch("/api/brains/tool_brain/config", json={
+            "base_revision": bound["config"]["revision"], "model": "sonnet"})
+        assert refused.status == 423 and (await refused.json())["code"] == "brain_config_field_locked"
+        off = await (await client.patch("/api/brains/tool_brain/config", json={
+            "base_revision": bound["config"]["revision"], "symphonia": {"enabled": False}})).json()
+        assert off["config"]["fields"]["model"]["editable"] is True  # role off: the local Tool Brain is back
+    finally:
+        await client.close()
 
 
 async def test_a_symphonia_refusal_keeps_its_code_and_status_and_task_cannot_be_switched_off(tmp_path):

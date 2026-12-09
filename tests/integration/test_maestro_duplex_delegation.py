@@ -314,6 +314,35 @@ async def test_a_clarification_is_a_reflex_then_the_completed_request_goes_once_
     assert kinds == ["reflex", "delegated"]
 
 
+async def test_a_speech_publication_never_rides_the_delegation_of_the_last_turn(maestro):
+    """Slice 07 (E2E scenario 3): Core ties a Speech publication to the person's LAST turn (its current source), which
+    may be about something else. It must reach Live in session context (`delegation_id: null`), framed, and never be
+    counted as that delegation's result."""
+    from jarvis.domain.speech_bridge import LIVE_SPEAK_FRAME, Delivery, publication_work_id
+
+    live = await open_live(maestro)
+    try:
+        live.user("Ajoute du sucre vanillé à ma liste.")
+        live.delegate("deleg-other")
+        live.model("Je demande à l'assistant.")
+        await until(lambda: len(dispatches(maestro.symphonia)) == 1)
+        answer = await maestro.speech_for(correlation(maestro, "deleg-other"))
+        await live.session.speak(answer)
+        report = SpeechRequest(conversation_id=maestro.conversation_id, text="La facture 42 est introuvable.",
+                               kind=SpeechKind.RESULT, correlation_id=correlation(maestro, "deleg-other"),
+                               work_id=publication_work_id(Delivery.SPEAK, "mann_" + "3" * 32))
+        await live.session.speak(report)
+        await live.settle()
+    finally:
+        await live.close()
+
+    first, publication = live.appends()
+    assert first["delegation_id"] == "deleg-other"
+    assert publication["delegation_id"] is None
+    assert publication["content"] == LIVE_SPEAK_FRAME + "La facture 42 est introuvable."
+    assert len(live.journal.delegation("pa_result")) == 1  # the publication is not a delegation result
+
+
 async def test_a_repeated_delegation_event_is_one_pa_turn(maestro):
     live = await open_live(maestro)
     try:

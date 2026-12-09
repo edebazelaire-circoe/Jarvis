@@ -174,14 +174,29 @@
       "output_example": {
         "items": [
           {
-            "prefab_id": "jarvis.chart",
+            "prefab_id": "jarvis.table",
             "version": 1,
-            "title": "Graphique",
+            "title": "Table",
             "data_keys": [
-              "kind",
-              "labels",
-              "series"
-            ]
+              "columns",
+              "rows"
+            ],
+            "sample_data": {
+              "columns": [
+                {
+                  "label": "Jour"
+                },
+                {
+                  "label": "Rendez-vous"
+                }
+              ],
+              "rows": [
+                [
+                  "Lundi",
+                  "Dentiste"
+                ]
+              ]
+            }
           }
         ],
         "total": 1

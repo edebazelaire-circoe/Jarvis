@@ -179,6 +179,8 @@ class BrainConfigService:
         await builder(fields, settings, loaded, catalog, snapshot)
         if symphonia is not None:
             self._symphonia_fields(fields, str(role), symphonia)
+            if role == "ui" and symphonia.get("state") == "bound":
+                _lock_local_tool_brain(fields)
         if role in CONFIGURABLE_ROLES:
             fields["mission"] = _field(ASSISTANT_BRAIN_MISSIONS[str(role)], editable=False,
                                        owner="code:brain_config.ASSISTANT_BRAIN_MISSIONS",
@@ -740,6 +742,21 @@ def _store_core(settings: dict[str, Any], provider: str, model: str) -> dict[str
     stored[provider] = entry
     settings["agent_cli_settings"] = stored
     return settings
+
+
+#: UI lié dans Symphonia (maestro-brains-v1 Slice 07) : un seul propriétaire de l'écran, l'agent de Symphonia. Le
+#: décideur local du Tool Brain est hors du chemin (`tool_brain_ownership` : `jarvis_direct` / `ui_brain_bound`) ; ses
+#: réglages restent lus mais ne sont plus proposés, pour ne pas laisser croire qu'ils décident encore.
+UI_BOUND_LOCAL_REASON = ("L'UI Brain est lié dans Symphonia : c'est son agent qui décide de l'écran, avec le modèle et "
+                         "les instructions réglés dans Symphonia (« Ouvrir dans Symphonia »). Le Tool Brain local est "
+                         "hors du chemin tant que ce rôle est lié.")
+
+
+def _lock_local_tool_brain(fields: dict[str, Any]) -> None:
+    for key in ("model", "activation", "instructions"):
+        if key in fields:
+            fields[key] = {**fields[key], "editable": False, "reason": UI_BOUND_LOCAL_REASON,
+                           "locked_by": "symphonia_ui_role"}
 
 
 def _store_tool_brain_model(settings: dict[str, Any], model: str) -> dict[str, Any]:

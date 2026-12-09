@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import os
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
@@ -80,6 +81,8 @@ PERCEPTION_BUDGET_TOO_SMALL = "perception_budget_too_small"
 REPLACED_NOT_HIDDEN = "replaced_not_hidden"
 CODE_FAILED = "local_capability_failed"
 CODE_RESULT_TOO_LARGE = "result_too_large"
+#: `ui_prefabs` : taille JSON au-delà de laquelle l'échantillon `sample_data` d'un prefab n'est pas joint (les clés restent).
+PREFAB_SAMPLE_MAX_CHARS = 1200
 
 #: Phrases dites au modèle de l'UI Brain pour les refus attendus (le code reste la vérité ; le détail du propriétaire suit).
 _MESSAGES = {
@@ -163,8 +166,9 @@ UI_DESCRIPTORS: tuple[CapabilityDescriptor, ...] = (
         "Read before presenting a chart, a table or another prefab.",
         _schema({"query": {"type": "string", "maxLength": 80},
                  "limit": {"type": "integer", "minimum": 1, "maximum": 20}}, ()),
-        {"items": [{"prefab_id": "jarvis.chart", "version": 1, "title": "Graphique",
-                    "data_keys": ["kind", "labels", "series"]}], "total": 1},
+        {"items": [{"prefab_id": "jarvis.table", "version": 1, "title": "Table", "data_keys": ["columns", "rows"],
+                    "sample_data": {"columns": [{"label": "Jour"}, {"label": "Rendez-vous"}],
+                                    "rows": [["Lundi", "Dentiste"]]}}], "total": 1},
         10),
     _descriptor(
         "ui_present", "Présenter à l'écran",
@@ -552,10 +556,34 @@ class MaestroUiCapabilities:
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 20:
             raise _invalid("limit must be an integer 1..20")
         rows = await self._search_prefabs(query.strip() if query and query.strip() else None, limit)
-        items = [{"prefab_id": row.prefab_id, "version": row.latest_version, "title": row.title,
-                  "data_keys": [name[len("data."):] for name in row.input_names if name.startswith("data.")]}
-                 for row in rows]
+        items = []
+        for row in rows:
+            item = {"prefab_id": row.prefab_id, "version": row.latest_version, "title": row.title,
+                    "data_keys": [name[len("data."):] for name in row.input_names if name.startswith("data.")]}
+            sample = await self._sample_data(row.prefab_id, row.latest_version)
+            if sample is not None:
+                item["sample_data"] = sample
+            items.append(item)
         return {"items": items, "total": len(items)}
+
+    async def _sample_data(self, prefab_id: str, version: int) -> dict[str, Any] | None:
+        """The prefab's own valid `sample.data` (its manifest), when it fits `PREFAB_SAMPLE_MAX_CHARS` of JSON: the
+        exact data SHAPE the UI Brain must send (maestro-brains-v1 Slice 07 -- with `data_keys` alone, Haiku guessed
+        `columns` as strings and `rows` as objects, and `jarvis.table` was refused `prefab_invalid` twice). `None` when
+        the manifest cannot be read (the keys stay) or the sample is too large."""
+
+        reader = getattr(self._prefabs, "manifest", None)
+        if not callable(reader):
+            return None
+        from jarvis.ports.prefabs import PrefabStoreError
+
+        try:
+            sample = dict((await reader(prefab_id, version)).sample_data)
+        except PrefabStoreError as exc:  # argued: the listing keeps the keys; the cause is journaled
+            self._emit("ui.prefab_sample_unavailable", "échantillon de prefab illisible", level="warning",
+                       data={"prefab_id": prefab_id, "version": version, "code": exc.code.value})
+            return None
+        return sample if len(json.dumps(sample, ensure_ascii=False)) <= PREFAB_SAMPLE_MAX_CHARS else None
 
     async def _search_prefabs(self, query: str | None, limit: int) -> tuple[Any, ...]:
         if self._prefabs is None:
@@ -618,7 +646,7 @@ class MaestroUiCapabilities:
                 raise UiRefusal(ActionStatus.UNAVAILABLE, UI_FORM_UNSUPPORTED,
                                 f"aucun prefab {form} dans le catalogue de ce Maestro")
             raise _invalid(f"form {form}: give prefab {{prefab_id: {rows[0].prefab_id!r}, data}} "
-                           "(ui_prefabs lists its data keys)")
+                           "(ui_prefabs gives its data shape: sample_data)")
         given = _closed(given, {"prefab_id", "version", "data"}, {"prefab_id"})
         prefab_id = given["prefab_id"]
         data = given.get("data", {})

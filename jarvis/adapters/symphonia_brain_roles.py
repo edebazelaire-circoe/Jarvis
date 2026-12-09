@@ -12,9 +12,10 @@ sans second client, sans cache (PM-D1 : Maestro ne garde rien qu'il peut relire)
 | `update(role, body)` | `PUT /api/maestro/brains/<role>` (§ 8) ; Task passe par le service du PA côté Symphonia ; ensuite la connexion relit les rôles (`refresh_brains`) pour que la publication du rôle UI suive aussitôt |
 | `activity(after)` | `GET /api/maestro/brains/activity?after=` (§ 6.1) |
 
-Un refus est `BrainRolesRefused(code, status, message)` : le code de Symphonia tel quel, la phrase de
-`maestro_brain_graph.refusal_words` (la connexion ne garde que le code). Rien ici ne parle à la connexion de son état :
-un refus des rôles n'est jamais une panne du long-poll (même règle que `refresh_brains`).
+Un refus est `BrainRolesRefused(code, status, message)` : le code de Symphonia tel quel, sa phrase à elle
+(`SymphoniaCallError.message`), et seulement quand elle n'en donne pas celle de `maestro_brain_graph.refusal_words`.
+Rien ici ne parle à la connexion de son état : un refus des rôles n'est jamais une panne du long-poll (même règle
+que `refresh_brains`).
 """
 
 from __future__ import annotations
@@ -148,7 +149,8 @@ class SymphoniaBrainRoles:
                                         "connexion en attente) : les rôles ne peuvent pas être lus.") from None
             if error.transport or error.status is None:
                 raise BrainRolesRefused(UNREACHABLE, 503, refusal_words(UNREACHABLE)) from None
-            raise BrainRolesRefused(error.code, error.status, refusal_words(error.code)) from None
+            # La phrase de Symphonia d'abord (elle sait pourquoi elle refuse) ; la table locale seulement sans phrase.
+            raise BrainRolesRefused(error.code, error.status, error.message or refusal_words(error.code)) from None
 
     def _activity_status(self, problem: str | None) -> None:
         """Le fil est sondé toutes les quelques secondes : un problème est dit une fois par série, son retour aussi."""

@@ -165,6 +165,11 @@ propre, `409 layout_revision_stale`, `400 layout_invalid` (coordonnées finies, 
 layout_write_failed`. Aucun module du runtime ne le lit et il n'entre pas dans la révision de la topologie.
 Une disposition illisible est signalée (`architecture.layout.unreadable`) puis traitée comme vide.
 
+« Recentrer » (`fitView`, aussi à l'ouverture tant que la vue n'a pas été réglée à la main) cadre le graphe dans la
+partie du canevas que ni la barre d'outils (haut) ni la barre de zoom (bas) ne recouvrent (`overlayBands`, mesurées) :
+un nom de nœud n'est jamais posé sous « Relire » (à 68 %, le haut de « Speech Brain » y passait -- maestro-brains-v1
+Slice 07). Les noms se replient, jamais tronqués.
+
 ## 7. Limites connues
 
 - L'environnement consulté pour « imposé par l'environnement » et pour l'architecture vocale est celui du
@@ -209,6 +214,10 @@ aucune observation :
 
 Un `speak` de Speech prend la liaison de parole existante `core.speech->voice.speech_in` (inchangée).
 
+Le pool `subagents` y est **inactif** et sa liaison `core.agents->subagents.spawn` coupée
+(`SUBAGENTS_ASSISTANT_REASON`) : le cerveau CLI local n'est pas démarré en mode assistant, rien ne lance ces
+sous-agents ; le PA délègue par ses missions dans Symphonia (Slice 07 : plus de second chemin d'exécution dessiné).
+
 La liaison Duplex `voice.delegate->core.request` y est `required_locked` (`fixed:assistant_containment.duplex`) : la
 composition contenue délègue toujours au PA, le réglage enregistré n'est ni lu ni un interrupteur (avant la Slice 06,
 une installation sans `voice_architecture` enregistrée faisait échouer `GET /api/architecture` en mode assistant).
@@ -233,7 +242,9 @@ Seul Core tient le cookie de Symphonia. Le Control Center passe donc par Core :
 | Page → Control Center | `jarvis/runtime/maestro_brains_http.py` (`MaestroBrainsClient`, `MaestroBrainsRoutes`) | `GET /api/maestro/brains`, `GET /api/maestro/brains/activity` ; écriture par la fenêtre du cerveau ([brain-config.md](brain-config.md) § 7) |
 
 Après une écriture, Core relit les rôles (`refresh_brains`) : la publication du rôle UI (propriétaire de l'écran,
-`maestro-ui-brain.json`) suit aussitôt. Refus : le code de Symphonia et son statut (`brain_agent_not_found` 404…) ;
+`maestro-ui-brain.json`) suit aussitôt. Refus : le code de Symphonia, son statut (`brain_agent_not_found` 404…) et
+**sa phrase** (`SymphoniaCallError.message`, une ligne, 400 caractères au plus ; la table locale `refusal_words`
+seulement quand Symphonia n'en donne pas -- Slice 07) ;
 `maestro_brains_local_mode` 409, `maestro_brains_not_connected` 503 (lien de connexion en attente),
 `maestro_brains_unreachable` 503/504, `maestro_brains_invalid` 502, `maestro_brains_core_unreachable` 503 (Control
 Center → Core), `maestro_brain_activity_unsupported` 501 (Symphonia sans le fil). Journal :

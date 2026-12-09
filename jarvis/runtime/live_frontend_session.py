@@ -10,7 +10,7 @@ import uuid
 from jarvis.adapters.openai_live_frontend import OpenAILiveFrontend, aiohttp_live_connector
 from jarvis.domain.live_prompt import ASSISTANT_PROMPT_COMPATIBILITY
 from jarvis.domain.prompt_registry import PromptTarget
-from jarvis.domain.speech_bridge import live_commentary
+from jarvis.domain.speech_bridge import live_commentary, parse_publication_work_id
 from jarvis.domain.v2 import PlaybackCursor, ProtocolEnvelope, SpeechRequest
 from jarvis.domain.voice_architecture import DuplexVoiceConfig, VoiceModelRef
 from jarvis.domain.voice_events import (
@@ -407,8 +407,13 @@ class LiveFrontendSession:
                                        source_correlation_id=request.correlation_id, backend_work_id=request.work_id)
         if self._dispatcher is not None:
             await self._dispatcher.register_speech(correlation, request.text)
-        delegation = self._delegation_of(request.correlation_id)
-        if self._delegations is not None:
+        # Une publication de Speech n'est la réponse d'aucune délégation (maestro-brains-v1 Slice 07) : Core la
+        # rattache au dernier tour de la personne (sa source courante), qui peut parler d'autre chose -- en E2E, le
+        # rapport d'une facture partait comme « mise à jour » de la délégation « sucre vanillé ». Elle part donc en
+        # contexte de session (`null`), comme les annonces du PA, et ne compte pas comme résultat de délégation.
+        publication = parse_publication_work_id(request.work_id) is not None
+        delegation = None if publication else self._delegation_of(request.correlation_id)
+        if self._delegations is not None and not publication:
             self._delegations.note_result(request.correlation_id, kind=getattr(request.kind, "value", None),
                                           scoped=delegation is not None)
         self.exchanges.commentary()

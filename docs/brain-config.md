@@ -221,7 +221,11 @@ Pour `luna` (Speech), `core` (Task, le PA) et `tool_brain` (UI), le descripteur 
 
 Speech n'expose rien de Luna (ni modèle d'analyse, ni instructions `front_brain.analysis.addition`) : son modèle, ses
 instructions et ses outils sont ceux de l'agent de Symphonia. Core garde ses champs locaux (CLI et modèle verrouillés
-en mode assistant, instructions, délégation) ; `tool_brain` garde le mode du Tool Brain local historique.
+en mode assistant, instructions, délégation) ; `tool_brain` garde le mode du Tool Brain local historique -- **sauf
+quand le rôle UI est `bound`** : un seul propriétaire de l'écran, l'agent de Symphonia ; le décideur local est hors du
+chemin (`tool_brain_ownership`), donc `model`, `activation` et `instructions` sont montrés verrouillés
+(`locked_by: symphonia_ui_role`, raison `UI_BOUND_LOCAL_REASON` ; une écriture répond `423 brain_config_field_locked`)
+et redeviennent réglables quand le rôle est coupé ou délié (Slice 07).
 
 **Écriture.** `PATCH /api/brains/{id}/config` `{"base_revision", "symphonia": {"agent_id"?, "enabled"?, "settings"?}}`
 — seul, un seul propriétaire — devient `PUT /api/maestro/brains/<role>` ; `settings` est fusionné avec ceux servis (une

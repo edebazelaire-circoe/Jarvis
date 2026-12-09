@@ -43,6 +43,11 @@ ne monte au PA (décision Duplex Q3) : une observation va à la Speech Projectio
 | `speak` | une parole `result` (même ordonnanceur, même garde, même coupure qu'une réponse du PA), texte = les faits en phrases ; `work_id = speech_publication:speak:<announcement_id>`, `supersedes_key = speech:<candidate>` ; échéance = `expires_at` | `session.commentary.append` encadré par `LIVE_SPEAK_FRAME` (« avec tes propres mots… ce n'est pas un texte à lire ») | dit tel quel (Realtime lit la parole du cerveau) |
 | `speak` + `verbatim` | idem, texte = `content` exact, `work_id = speech_publication:verbatim:…` | commentary encadré par `LIVE_VERBATIM_FRAME` (« mot pour mot ») | dit tel quel |
 
+Un `speak` de Speech part sur GPT-Live **en contexte de session** (`delegation_id: null`), jamais sur la délégation
+du dernier tour de la personne que Core lui donne pour source : ce tour peut parler d'autre chose (E2E de la Slice 07 :
+le rapport d'une facture partait comme mise à jour de « ajoute du sucre vanillé »). Il ne compte pas non plus comme
+résultat de cette délégation (`LiveFrontendSession.speak`).
+
 Règles de la boîte (`jarvis/domain/speech_bridge.PublicationInbox`, domaine pur) :
 
 - **`supersedes`** : les candidats nommés encore en attente sont retirés ; la correction **hérite de leur emplacement

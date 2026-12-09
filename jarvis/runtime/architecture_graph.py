@@ -392,11 +392,15 @@ def project_architecture(settings: Mapping[str, Any], *, environ: Mapping[str, s
         details={"mode": shown_mode, "persisted_mode": tool_mode.value, "mode_source": tool_source,
                  "modes": ["off", "shadow", "active"], "ownership": observations.tool_brain.ownership,
                  "ownership_reason": observations.tool_brain.reason, **({"brain_role": "ui"} if assistant else {})}))
+    # Mode assistant (maestro-brains-v1 Slice 07) : le CLI cerveau local n'est ni démarré ni adopté
+    # (docs/symphonia-assistant-mode.md § 2) ; personne ne lance donc ces sous-agents. Les montrer actifs, reliés au
+    # Task Brain, laissait croire à un second chemin d'exécution à côté du PA.
     nodes.append(Node(
-        "subagents", NodeKind.POOL, "Sous-agents", NodeState.ACTIVE,
+        "subagents", NodeKind.POOL, "Sous-agents", NodeState.INACTIVE if assistant else NodeState.ACTIVE,
         _ports(("spawn", IN, Channel.TOOL_CALL, "subagent_spawn")),
         Activation(False, "Lancés à la demande par le cerveau ; rôles et modèles dans l'onglet Sous-agents."),
-        "Lancés à la demande (outil Agent) ; rôle résolu par le registre des sous-agents.",
+        SUBAGENTS_ASSISTANT_REASON if assistant
+        else "Lancés à la demande (outil Agent) ; rôle résolu par le registre des sous-agents.",
         process="cli", configurable=False))
     nodes.append(Node(
         "speakers", NodeKind.ENDPOINT, "Haut-parleurs", endpoint_state, _ports(("audio_in", IN, Channel.AUDIO, "audio")),
@@ -492,6 +496,8 @@ def project_architecture(settings: Mapping[str, Any], *, environ: Mapping[str, s
     # `never` coupe réellement la liaison : outil `Agent` retiré au lancement du CLI cerveau et appel refusé par le
     # hook dès l'appel suivant (docs/brain-config.md). Les autres niveaux ne changent que la consigne.
     agents_enabled, agents_pending = _subagents_link_state(delegation, launched_delegation)
+    if assistant:
+        agents_enabled, agents_pending = False, None  # le CLI local est fermé : rien ne passe par cette liaison
     connections.append(Connection(
         ref("core", "agents"), ref("subagents", "spawn"), Channel.TOOL_CALL,
         "Lancement de sous-agents (outil Agent) pour les rôles du registre",
@@ -511,6 +517,11 @@ def project_architecture(settings: Mapping[str, Any], *, environ: Mapping[str, s
         tuple(nodes), tuple(connections))
     validate_snapshot(snapshot)
     return snapshot
+
+
+#: Mode assistant : pourquoi le pool de sous-agents locaux est inactif (le PA délègue dans Symphonia).
+SUBAGENTS_ASSISTANT_REASON = ("Mode assistant Symphonia : le cerveau CLI local n'est pas démarré, il ne lance aucun "
+                              "sous-agent. Le PA confie le travail à ses missions déléguées, dans Symphonia.")
 
 
 def _assistant_links(*, bridge: bool) -> list[Connection]:

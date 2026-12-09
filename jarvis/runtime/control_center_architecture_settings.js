@@ -984,13 +984,22 @@
     }
     const zoomBy=(factor,at)=>zoomTo(st.view.z*factor,at);
     function panBy(dx,dy){st.view={...st.view,x:st.view.x+dx,y:st.view.y+dy,touched:true};applyView()}
+    /* Bandes du canevas que la barre d'outils (haut) et la barre de zoom (bas) recouvrent : « Recentrer » n'y pose
+       aucun module (à 68 %, le haut du titre « Speech Brain » passait sous « Relire »). 16 px sans DOM mesurable. */
+    function overlayBands(s){
+      const c=s.canvas&&s.canvas.getBoundingClientRect?s.canvas.getBoundingClientRect():null;
+      const rect=sel=>{const el=c&&q(sel);const r=el&&el.getBoundingClientRect?el.getBoundingClientRect():null;return r&&r.height?r:null};
+      const tools=rect('[data-arch-tools]'),zoom=rect('.arch-zoombar');
+      return {top:tools?Math.max(16,Math.round(tools.bottom-c.top+8)):16,bottom:zoom?Math.max(16,Math.round(c.bottom-zoom.top+8)):16};
+    }
     /* « Recentrer » : tout le graphe dans la vue (jamais au-delà de 100 %), centré. `quiet` : sans annonce (ouverture,
        redimensionnement tant que la vue n'a pas été réglée à la main). */
     function fitView(quiet){
       const s=sizes();
       if(!s.cw||!s.ch||!s.w||!s.h){st.view={x:0,y:0,z:1,touched:false};applyView();return 1}
-      const z=clampZoom(Math.min(1,(s.cw-32)/s.w,(s.ch-32)/s.h));
-      st.view={x:(s.cw-s.w*z)/2,y:(s.ch-s.h*z)/2,z,touched:false};
+      const band=overlayBands(s),room=Math.max(s.ch/2,s.ch-band.top-band.bottom);
+      const z=clampZoom(Math.min(1,(s.cw-32)/s.w,room/s.h));
+      st.view={x:(s.cw-s.w*z)/2,y:band.top+(room-s.h*z)/2,z,touched:false};
       applyView();
       if(quiet!==true)announce(`Vue recentrée, zoom ${zoomText()}`);
       return z;
