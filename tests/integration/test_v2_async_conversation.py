@@ -316,13 +316,14 @@ async def test_jarvis_mute_leaves_the_work_in_core_and_speaks_nothing_stale(tmp_
     """Étape 6 du TASK : Décisions 11, 33 et 31 réunies dans une seule séquence.
 
     Le mute arrive pendant que le cerveau travaille. Le travail se termine dans
-    Core, sa parole périme au lieu d'être mise de côté, aucune reprise surprise
-    n'a lieu.
+    Core, la parole en file au moment du mute périme au lieu d'être mise de côté
+    et n'est jamais rejouée.
 
-    Le partage de la reprise est celui que tranche la Décision 38 : le résultat
-    manqué revient au **cerveau**, par l'état public passé à `run_turn` au tour
-    suivant ; la **surface**, elle, ne reçoit rien à la réactivation, parce que
-    la Décision 34 lui interdit d'énoncer un résultat substantiel.
+    Règle de la personne qui amende la Décision 33 (docs/voice-lifecycle.md,
+    « IDLE / SLEEP → ACTIVE by the end of a whole task », fed71d4) : même après
+    un mute manuel, la fin d'une tâche entière rouvre une séance d'elle-même
+    (`voice.completion.wake`) et dit ce résultat-là, et lui seul. Le résultat
+    reste aussi dans l'état public passé au cerveau au tour suivant (Décision 38).
     """
 
     del replay
@@ -373,43 +374,34 @@ async def test_jarvis_mute_leaves_the_work_in_core_and_speaks_nothing_stale(tmp_
         assert first_session.spoken == []
         assert stack.wakeword.resumptions == 1
 
-        # Réactivation : même conversation, aucune parole rejouée — ni celle
-        # qui avait péri au mute, ni le résultat publié pendant le silence.
-        # Un nouveau tour le prouve mieux qu'une attente : la session suivante
-        # ne prononce que ce qui vient d'être demandé.
-        await stack.wake()
-        assert stack.session is not first_session
+        # La fin de la tâche entière rouvre une séance sans réveil : même
+        # conversation, et elle ne dit que le résultat — jamais la parole qui
+        # avait péri au mute.
+        await stack.journal.wait_until(lambda: stack.journal.count("voice.completion.wake") == 1)
+        await wait_until(lambda: stack.session is not first_session, message="séance rouverte par la fin de tâche")
+        await stack.wait_spoken(1)
+        assert stack.runtime.runtime.state is VoiceLifecycleState.ACTIVE
         assert stack.conversation_id == conversation_id
+        assert stack.session.texts() == [result.text]
+        await stack.speak_and_finish(transcript=result.text)
 
         again = await stack.user_says("Et le retour ?")
-        # (a) Le chemin de reprise de la Décision 33 passe par le **cerveau** :
-        # l'état public passé à `run_turn` porte le résultat que l'utilisateur
-        # a manqué, donc le cerveau peut décider d'en reparler. C'est ce que la
-        # Décision 38 constate et retient comme chemin de reprise réel.
+        # Le cerveau garde aussi le résultat dans l'état public passé à
+        # `run_turn` (Décision 38).
         assert result.text in again.state.known_public_facts
         assert again.state.current_user_intent == "Et le retour ?"
 
         answer = await again.say("Retour lundi à 18 h.", kind=SpeechKind.RESULT, work_id="work-2")
         again.finish(public_summary=answer.text)
-        await stack.wait_spoken(1)
+        await stack.wait_spoken(2)
         await stack.speak_and_finish(transcript=answer.text)
-        assert stack.session.texts() == [answer.text]
+        assert stack.session.texts() == [result.text, answer.text]
+        assert queued.text not in stack.session.texts()
 
         # Le même contenu est lisible par la projection de reprise.
         state = await stack.core.brain.rehydrate(conversation_id)
         assert result.text in state["known_public_facts"]
         assert state["active_work_ids"] == []
-
-        # (b) La surface, elle, ne reçoit rien à la réactivation — et c'est
-        # **voulu** (Décision 38). `activate()` ne lit que
-        # `GET /v1/conversations/{id}/context`, qui ne rend que les tours
-        # persistés ; une parole jamais prononcée n'y figure pas. Alimenter la
-        # surface Realtime avec l'état public serait lui remettre un résultat
-        # substantiel qu'elle n'a pas le droit d'énoncer (Décision 34, spec
-        # section 9) : le silence au réveil est le comportement attendu, pas
-        # un manque.
-        context = await stack.client.context(conversation_id)
-        assert result.text not in [turn["content"] for turn in context["recent_turns"]]
 
 
 # ---------------------------------------------------------------------------

@@ -769,8 +769,12 @@ async def test_the_sweep_skips_a_reparse_point_even_when_it_looks_like_a_file(tm
             self.st_mode, self.st_mtime = info.st_mode, info.st_mtime
             self.st_file_attributes = sqlite_scene._REPARSE_POINT
 
-    monkeypatch.setattr(sqlite_scene.os, "lstat", lambda path: Info(real_lstat(path)))
-    report = await SQLiteSceneRepository(state / "scene.sqlite3").sweep_leftovers()
+    # `sqlite_scene.os` est le module `os` de tout le processus : la doublure ne vit que le temps du balayage. Laissée
+    # jusqu'à la fin du test, elle survivait au nettoyage de `tmp_path` (un fixture autouse a pris `monkeypatch` avant
+    # lui) et `shutil.rmtree` POSIX, qui appelle `os.lstat(..., dir_fd=...)`, voyait un point d'analyse partout.
+    with monkeypatch.context() as patch:
+        patch.setattr(sqlite_scene.os, "lstat", lambda path: Info(real_lstat(path)))
+        report = await SQLiteSceneRepository(state / "scene.sqlite3").sweep_leftovers()
     assert report == sqlite_scene.SceneSweepReport()
     assert target.exists()
 

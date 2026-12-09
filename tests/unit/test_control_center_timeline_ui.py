@@ -162,7 +162,8 @@ def test_the_cosmos_theme_knows_every_dock_tool_and_moves_the_pills():
     # La ligne d'état qui s'arrêtait 10 px avant le lanceur est retirée (Slice 02 de
     # jarvis-board-ui-wheel-dossier-refactor) : rien ne se range plus à gauche du lanceur.
     assert "right:calc(var(--shell-gutter) + var(--shell-launcher-w) + 10px)" not in html
-    assert ".dock{position:absolute;z-index:32;right:var(--shell-gutter);top:var(--shell-gutter);display:flex;gap:6px}" in html
+    # Le lanceur est au haut-gauche depuis le 2026-10-29 (ee2b541, rail de droite ; docs/control-center-shell.md › Zones).
+    assert ".dock{position:absolute;z-index:32;left:var(--shell-gutter);top:var(--shell-gutter);display:flex;gap:6px}" in html
     assert 'html[data-jarvis-theme="cosmos"] .bgpills{' not in work and 'html[data-jarvis-theme="cosmos"] .topbar{' not in work
 
 

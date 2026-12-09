@@ -693,8 +693,10 @@ html:root .panel.chat-panel{top:0;bottom:0;right:0;left:auto;width:var(--shell-c
    affichée, les fait descendre d'une rangée), et leur largeur s'arrête avant le lanceur (haut-gauche, `.dock`) : la
    largeur ôte aussi le rail ou le panneau ouvert qui les décale à droite, sinon une seconde puce les poussait sur le
    lanceur (zoom 200 %, rail de présentation ouvert : maestro-duplex-live11-custom-voices, Slice 05). Caché tant qu'il n'y a rien à dire :
-   aucun encombrement sans enregistrement. */
-#recIndicators{position:absolute;z-index:40;right:calc(var(--shell-gutter) + max(var(--shell-rails-open-w),var(--shell-panel-open-w)));top:var(--shell-gutter);max-width:calc(100vw - 2 * var(--shell-gutter) - var(--shell-launcher-w) - 12px - max(var(--shell-rails-open-w),var(--shell-panel-open-w)));display:flex;flex-direction:column;align-items:flex-end;pointer-events:auto}
+   aucun encombrement sans enregistrement. Le conteneur laisse passer le pointeur (`pointer-events:none`) ; seules les puces et
+   la note le prennent (`control_center_capture_wheel.js`) : une rangée repliée, vide à gauche de sa puce, ne bloque
+   jamais l'aperçu de capture ni rien d'autre dessous, quelle que soit la police. */
+#recIndicators{position:absolute;z-index:40;right:calc(var(--shell-gutter) + max(var(--shell-rails-open-w),var(--shell-panel-open-w)));top:var(--shell-gutter);max-width:calc(100vw - 2 * var(--shell-gutter) - var(--shell-launcher-w) - 12px - max(var(--shell-rails-open-w),var(--shell-panel-open-w)));display:flex;flex-direction:column;align-items:flex-end;pointer-events:none}
 #recIndicators[hidden]{display:none}
 /* Petit écran : les deux bandes ne font plus toute la hauteur (elles recouvriraient le lanceur, la puce, le centre d'état) ; comme un panneau latéral, elles
    vont de `--shell-panel-top` à `--shell-panel-bottom`, et la puce, les enregistrements et le centre d'état n'ont plus à s'écarter d'elles. */
@@ -2463,7 +2465,10 @@ button.wsp-ename:hover{color:var(--accent)}
 .dsr{position:fixed;inset:0;z-index:55;display:flex;flex-direction:column;background:#060b10}
 .dsr>.dsr-body{flex:1;min-height:0}
 .dsr .sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
-.pfb{position:fixed;inset:0;z-index:55;display:grid;grid-template-rows:auto minmax(0,1fr);
+/* Une seule colonne à la largeur de la fenêtre (`minmax(0,1fr)`, comme `.pfb-main`) : sans elle, la colonne implicite `auto`
+   prenait la largeur minimale du bandeau, dont le détail d'état ne se replie pas, et à 390 px toute la vue débordait à droite
+   (filtres Type / Compatible / Pile coupés). */
+.pfb{position:fixed;inset:0;z-index:55;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);
   background:rgba(2,6,10,.84);backdrop-filter:blur(16px) saturate(.85);-webkit-backdrop-filter:blur(16px) saturate(.85)}
 .pfb .sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .pfb code{font-size:11.5px;color:#bfe9f5;overflow-wrap:anywhere}
