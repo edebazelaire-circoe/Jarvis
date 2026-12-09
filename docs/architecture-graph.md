@@ -175,3 +175,82 @@ Une disposition illisible est signalée (`architecture.layout.unreadable`) puis 
 - La règle de bascule de Voice est unique depuis la Slice 07 : `voice_switch.plan_voice_switch`, appelée par
   `request_voice_switch` (ce service) et par `ControlCenter.save_settings`
   ([settings/architecture-agents.md](settings/architecture-agents.md) § 4).
+
+## 8. Mode assistant Symphonia : les cerveaux de Symphonia sur le graphe (maestro-brains-v1, Slice 06)
+
+En mode assistant (`JARVIS_ASSISTANT_MODE=symphonia`, [symphonia-assistant-mode.md](symphonia-assistant-mode.md)), les
+cerveaux du graphe sont les **rôles de Symphonia** (contrat Symphonia `docs/concepts/maestro-brains.md`, décision H3) :
+
+| Nœud | Libellé | Rôle Symphonia | Ce que le nœud montre |
+| --- | --- | --- | --- |
+| `voice` | Voice Brain | `voice` (`client_owned`) | la surface vocale de Maestro, inchangée |
+| `luna` | Speech Brain | `speech` (`maestro_speech`) | **Speech prend la place de Luna** : même identifiant (voir § 8.4) |
+| `core` | Task Brain · PA | `task` (`personal_assistant`) | le PA, joignable par Core |
+| `tool_brain` | UI Brain | `ui` (`maestro_ui`) | l'agent qui décide de l'écran ; le Tool Brain local historique reste dans `details` et la fenêtre |
+
+Le mode local garde le graphe d'avant (aucun `brain_role`, mêmes nœuds, même révision).
+
+### 8.1 Projection et état
+
+`project_architecture(..., assistant=)` (lu par le résolveur unique) ajoute les ports et les liaisons que les rôles
+portent, toutes **gouvernées** par la fenêtre du cerveau (`governed_by = {"kind": "brain_config", "node", "field":
+"role_enabled"}`), `binding = symphonia:<role_key>` :
+
+| Liaison | But | Allumée quand |
+| --- | --- | --- |
+| `core.reports->luna.reports` | comptes rendus de tâche du PA (`assistant.task.reported.v1`) | Speech `bound` |
+| `luna.briefing->voice.briefing` | briefings de Speech (`silent_context`, `speak`) | Speech `bound` **et** pont Live construit (`SPEECH_BRIEFING_BRIDGE_BUILT`, Slice 03) |
+| `core.ui_requests->tool_brain.requests` | demandes d'affichage du PA (`maestro.ui.requested.v1`) | UI `bound` |
+
+La liaison Duplex `voice.delegate->core.request` y est `required_locked` (`fixed:assistant_containment.duplex`) : la
+composition contenue délègue toujours au PA, le réglage enregistré n'est ni lu ni un interrupteur (avant la Slice 06,
+une installation sans `voice_architecture` enregistrée faisait échouer `GET /api/architecture` en mode assistant).
+
+La projection ne sait rien de Symphonia : `GET /api/architecture` relit les rôles **par Core** à chaque réponse
+(`ArchitectureGraphRoutes._payload` → `MaestroBrainsClient.read`, 6 s au plus) et les pose sur les nœuds
+(`jarvis/domain/maestro_brain_graph.overlay_brains`) : `bound` → actif, `unbound` / `disabled` → inactif, `unavailable`
+→ indisponible, la raison du serveur en clair (`DEGRADED_WORDS`) suivie de ce qui se passe à la place
+(`FALLBACK_WORDS`). Task garde le pire de Core (arrêté) et du rôle. Chaque nœud de rôle reçoit `details.brain` (le rôle
+tel que servi, ses mots, `editor_url`) ; le snapshot reçoit `maestro_brains = {status, code?, reason?,
+symphonia_origin}`. Rôles illisibles (Core ou Symphonia injoignable, réponse hors contrat) : chaque nœud de rôle est
+indisponible avec la phrase, liaisons de rôle coupées, avis au-dessus du graphe — jamais un état supposé.
+
+### 8.2 Le chemin des lectures et écritures
+
+Seul Core tient le cookie de Symphonia. Le Control Center passe donc par Core :
+
+| Couche | Fichier | Routes |
+| --- | --- | --- |
+| Core → Symphonia | `jarvis/adapters/symphonia_brain_roles.py` (`SymphoniaBrainRoles`, sur `SymphoniaConnection.call`) | `GET /api/maestro/brains`, `PUT /api/maestro/brains/<role>`, `GET /api/maestro/brains/activity` |
+| Control Center → Core | `jarvis/protocol/maestro_brain_routes.py`, `LocalCoreClient.maestro_brains*` | `GET /v1/maestro/brains`, `PUT /v1/maestro/brains/{role}`, `GET /v1/maestro/brains/activity` |
+| Page → Control Center | `jarvis/runtime/maestro_brains_http.py` (`MaestroBrainsClient`, `MaestroBrainsRoutes`) | `GET /api/maestro/brains`, `GET /api/maestro/brains/activity` ; écriture par la fenêtre du cerveau ([brain-config.md](brain-config.md) § 7) |
+
+Après une écriture, Core relit les rôles (`refresh_brains`) : la publication du rôle UI (propriétaire de l'écran,
+`maestro-ui-brain.json`) suit aussitôt. Refus : le code de Symphonia et son statut (`brain_agent_not_found` 404…) ;
+`maestro_brains_local_mode` 409, `maestro_brains_not_connected` 503 (lien de connexion en attente),
+`maestro_brains_unreachable` 503/504, `maestro_brains_invalid` 502, `maestro_brains_core_unreachable` 503 (Control
+Center → Core), `maestro_brain_activity_unsupported` 501 (Symphonia sans le fil). Journal :
+`core.brain.symphonia.brains.graph_updated|graph_update_refused|graph_read_invalid|activity_unavailable|activity_recovered`,
+`architecture.brains.unavailable|recovered`, `ui.maestro_brains.core_unreachable`.
+
+### 8.3 Activité : halo et pulsations
+
+La page sonde `GET /api/maestro/brains/activity?after=` (3 s ; 15 s après un échec, 60 s si Symphonia ne sert pas le
+fil ; en pause quand la page est cachée), relais du fil de Symphonia (`maestro-brains.md` § 6.1). Chaque étape arrive
+avec `targets = {node, connections, tone}` calculé côté serveur (`activity_targets`) : un réveil de Speech par un
+événement traverse `core.reports->luna.reports`, une publication de Speech `luna.briefing->voice.briefing`, un réveil de
+l'UI Brain `core.ui_requests->tool_brain.requests` ; `failed` → ton `bad`, `noop` → ton calme. La page fait pulser ce
+nœud et ces liaisons (1,8 s ; contour fixe sous `prefers-reduced-motion`), annonce la dernière étape (`aria-live`), la
+liste dans le panneau État (« Activité des cerveaux »), puis relit le graphe sans indicateur (l'état a pu changer). La
+première lecture (et un fil remis à zéro, `reset`) s'affiche sans pulser : ce n'est pas « maintenant ». Aucune
+pulsation n'est inventée par la page.
+
+### 8.4 `luna` : pas de migration
+
+Speech **prend l'identifiant** `luna` (le fil de Symphonia dit `maestro_brain_id: "luna"` pour Speech depuis la Slice
+01). Conséquence voulue : les positions enregistrées (`architecture-layout.json`), les fichiers d'architecture
+(« Gestion »), `brain-config.json` (qui ne porte que `core`) et les fixtures restent valables tels quels ; aucune
+écriture de migration n'existe ni n'est nécessaire. En mode local Front Brain, `luna` reste Luna ; en mode assistant,
+Front Brain n'est jamais composé ([symphonia-assistant-mode.md](symphonia-assistant-mode.md) § 3), donc les deux sens ne
+coexistent jamais. Un fichier d'architecture exporté dans un mode et chargé dans l'autre applique ce que le graphe
+courant permet et compte le reste « ignoré » (règle de « Gestion », § 6).

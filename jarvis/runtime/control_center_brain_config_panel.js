@@ -17,6 +17,13 @@
    réponse, la fenêtre montre la `config` renvoyée ; un refus sans `config`, ou une issue inconnue (transport),
    force une relecture. Le brouillon non envoyé n'est jamais perdu en silence.
 
+   Mode assistant Symphonia (maestro-brains-v1, Slice 06 ; docs/brain-config.md § 7) : pour Speech, Task et UI, le
+   descripteur porte le bloc `symphonia` (le rôle tel que Symphonia le sert, en clair) et les champs `agent`
+   (agents servis par Symphonia, cherchables ; un agent désactivé reste visible avec la raison), `role_enabled`
+   (Speech, UI) et les réglages déclarés du rôle. Ils forment UNE étape « Rôle Symphonia » envoyée en un PATCH
+   `{base_revision, symphonia:{agent_id?, enabled?, settings?}}` : Symphonia valide, un refus garde son code et sa
+   phrase. « Ouvrir dans Symphonia » mène à l'éditeur canonique de l'agent (`editor_url` servi) : aucun second éditeur.
+
    Montage : `JarvisBrainConfigPanel.open(host, {adapter, brainId, field, onFocusConnection, ...})` rend le
    contrôleur de LA fenêtre (une seule à la fois ; rouvrir sur un autre cerveau la remplace, avec confirmation
    si un brouillon est en cours). `close()` ferme (garde du brouillon), `destroy()` démonte sans condition. Le style
@@ -37,14 +44,18 @@
   const CHANNEL={audio:'audio',request:'requête',response:'réponse',tool_call:'appel d’outil',event:'événement',speech:'parole'};
   const MUTABILITY={required_locked:['Obligatoire','lock'],toggleable:['Modifiable sur le graphe','toggle'],
     creatable_removable:['Supprimable sur le graphe','plug'],governed:['Suit un réglage du cerveau','governed']};
-  const FIELD_LABEL={delegation:'Tendance de délégation',provider:'CLI du cerveau',model:'Modèle',activation:'Activation',instructions:'Instructions'};
+  const FIELD_LABEL={delegation:'Tendance de délégation',provider:'CLI du cerveau',model:'Modèle',activation:'Activation',instructions:'Instructions',
+    symphonia:'Rôle Symphonia',agent:'Agent de Symphonia',role_enabled:'Rôle actif',rebrief_max_items:'Rappels à la reprise',
+    max_mutations_per_run:'Changements d’écran par décision',preferred_forms:'Formes préférées'};
+  /* Champs du rôle de Symphonia (mode assistant) : une seule étape, un seul PATCH, un seul propriétaire. */
+  const SYMPHONIA_FIELDS=['agent','role_enabled','rebrief_max_items','max_mutations_per_run','preferred_forms'];
   const UNKNOWN_OUTCOME=new Set(['brain_config_timeout','brain_config_unreachable']);
   const PROMPT_CONFLICT=new Set(['prompt_override_stale','prompt_override_concurrent']);
   /* Conflits de révision (par code, pas par statut : `brain_config_brain_absent` est aussi un 409). */
   const CONFLICT=new Set(['brain_config_revision_stale',...PROMPT_CONFLICT]);
   /* Ordre d'envoi du brouillon : un PATCH par étape. Les instructions passent en dernier : c'est le champ dont
      la révision propre (`effective_revision`) est la plus susceptible d'être périmée. */
-  const STEPS=[{id:'delegation',fields:['delegation']},{id:'model',fields:['provider','model']},{id:'activation',fields:['activation']},{id:'instructions',fields:['instructions']}];
+  const STEPS=[{id:'symphonia',fields:SYMPHONIA_FIELDS},{id:'delegation',fields:['delegation']},{id:'model',fields:['provider','model']},{id:'activation',fields:['activation']},{id:'instructions',fields:['instructions']}];
   const SUBAGENTS_TAB='subagents';
   const ACCENTS=['violet','sky','lime','teal','amber','rose','indigo','orange','cyan'];
 
@@ -91,6 +102,8 @@
     if(!f)return undefined;
     return field==='instructions'?String(f.value??''):f.value;
   }
+  /* Égalité d'un brouillon et d'une valeur servie (une liste de formes se compare par contenu). */
+  const same=(a,b)=>a===b||JSON.stringify(a)===JSON.stringify(b);
 
   /* La fenêtre en cours : une seule à la fois, toutes sources confondues. */
   let current=null;
@@ -144,7 +157,7 @@
 
     /* --- brouillon ------------------------------------------------------------- */
     function pruneDraft(){
-      for(const k of Object.keys(st.draft))if(st.draft[k]===serverValue(st.config,k))delete st.draft[k];
+      for(const k of Object.keys(st.draft))if(same(st.draft[k],serverValue(st.config,k)))delete st.draft[k];
       if(!own(st.draft,'instructions'))st.conflict=null;
     }
     function setDraft(field,value){
@@ -162,6 +175,10 @@
     }
     const stepOf=field=>(STEPS.find(s=>s.fields.includes(field))||{id:field}).id;
     function invalid(){
+      for(const k of SYMPHONIA_FIELDS){
+        const f=fields()[k];
+        if(f&&f.kind==='integer'&&own(st.draft,k)&&!Number.isInteger(st.draft[k]))return `${f.label||FIELD_LABEL[k]} : entrez un nombre entier.`;
+      }
       const f=fields().instructions;
       if(own(st.draft,'instructions')&&f&&Number(f.max_length)>0&&st.draft.instructions.length>Number(f.max_length))
         return `Les instructions dépassent ${f.max_length} caractères.`;
@@ -233,6 +250,67 @@
       if(!off.length)return '';
       return `<details class="bcp-unavail"><summary data-bcp-key="unavail-${esc(f.owner||'')}">${off.length} choix indisponible${off.length>1?'s':''}</summary><ul>${off.map(c=>`<li><span>${esc(c.label||c.value)}</span><span class="bcp-hint">${esc(c.reason||'raison non fournie')}${c.reason_code?` <code>${esc(c.reason_code)}</code>`:''}</span></li>`).join('')}</ul></details>`;
     }
+    /* --- rôle de Symphonia (mode assistant) -------------------------------------------------------------------- */
+    function symphoniaHtml(){
+      const sym=st.config&&st.config.symphonia;if(!sym)return '';
+      const F=fields(),busy=!!st.saving;
+      const head=sectionHead(FIELD_LABEL.symphonia,'live','symphonia',sym.status==='ok'?chip(sym.state_words||sym.state,sym.state==='bound'?'ok':''):chip('Illisible','',''));
+      if(sym.status!=='ok')return `<section class="bcp-sec bcp-sym" data-bcp-field="symphonia">${head}
+        ${noticeHtml({tone:'bad',title:'Rôle de Symphonia illisible',text:sym.reason||'Symphonia n’a pas répondu.',code:sym.code},'role="alert" data-bcp-symphonia-unavailable')}
+        <div class="bcp-actions"><button type="button" class="set-btn set-btn-sm bcp-btn" data-bcp-act="reload" data-bcp-key="sym-reload">Relire</button></div></section>`;
+      const last=sym.last_activity;
+      const lastText=last?`${({woken:'réveillé',started:'au travail',noop:'rien à faire',completed:'terminé',failed:'en échec'})[last.phase]||last.phase}${last.outcome||last.error_code||last.reason_code?' · '+(last.outcome||last.error_code||last.reason_code):''} · ${String(last.at||'').replace('T',' ').slice(0,19)}`:'';
+      const holder=`<div class="bcp-holder" data-bcp-holder>
+          <div class="bcp-holder-main"><span class="bcp-holder-k">Agent lié</span><strong>${esc(sym.display_name||sym.agent_key||'Aucun')}</strong>${sym.agent_key?`<code>${esc(sym.agent_key)}</code>`:''}</div>
+          ${sym.reason_words?`<p class="bcp-hint">${esc(sym.reason_words)}</p>`:''}${sym.fallback_words?`<p class="bcp-hint" data-bcp-fallback>${glyph('info','bcp-g bcp-g-sm')}${esc(sym.fallback_words)}</p>`:''}
+          ${lastText?`<p class="bcp-hint" data-bcp-last-activity>Dernière activité : ${esc(lastText)}</p>`:''}
+          ${sym.editor_url?`<a class="bcp-link" href="${esc(sym.editor_url)}" target="_blank" rel="noopener noreferrer" data-bcp-key="open-agent" data-bcp-open-agent>Ouvrir dans Symphonia ${glyph('arrow','bcp-g bcp-g-sm')}</a>`:''}</div>`;
+      const parts=[holder];
+      if(F.agent)parts.push(agentPickerHtml(F.agent,busy));
+      if(F.role_enabled){
+        const f=F.role_enabled,v=own(st.draft,'role_enabled')?st.draft.role_enabled:f.value;
+        parts.push(`<div class="bcp-row"><span class="bcp-label" id="${uid}-role-on">${esc(FIELD_LABEL.role_enabled)}</span>${radiogroup('role_enabled',f.choices||[],v,!f.editable||busy,FIELD_LABEL.role_enabled,'bcp-segs bcp-segs-2')}${reasonLine(f)}</div>`);
+      }
+      for(const k of SYMPHONIA_FIELDS){const f=F[k];if(f&&f.setting)parts.push(settingHtml(k,f,busy))}
+      return `<section class="bcp-sec bcp-sym" data-bcp-field="symphonia">${head}${parts.join('')}</section>`;
+    }
+    /* Choix de l'agent : la liste servie par Symphonia, filtrée par la recherche (sans relecture ni règle locale). */
+    function agentPickerHtml(f,busy){
+      const v=own(st.draft,'agent')?st.draft.agent:f.value,q=String(st.agentSearch||'').trim().toLowerCase();
+      const choices=Array.isArray(f.choices)?f.choices:[];
+      const items=choices.map((c,i)=>{
+        const on=c.value===v,off=c.available===false,hidden=q&&!(`${c.label} ${c.value}`.toLowerCase().includes(q));
+        return `<button type="button" role="radio" class="bcp-agent${on?' on':''}" aria-checked="${on}" tabindex="${on||(!choices.some(x=>x.value===v)&&i===0)?0:-1}" data-bcp-radio="agent" data-bcp-value="${esc(c.value)}" data-bcp-key="agent:${esc(c.value)}"${off||!f.editable||busy?' aria-disabled="true"':''}${hidden?' hidden':''}>
+          <span class="bcp-agent-name">${esc(c.label||c.value)}</span><code>${esc(c.value)}</code>${off?`<span class="bcp-agent-off">${esc(c.reason||'indisponible')}</span>`:''}</button>`}).join('');
+      return `<div class="bcp-row" data-bcp-agents><label class="bcp-label" for="${uid}-agent-q">Choisir l’agent (${choices.length} servis par Symphonia)</label>
+        <input id="${uid}-agent-q" class="bcp-search" type="search" autocomplete="off" placeholder="Rechercher un agent…" value="${esc(st.agentSearch||'')}" data-bcp-agent-search data-bcp-key="agent-search"${!f.editable?' disabled':''}>
+        <div class="bcp-agents" role="radiogroup" aria-label="Agent de Symphonia">${items||'<p class="bcp-hint">Symphonia ne vous propose aucun agent.</p>'}</div>
+        <p class="bcp-hint" data-bcp-agent-none hidden>Aucun agent ne correspond.</p>${reasonLine(f)}</div>`;
+    }
+    function settingHtml(k,f,busy){
+      const v=own(st.draft,k)?st.draft[k]:f.value,label=f.label||FIELD_LABEL[k]||k,dis=!f.editable||busy;
+      if(f.kind==='integer'){
+        return `<div class="bcp-row"><label class="bcp-label" for="${uid}-${k}">${esc(label)}</label>
+          <span class="bcp-num"><input id="${uid}-${k}" class="bcp-input" type="number" inputmode="numeric" step="1"${f.min!=null?` min="${esc(f.min)}"`:''}${f.max!=null?` max="${esc(f.max)}"`:''} value="${esc(v)}" data-bcp-input="${esc(k)}" data-bcp-key="${esc(k)}"${dis?' disabled':''}>
+          <span class="bcp-hint">${f.min!=null&&f.max!=null?`de ${esc(f.min)} à ${esc(f.max)}`:''}${f.default!=null?` · défaut ${esc(f.default)}`:''}</span></span>${reasonLine(f)}</div>`;
+      }
+      if(f.kind==='choices'){
+        const list=Array.isArray(v)?v:[],max=Number(f.max_items)||0,full=max&&list.length>=max;
+        return `<div class="bcp-row"><span class="bcp-label" id="${uid}-${k}">${esc(label)} <span class="bcp-count">${list.length}${max?' / '+max:''}</span></span>
+          <div class="bcp-forms" role="group" aria-labelledby="${uid}-${k}">${(f.choices||[]).map(c=>{const on=list.includes(c.value);
+            return `<button type="button" class="bcp-form${on?' on':''}" aria-pressed="${on}" data-bcp-toggle="${esc(k)}" data-bcp-value="${esc(c.value)}" data-bcp-key="${esc(k)}:${esc(c.value)}"${dis||(!on&&full)?' disabled':''}>${on?glyph('check','bcp-g bcp-g-sm'):''}${esc(c.label||c.value)}</button>`}).join('')}</div>
+          ${full?`<p class="bcp-hint">${max} au plus : retirez-en une pour en choisir une autre.</p>`:''}${reasonLine(f)}</div>`;
+      }
+      return '';
+    }
+    function filterAgents(){
+      const q=String(st.agentSearch||'').trim().toLowerCase();let shown=0;
+      if(!layer.querySelectorAll)return;
+      for(const el of layer.querySelectorAll('.bcp-agent')){
+        const hit=!q||el.textContent.toLowerCase().includes(q);el.hidden=!hit;if(hit)shown++;
+      }
+      const none=layer.querySelector('[data-bcp-agent-none]');if(none)none.hidden=shown>0||!q;
+    }
     function modelHtml(){
       const F=fields(),f=F.model;if(!f)return '';
       const cat=(st.config&&st.config.catalog)||{};
@@ -276,7 +354,7 @@
       const f=fields().activation;if(!f)return '';
       const choices=Array.isArray(f.choices)?f.choices:[];
       if(!f.editable||!choices.length){
-        const [text]=STATE[f.value]||[f.value];
+        const [text]=STATE[f.value]||[f.value==='role'?'Par le rôle Symphonia':f.value];
         return `<section class="bcp-sec bcp-sec-compact" data-bcp-field="activation">${sectionHead('Activation',null,null,chip('Non réglable ici','','lock'))}
           <p class="bcp-fact"><span>État</span><strong>${esc(text||'—')}</strong></p>${reasonLine(f)}</section>`;
       }
@@ -376,7 +454,7 @@
         return `<div class="bcp-body">${noticeHtml({tone:'bad',title:'Configuration illisible',text:e.reason||'La configuration de ce cerveau n’a pas pu être lue.',code:e.code,status:e.status},'role="alert"')}
           <div class="bcp-actions"><button type="button" class="set-btn set-btn-sm bcp-btn" data-bcp-act="reload" data-bcp-key="reload">Relire</button></div></div>`}
       const version=st.config&&st.config.schema_version!==1?noticeHtml({tone:'warn',text:`Version de contrat inattendue (${st.config.schema_version}) : l’affichage peut être incomplet.`}):'';
-      return `<div class="bcp-body">${errorHtml()}${version}${missionHtml()}${modelHtml()}${delegationHtml()}${instructionsHtml()}${activationHtml()}${connectionsHtml()}${elsewhereHtml()}</div>`;
+      return `<div class="bcp-body">${errorHtml()}${version}${missionHtml()}${symphoniaHtml()}${modelHtml()}${delegationHtml()}${instructionsHtml()}${activationHtml()}${connectionsHtml()}${elsewhereHtml()}</div>`;
     }
     function html(){
       const accent=accentFor(st.config||{brain_type:st.brainId},opts.accent);
@@ -505,6 +583,13 @@
       if(step.id==='model'){
         if(own(d,'provider'))body.provider=d.provider;
         if(own(d,'model'))body.model=d.model;
+      }else if(step.id==='symphonia'){
+        const sym={},settings={};
+        if(own(d,'agent'))sym.agent_id=d.agent;
+        if(own(d,'role_enabled'))sym.enabled=d.role_enabled==='on';
+        for(const k of SYMPHONIA_FIELDS)if(F[k]&&F[k].setting&&own(d,k))settings[k]=d[k];
+        if(Object.keys(settings).length)sym.settings=settings;
+        body.symphonia=sym;
       }else if(step.id==='instructions'){
         body.instructions={text:d.instructions,effective_revision:F.instructions.effective_revision};
       }else body[step.id]=d[step.id];
@@ -600,7 +685,7 @@
       const active=doc&&doc.activeElement;
       const outside=active&&active!==doc.body&&!(layer.contains&&layer.contains(active))?active:null;
       origin=o.returnFocus||outside||(first?null:origin);
-      Object.assign(st,{brainId,field:o.field||null,config:null,droppedModel:null,phase:'loading',loadError:null,since:now(),saving:null,error:null,draft:{},saved:{},conflict:null,confirm:null,notice:null,reveal:first});
+      Object.assign(st,{brainId,field:o.field||null,config:null,droppedModel:null,agentSearch:"",phase:'loading',loadError:null,since:now(),saving:null,error:null,draft:{},saved:{},conflict:null,confirm:null,notice:null,reveal:first});
       logInfo('brain_config_panel.opened',{brainId,field:st.field});
       render();focusKey('title');
       /* Le canevas marque le nœud configuré (`brain-config:shown` / `brain-config:closed`, Slice 04 de refonte-ui-settings). */
@@ -659,6 +744,15 @@
     function onClick(ev){
       const t=ev.target;let el;
       if((el=closest(t,'[data-bcp-radio]')))return selectRadio(el);
+      if((el=closest(t,'[data-bcp-toggle]'))){
+        if(el.disabled)return;
+        const field=el.getAttribute('data-bcp-toggle'),value=el.getAttribute('data-bcp-value'),f=fields()[field];
+        const cur=own(st.draft,field)?st.draft[field]:(Array.isArray(f&&f.value)?f.value:[]);
+        const order=((f&&f.choices)||[]).map(c=>c.value);
+        const next=cur.includes(value)?cur.filter(x=>x!==value):order.filter(x=>x===value||cur.includes(x));
+        if(setDraft(field,next)){render();focusKey(`${field}:${value}`)}
+        return;
+      }
       if((el=closest(t,'[data-bcp-conn]'))){
         const id=el.getAttribute('data-bcp-conn');
         logInfo('brain_config_panel.focus_connection',{brainId:st.brainId,connection:id});
@@ -678,9 +772,22 @@
       }
     }
     function onInput(ev){
+      if(ev.target&&ev.target.hasAttribute&&ev.target.hasAttribute('data-bcp-agent-search')){st.agentSearch=ev.target.value;filterAgents();return}
       const el=closest(ev.target,'[data-bcp-input]');if(!el)return;
       const field=el.getAttribute('data-bcp-input');
       if(field==='instructions'){setDraft('instructions',el.value);syncInput();return}
+      const f=fields()[field];
+      if(f&&f.kind==='integer'){
+        const raw=String(el.value).trim(),n=raw===''?NaN:Number(raw);
+        setDraft(field,Number.isInteger(n)?n:raw);syncFoot();
+      }
+    }
+    /* Pied et marque « Modifié » sans redessiner le champ en cours de frappe (le focus et le curseur restent). */
+    function syncFoot(){
+      const foot=layer.querySelector&&layer.querySelector('.bcp-foot');
+      if(!foot){render();return}
+      const tmp=doc.createElement('div');tmp.innerHTML=footHtml();
+      const next=tmp.firstElementChild;if(next&&foot.replaceWith)foot.replaceWith(next);else render();
     }
     function onChange(ev){
       const el=closest(ev.target,'select[data-bcp-input]');if(!el)return;
@@ -688,7 +795,7 @@
     }
     function focusables(){
       const w=win();if(!w||!w.querySelectorAll)return [];
-      return [...w.querySelectorAll('button:not(:disabled),select:not(:disabled),textarea:not(:disabled),summary,[tabindex="0"],[href]')]
+      return [...w.querySelectorAll('button:not(:disabled),select:not(:disabled),textarea:not(:disabled),input:not(:disabled),summary,[tabindex="0"],[href]')]
         .filter(e=>e.getAttribute('tabindex')!=='-1'&&!(e.getClientRects&&e.getClientRects().length===0));
     }
     function onKeyDown(ev){
@@ -746,7 +853,7 @@
     }
 
     const controller={host:hostArg,element:layer,show,close,destroy,apply,discard,setDraft:(f,v)=>{const ok=setDraft(f,v);render();return ok},
-      reload:()=>load(),confirm:confirmAction,moveBy,state:st,get brainId(){return st.brainId},get dirty(){return dirty()}};
+      reload:()=>load(),confirm:confirmAction,search:q=>{st.agentSearch=String(q??'');filterAgents()},moveBy,state:st,get brainId(){return st.brainId},get dirty(){return dirty()}};
     return controller;
   }
 
@@ -951,6 +1058,24 @@ p.bcp-hint{display:flex}
   background:linear-gradient(135deg,color-mix(in srgb,var(--bcp-accent) 50%,transparent),color-mix(in srgb,var(--bcp-accent) 24%,transparent));
   box-shadow:0 0 16px -6px var(--bcp-accent),inset 0 1px 0 rgba(255,255,255,.1)}
 .bcp-seg[aria-disabled="true"]{cursor:not-allowed;opacity:var(--set-disabled,.55)}
+/* Rôle de Symphonia (mode assistant) : l'agent lié d'abord (ce que la personne vient voir), puis le choix cherchable. */
+.bcp-holder{display:grid;gap:4px;padding:10px 12px;border-radius:var(--set-r-md,12px);border:1px solid color-mix(in srgb,var(--bcp-accent) 45%,transparent);background:color-mix(in srgb,var(--bcp-accent) 8%,var(--set-glass-sunken,transparent))}
+.bcp-holder-main{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px}.bcp-holder-main strong{font-size:15px;overflow-wrap:anywhere}
+.bcp-holder-k{font-size:12px;color:var(--bcp-ink-2)}
+.bcp-search,.bcp-input{width:100%;min-height:34px;padding:6px 10px;border-radius:var(--set-r-sm,9px);border:1px solid var(--set-hair-3,var(--bcp-hair));background:var(--set-field-bg,transparent);color:var(--bcp-ink);font:inherit;font-size:13px;color-scheme:dark}
+.bcp-search:focus-visible,.bcp-input:focus-visible{outline:var(--set-focus-w,2px) solid var(--set-focus,var(--accent));outline-offset:1px}
+.bcp-num{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.bcp-num .bcp-input{width:96px}
+.bcp-agents{display:grid;gap:4px;max-height:min(260px,40vh);overflow:auto;overscroll-behavior:contain;padding:3px;border-radius:var(--set-r-md,12px);border:1px solid var(--bcp-hair);background:var(--set-glass-sunken,transparent)}
+.bcp-agent{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;min-height:38px;padding:6px 10px;text-align:left;border:1px solid transparent;border-radius:var(--set-r-sm,9px);background:none;color:var(--bcp-ink);font:inherit;font-size:13px;cursor:pointer}
+.bcp-agent:hover:not([aria-disabled="true"]){background:color-mix(in srgb,var(--bcp-accent) 10%,transparent)}
+.bcp-agent.on{border-color:color-mix(in srgb,var(--bcp-accent) 75%,transparent);background:color-mix(in srgb,var(--bcp-accent) 18%,transparent)}
+.bcp-agent[aria-disabled="true"]{cursor:not-allowed;color:var(--bcp-ink-2)}
+.bcp-agent-name{font-weight:600;overflow-wrap:anywhere}.bcp-agent-off{flex-basis:100%;font-size:11.5px;color:var(--set-bad,var(--danger))}
+.bcp-segs-2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.bcp-forms{display:flex;flex-wrap:wrap;gap:6px}
+.bcp-form{display:inline-flex;align-items:center;gap:4px;min-height:32px;padding:4px 11px;border-radius:var(--set-r-pill,999px);border:1px solid var(--bcp-hair);background:none;color:var(--bcp-ink-2);font:inherit;font-size:12px;cursor:pointer}
+.bcp-form.on{color:var(--bcp-ink);border-color:color-mix(in srgb,var(--bcp-accent) 75%,transparent);background:color-mix(in srgb,var(--bcp-accent) 18%,transparent)}
+.bcp-form:disabled{opacity:var(--set-disabled,.55);cursor:not-allowed}
 .bcp-scale{display:flex;justify-content:space-between;font-size:11px;color:var(--bcp-ink-3);padding:0 4px;margin-top:-4px}
 .bcp-pending{margin:0;display:flex;gap:6px;align-items:flex-start;padding:6px 10px;border-radius:var(--set-r-sm,9px);font-size:12px;color:var(--set-warn,var(--warn));
   border:1px dashed color-mix(in srgb,var(--set-warn,var(--warn)) 50%,transparent);background:color-mix(in srgb,var(--set-warn,var(--warn)) 6%,transparent)}

@@ -15,6 +15,12 @@ s'y écrit.
 | `tool_brain` | `model` | `tool_brain.model` (`JARVIS_TOOL_BRAIN_MODEL` posée : prioritaire, champ verrouillé) |
 | `tool_brain` | `activation` | `tool_brain.mode`, écrit par le service du graphe (un seul écrivain) |
 
+Mode assistant Symphonia (maestro-brains-v1, Slice 06, docs/brain-config.md § 7) : `luna` (Speech), `core` (Task, le
+PA) et `tool_brain` (UI) sont des rôles de Symphonia. Leur descripteur ajoute le bloc `symphonia` (état du rôle, en
+clair) et les champs `agent`, `role_enabled` (Speech, UI) et les réglages déclarés du rôle, lus et écrits **chez
+Symphonia** par Core (`MaestroBrainsClient`) : un PATCH `{"base_revision", "symphonia": {agent_id?, enabled?,
+settings?}}` devient un `PUT /api/maestro/brains/<role>`. Rien n'est gardé ici ; un refus de Symphonia garde son code.
+
 La mission est un texte en lecture seule fourni par le code (`BRAIN_MISSIONS`). Pas de personnalité ici : le ton,
 la politesse, la longueur et l'humour (`voice.persona`) appartiennent à la page Personnalisation.
 
@@ -39,11 +45,18 @@ from typing import Any
 
 from jarvis.domain.architecture_graph import Applies, ArchitectureGraphError, ArchitectureSnapshot, Node
 from jarvis.domain.brain_config import (
+    ASSISTANT_BRAIN_MISSIONS, ASSISTANT_NO_DELEGATION_REASON, SYMPHONIA_UNAVAILABLE,
     BRAIN_ABSENT, BRAIN_IDS, BRAIN_MISSIONS, CATALOG_UNAVAILABLE, FIELD_LOCKED, FIELD_UNSUPPORTED,
     MODEL_UNAVAILABLE, REQUEST_INVALID, REVISION_STALE, SNAPSHOT_FAILED, UNKNOWN_BRAIN, WRITE_FAILED,
     ACTIVATION_INVALID, BrainConfigError, delegation_choices, parse_delegation,
 )
 from jarvis.domain.errors import ConfigurationError
+from jarvis.domain.maestro_brain_graph import (
+    CONFIGURABLE_ROLES, FALLBACK_WORDS, FORM_LABELS, SWITCHABLE_ROLES, agent_editor_url, binding_view, overlay_brains,
+    settings_inputs,
+)
+from jarvis.domain.maestro_brains import FALLBACKS, BrainsSnapshot
+from jarvis.domain.symphonia_assistant import WireError
 from jarvis.domain.prompt_registry import PromptError
 from jarvis.domain.voice_architecture import (
     DuplexVoiceConfig, FrontBrainVoiceConfig, VoiceConfigError, VoiceModelRef,
@@ -86,6 +99,8 @@ _PROMPT_APPLIES = {"core": Applies.CORE_RESTART, "voice": Applies.VOICE_RESTART,
 _WRITABLE = {"core": {"provider", "model", "instructions", "delegation"}, "voice": {"model", "instructions"},
              "luna": {"model", "instructions"}, "tool_brain": {"model", "activation"}}
 _KNOWN_FIELDS = {"provider", "model", "instructions", "delegation", "activation", "mission"}
+#: Ce qu'un PATCH `symphonia` porte (contrat Symphonia § 8, sous-ensemble que la fenêtre écrit).
+_SYMPHONIA_FIELDS = frozenset({"agent_id", "enabled", "settings"})
 
 
 def _digest(value: object) -> str:
@@ -109,8 +124,10 @@ class BrainConfigService:
                  prompts: PromptOverrideStore | None = None, catalog: CatalogProvider | None = None,
                  environ: Mapping[str, str] | None = None, journal: Any = None,
                  after_settings_write: Callable[[dict[str, Any]], None] | None = None,
-                 main_brain_lock: str | None = None) -> None:
+                 main_brain_lock: str | None = None, brains: Any = None) -> None:
         self.graph = graph
+        #: `MaestroBrainsClient` (mode assistant, Slice 06) : les rôles de Symphonia, lus et écrits par Core.
+        self.brains = brains
         #: Mode assistant Symphonia (`docs/symphonia-assistant-mode.md` § 3) : la raison dite à la personne quand le
         #: choix du cerveau principal (`provider`, `model` de Core) est verrouillé ; `None` en mode local.
         self.main_brain_lock = main_brain_lock
@@ -153,22 +170,42 @@ class BrainConfigService:
         loaded = self.store.load()
         catalog = _CatalogReader(self._catalog)
         fields: dict[str, Any] = {}
+        role = (node.details or {}).get("brain_role")
+        symphonia = await self._symphonia_block(str(role)) if role in CONFIGURABLE_ROLES else None
         builder = {"core": self._core_fields, "voice": self._voice_fields, "luna": self._luna_fields,
                    "tool_brain": self._tool_brain_fields}[brain_id]
+        if role == "speech":
+            builder = self._speech_fields  # Speech prend la place de Luna : rien du Front Brain local ne s'applique
         await builder(fields, settings, loaded, catalog, snapshot)
-        fields["mission"] = _field(BRAIN_MISSIONS[brain_id], editable=False, owner="code:brain_config.BRAIN_MISSIONS",
-                                   reason="Responsabilités décrites par le code ; aucune mission de cerveau n'est "
-                                          "enregistrée aujourd'hui.")
+        if symphonia is not None:
+            self._symphonia_fields(fields, str(role), symphonia)
+        if role in CONFIGURABLE_ROLES:
+            fields["mission"] = _field(ASSISTANT_BRAIN_MISSIONS[str(role)], editable=False,
+                                       owner="code:brain_config.ASSISTANT_BRAIN_MISSIONS",
+                                       reason="Rôle de Symphonia : son agent porte ses instructions, son modèle et ses "
+                                              "outils (« Ouvrir dans Symphonia »).")
+        else:
+            fields["mission"] = _field(BRAIN_MISSIONS[brain_id], editable=False,
+                                       owner="code:brain_config.BRAIN_MISSIONS",
+                                       reason="Responsabilités décrites par le code ; aucune mission de cerveau n'est "
+                                              "enregistrée aujourd'hui.")
         if "delegation" not in fields:
             fields["delegation"] = _field(NOT_APPLICABLE, editable=False, owner=None,
-                                          reason=_NO_DELEGATION_REASON[brain_id])
+                                          reason=ASSISTANT_NO_DELEGATION_REASON.get(str(role))
+                                          or _NO_DELEGATION_REASON[brain_id])
         if "activation" not in fields:
             fields["activation"] = _field(node.state.value, editable=False, owner=None,
                                           reason=node.activation.reason or "Activation non réglable pour ce cerveau.")
-        return {
+        revision = self._revision(brain_id, settings, loaded)
+        if symphonia is not None and symphonia.get("status") == "ok":
+            # Le rôle de Symphonia entre dans la révision : un changement fait ailleurs (Symphonia, autre fenêtre) la
+            # périme, et le PATCH suivant est refusé `brain_config_revision_stale` au lieu d'écraser.
+            revision = REVISION_PREFIX + _digest({"base": revision, "symphonia": [
+                symphonia.get("agent_key"), symphonia.get("enabled"), symphonia.get("settings")]})
+        described = {
             "schema_version": SCHEMA_VERSION,
             "brain_id": brain_id,
-            "revision": self._revision(brain_id, settings, loaded),
+            "revision": revision,
             "label": node.label,
             "brain_type": node.brain_type,
             "process": node.process,
@@ -182,6 +219,148 @@ class BrainConfigService:
             "store": {"status": "unreadable" if loaded.error_code else "ok", "code": loaded.error_code,
                       "reason": loaded.error_reason},
         }
+        if symphonia is not None:
+            # L'état du cerveau et de ses liaisons est celui que le graphe montre : le rôle de Symphonia posé sur le
+            # nœud (`overlay_brains`), jamais l'état de projection seul (« État lu dans Symphonia »).
+            read = symphonia.pop("_read", None)
+            problem = None if read is not None else (str(symphonia.get("code")), str(symphonia.get("reason")))
+            overlaid = overlay_brains(snapshot.to_dict(), read, problem=problem)
+            shown = next(item for item in overlaid["nodes"] if item["id"] == brain_id)
+            described["state"] = {"state": shown["state"], "reason": shown["state_reason"]}
+            enabled = {item["id"]: item["enabled"] for item in overlaid["connections"]}
+            for side in ("incoming", "outgoing"):
+                for item in described["connections"][side]:
+                    item["enabled"] = enabled.get(item["id"], item["enabled"])
+            described["symphonia"] = {key: value for key, value in symphonia.items() if key != "eligible_agents"}
+        return described
+
+    # ------------------------------------------------------------------ rôles de Symphonia (mode assistant)
+
+    async def _symphonia_block(self, role: str) -> dict[str, Any]:
+        """Le rôle `role` tel que Symphonia le sert, relu par Core ; `status: unavailable` + raison sinon."""
+
+        from jarvis.runtime.maestro_brains_http import LOCAL_MODE, MaestroBrainsUnavailable
+
+        origin = getattr(self.brains, "symphonia_origin", None)
+        base = {"role": role, "origin": origin, "switchable": role in SWITCHABLE_ROLES}
+        try:
+            if self.brains is None:
+                raise MaestroBrainsUnavailable(LOCAL_MODE, 409, "Mode local : aucun cerveau de Symphonia n'est branché.")
+            read = await self.brains.read(timeout_s=6.0)
+            parsed = BrainsSnapshot.from_payload(read)
+        except MaestroBrainsUnavailable as exc:
+            return {**base, "status": "unavailable", "code": exc.code, "reason": exc.message}
+        except WireError as exc:
+            return {**base, "status": "unavailable", "code": "maestro_brains_invalid",
+                    "reason": f"Symphonia a répondu hors contrat ({exc}) : Maestro et Symphonia ne sont peut-être pas "
+                              "à jour."}
+        index = next(i for i, item in enumerate(parsed.brains) if item.role == role)
+        binding = parsed.brains[index]
+        view = binding_view(read["brains"][index], binding)
+        view.pop("last_activity", None)
+        return {**base, "status": "ok", **view, "_read": read, "last_activity": read["brains"][index].get("last_activity"),
+                "editor_url": agent_editor_url(origin, binding.agent_key),
+                "eligible_agents": [{"agent_key": a.agent_key, "display_name": a.display_name, "enabled": a.enabled}
+                                    for a in parsed.eligible_agents]}
+
+    def _symphonia_fields(self, fields: dict, role: str, block: Mapping[str, Any]) -> None:
+        ok = block.get("status") == "ok"
+        down = "" if ok else f"Rôle de Symphonia illisible : {block.get('reason')}"
+        owner = f"symphonia:{block.get('role_key') or role}"
+        current = block.get("agent_key") or ""
+        choices = [{"value": a["agent_key"], "label": a["display_name"] or a["agent_key"], "available": a["enabled"],
+                    "reason": "" if a["enabled"] else "Désactivé dans Symphonia : activez-le avant de le lier."}
+                   for a in block.get("eligible_agents") or []]
+        if current and not any(choice["value"] == current for choice in choices):
+            choices.insert(0, {"value": current, "label": block.get("display_name") or current, "available": False,
+                               "state": "unlisted", "reason": "Agent lié, absent des agents que Symphonia vous propose."})
+        task_note = ("Choisir l'agent du rôle Task change votre assistant personnel dans Symphonia (le même choix que "
+                     "la page Home de Symphonia).")
+        fields["agent"] = _field(current, editable=ok, applies=Applies.LIVE, owner=owner, kind="agent",
+                                 reason=down or (task_note if role == "task" else
+                                                 "Agent de Symphonia qui tient ce rôle. Son modèle, ses instructions "
+                                                 "et ses outils se règlent dans Symphonia."),
+                                 choices=choices, editor_url=block.get("editor_url"),
+                                 display_name=block.get("display_name") or "")
+        if role in SWITCHABLE_ROLES:
+            fields["role_enabled"] = _field(
+                "on" if block.get("enabled", True) else "off", editable=ok, applies=Applies.LIVE, owner=owner,
+                reason=down or ("Coupé, le rôle garde son agent. " + FALLBACK_WORDS[FALLBACKS[role]]),
+                choices=[{"value": "on", "label": "Actif"}, {"value": "off", "label": "Coupé"}])
+        stored = block.get("settings") if isinstance(block.get("settings"), Mapping) else {}
+        for spec in settings_inputs(role):
+            key = spec["key"]
+            extra = {k: v for k, v in spec.items() if k not in ("key",)}
+            if spec["kind"] == "choices":
+                extra["choices"] = [{"value": v, "label": FORM_LABELS.get(v, v)} for v in spec["choices"]]
+            fields[key] = _field(stored.get(key, spec["default"]), editable=ok, applies=Applies.LIVE, owner=owner,
+                                 setting=True, stored=key in stored, reason=down or str(spec.get("help") or ""),
+                                 **extra)
+
+    async def _speech_fields(self, fields: dict, settings: Mapping[str, Any], loaded: LoadedBrainConfig,
+                             catalog: "_CatalogReader", snapshot: ArchitectureSnapshot) -> None:
+        fields["activation"] = _field("role", editable=False, owner=None,
+                                      reason="Speech s'allume ou se coupe par « Rôle actif » (Symphonia).")
+
+    async def _patch_symphonia(self, brain_id: str, body: Mapping[str, Any]) -> dict[str, Any]:
+        from jarvis.runtime.maestro_brains_http import MaestroBrainsUnavailable
+
+        request = body.get("symphonia")
+        if set(body) - {"base_revision", "symphonia"}:
+            raise BrainConfigError(REQUEST_INVALID, "« symphonia » s'écrit seul : c'est un seul propriétaire, "
+                                   "Symphonia.", field="symphonia")
+        if not isinstance(request, Mapping) or not request or set(request) - _SYMPHONIA_FIELDS:
+            raise BrainConfigError(REQUEST_INVALID, "« symphonia » : un objet avec agent_id, enabled et/ou settings.",
+                                   field="symphonia")
+        current = await self.describe(brain_id)
+        block = current.get("symphonia")
+        if block is None:
+            raise BrainConfigError(FIELD_UNSUPPORTED, "Ce cerveau n'est pas un rôle de Symphonia (mode local, ou Voix).",
+                                   field="symphonia")
+        if body.get("base_revision") != current["revision"]:
+            raise BrainConfigError(REVISION_STALE, "Le rôle a changé depuis votre lecture (dans Symphonia ou une autre "
+                                   "fenêtre) ; relisez-le avant de le modifier.", field="symphonia")
+        if block.get("status") != "ok":
+            raise BrainConfigError(SYMPHONIA_UNAVAILABLE, str(block.get("reason") or "Symphonia injoignable."),
+                                   field="symphonia")
+        role = str(block["role"])
+        put: dict[str, Any] = {}
+        if "agent_id" in request:
+            if not isinstance(request["agent_id"], str) or not request["agent_id"].strip():
+                raise BrainConfigError(REQUEST_INVALID, "Choisissez un agent de Symphonia.", field="agent")
+            put["agent_id"] = request["agent_id"].strip()
+        if "enabled" in request:
+            if role not in SWITCHABLE_ROLES:
+                raise BrainConfigError(FIELD_UNSUPPORTED, "Le rôle Task ne se coupe pas : il n'y a pas de Maestro sans "
+                                       "assistant personnel.", field="role_enabled")
+            if type(request["enabled"]) is not bool:
+                raise BrainConfigError(REQUEST_INVALID, "« enabled » doit être un booléen.", field="role_enabled")
+            put["enabled"] = request["enabled"]
+        if "settings" in request:
+            if not isinstance(request["settings"], Mapping):
+                raise BrainConfigError(REQUEST_INVALID, "« settings » doit être un objet.", field="settings")
+            # Symphonia remplace le document entier : les clés non envoyées restent ; `null` revient au défaut.
+            merged = {**dict(block.get("settings") or {}), **dict(request["settings"])}
+            put["settings"] = {key: value for key, value in merged.items() if value is not None}
+        try:
+            answer = await self.brains.update(role, put)
+        except MaestroBrainsUnavailable as exc:
+            refused = BrainConfigError(exc.code, exc.message, field="symphonia")
+            refused.status = exc.status  # le statut de Symphonia (ou de Core), relayé tel quel
+            raise refused from None
+        changed = bool(answer.get("changed"))
+        sub_error = answer.get("subscriptions_error") if isinstance(answer.get("subscriptions_error"), Mapping) else None
+        self._emit("brain_config.saved" if changed else "brain_config.unchanged",
+                   f"Rôle {role} de Symphonia : {', '.join(sorted(put))}"
+                   + (" enregistré." if changed else " déjà dans l'état demandé."),
+                   {"code": "brain_config_saved" if changed else "brain_config_unchanged", "brain_id": brain_id,
+                    "role": role, "fields": sorted(put), "applies": Applies.LIVE.value,
+                    **({"subscriptions_error": sub_error.get("code")} if sub_error else {})},
+                   level="warning" if sub_error else "info")
+        result = {"changed": changed, "applies": Applies.LIVE.value, "config": await self.describe(brain_id)}
+        if sub_error:
+            result["warning"] = {"code": sub_error.get("code"), "reason": sub_error.get("message")}
+        return result
 
     def _revision(self, brain_id: str, settings: Mapping[str, Any], loaded: LoadedBrainConfig) -> str:
         env = self.environ
@@ -341,6 +520,8 @@ class BrainConfigService:
             raise BrainConfigError(UNKNOWN_BRAIN, f"Cerveau inconnu : {str(brain_id)[:40]}.")
         if not isinstance(body, Mapping):
             raise BrainConfigError(REQUEST_INVALID, "Le corps doit être un objet.")
+        if "symphonia" in body:
+            return await self._patch_symphonia(brain_id, body)
         requested = set(body) - {"base_revision"}
         unknown = requested - _KNOWN_FIELDS
         if unknown or not requested:

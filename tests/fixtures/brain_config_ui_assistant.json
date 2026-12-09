@@ -1,0 +1,277 @@
+{
+  "schema_version": 1,
+  "brain_id": "tool_brain",
+  "revision": "c-184e7c8bcd50545e",
+  "label": "UI Brain",
+  "brain_type": "tool_brain",
+  "process": "core",
+  "system": false,
+  "state": {
+    "state": "inactive",
+    "reason": "Aucun agent de Symphonia n’est lié à ce rôle. À la place : aucun UI Brain ; l’écran reste à Maestro."
+  },
+  "voice_architecture": {
+    "id": "duplex",
+    "label": "Duplex",
+    "settings_target": "architecture_compat",
+    "source": "settings"
+  },
+  "fields": {
+    "model": {
+      "value": "haiku",
+      "editable": true,
+      "reason": "Relu à chaque décision du Tool Brain (CLI Claude sans outils).",
+      "applies": "next_turn",
+      "owner": "tool_brain.model",
+      "source": "default",
+      "choices": [
+        {
+          "value": "",
+          "label": "Défaut (haiku)",
+          "provider_id": null,
+          "agent_id": "claude",
+          "available": true,
+          "state": "default",
+          "reason_code": "",
+          "reason": ""
+        }
+      ]
+    },
+    "instructions": {
+      "value": null,
+      "editable": false,
+      "reason": "La consigne du Tool Brain n'est pas au catalogue des prompts : elle n'est pas modifiable.",
+      "applies": null,
+      "owner": null
+    },
+    "activation": {
+      "value": "off",
+      "editable": true,
+      "reason": "Lu au démarrage de Core ; même réglage que la liaison Core → Tool Brain du graphe.",
+      "applies": "core_restart",
+      "owner": "tool_brain.mode",
+      "source": "default",
+      "live": "off",
+      "choices": [
+        {
+          "value": "off",
+          "label": "Coupé"
+        },
+        {
+          "value": "shadow",
+          "label": "Observation (n'exécute rien)"
+        },
+        {
+          "value": "active",
+          "label": "Actif (pilote l'écran)"
+        }
+      ]
+    },
+    "agent": {
+      "value": "",
+      "editable": true,
+      "reason": "Agent de Symphonia qui tient ce rôle. Son modèle, ses instructions et ses outils se règlent dans Symphonia.",
+      "applies": "live",
+      "owner": "symphonia:maestro_ui",
+      "kind": "agent",
+      "choices": [
+        {
+          "value": "alfred_2",
+          "label": "Alfred",
+          "available": true,
+          "reason": ""
+        },
+        {
+          "value": "speech_brain",
+          "label": "Speech Brain",
+          "available": true,
+          "reason": ""
+        },
+        {
+          "value": "ui_brain",
+          "label": "UI Brain",
+          "available": true,
+          "reason": ""
+        },
+        {
+          "value": "old_helper",
+          "label": "Old helper",
+          "available": false,
+          "reason": "Désactivé dans Symphonia : activez-le avant de le lier."
+        }
+      ],
+      "editor_url": null,
+      "display_name": ""
+    },
+    "role_enabled": {
+      "value": "on",
+      "editable": true,
+      "reason": "Coupé, le rôle garde son agent. À la place : aucun UI Brain ; l’écran reste à Maestro.",
+      "applies": "live",
+      "owner": "symphonia:maestro_ui",
+      "choices": [
+        {
+          "value": "on",
+          "label": "Actif"
+        },
+        {
+          "value": "off",
+          "label": "Coupé"
+        }
+      ]
+    },
+    "max_mutations_per_run": {
+      "value": 8,
+      "editable": true,
+      "reason": "Au-delà, l’UI Brain s’arrête pour cette demande.",
+      "applies": "live",
+      "owner": "symphonia:maestro_ui",
+      "setting": true,
+      "stored": false,
+      "label": "Changements d’écran par décision",
+      "kind": "integer",
+      "min": 1,
+      "max": 24,
+      "default": 8,
+      "help": "Au-delà, l’UI Brain s’arrête pour cette demande."
+    },
+    "preferred_forms": {
+      "value": [],
+      "editable": true,
+      "reason": "Indiquées à l’UI Brain comme préférence ; il garde le choix final.",
+      "applies": "live",
+      "owner": "symphonia:maestro_ui",
+      "setting": true,
+      "stored": false,
+      "label": "Formes préférées",
+      "kind": "choices",
+      "choices": [
+        {
+          "value": "text",
+          "label": "Texte"
+        },
+        {
+          "value": "chart",
+          "label": "Graphique"
+        },
+        {
+          "value": "table",
+          "label": "Tableau"
+        },
+        {
+          "value": "prefab",
+          "label": "Prefab"
+        },
+        {
+          "value": "board_object",
+          "label": "Objet de Board"
+        },
+        {
+          "value": "browser",
+          "label": "Navigateur"
+        },
+        {
+          "value": "image",
+          "label": "Image"
+        },
+        {
+          "value": "file",
+          "label": "Fichier"
+        },
+        {
+          "value": "folder",
+          "label": "Dossier"
+        }
+      ],
+      "max_items": 4,
+      "default": [],
+      "help": "Indiquées à l’UI Brain comme préférence ; il garde le choix final."
+    },
+    "mission": {
+      "value": "UI Brain : agent de Symphonia qui décide de ce que l'écran de Maestro montre et sous quelle forme (fenêtre, navigateur, image, Board), à la demande du PA.",
+      "editable": false,
+      "reason": "Rôle de Symphonia : son agent porte ses instructions, son modèle et ses outils (« Ouvrir dans Symphonia »).",
+      "applies": null,
+      "owner": "code:brain_config.ASSISTANT_BRAIN_MISSIONS"
+    },
+    "delegation": {
+      "value": "not_applicable",
+      "editable": false,
+      "reason": "L'UI Brain agit sur l'écran par les capacités de Maestro ; il ne lance aucun sous-agent.",
+      "applies": null,
+      "owner": null
+    }
+  },
+  "out_of_scope": {
+    "personality": "Ton, politesse, longueur et humour : page Personnalisation, pas la fenêtre du cerveau.",
+    "subagent_models": "Le modèle de chaque rôle de sous-agent se règle dans l'onglet Sous-agents.",
+    "cli_technical": "Commande, chemin et autorisations du CLI : Avancé › CLI."
+  },
+  "connections": {
+    "graph_revision": "t-071b266059ec7b6b",
+    "edit_on": "graph",
+    "incoming": [
+      {
+        "id": "core.events->tool_brain.wake",
+        "channel": "event",
+        "purpose": "Réveils du Tool Brain : tours, intentions d'interface, parole, changements d'écran",
+        "enabled": false,
+        "mutability": "toggleable",
+        "locked_reason": "",
+        "applies": "core_restart",
+        "pending": null,
+        "governed_by": null,
+        "peer": "core"
+      },
+      {
+        "id": "core.ui_requests->tool_brain.requests",
+        "channel": "event",
+        "purpose": "Demandes d'affichage du PA vers l'UI Brain (maestro.ui.requested.v1)",
+        "enabled": false,
+        "mutability": "governed",
+        "locked_reason": "",
+        "applies": null,
+        "pending": null,
+        "governed_by": {
+          "kind": "brain_config",
+          "node": "tool_brain",
+          "field": "role_enabled"
+        },
+        "peer": "core"
+      }
+    ],
+    "outgoing": []
+  },
+  "catalog": {
+    "status": "unavailable",
+    "reason": "Catalogue des modèles non branché : disponibilité non mesurée."
+  },
+  "store": {
+    "status": "ok",
+    "code": "",
+    "reason": ""
+  },
+  "symphonia": {
+    "role": "ui",
+    "origin": "http://127.0.0.1:4806",
+    "switchable": true,
+    "status": "ok",
+    "role_key": "maestro_ui",
+    "maestro_brain_id": "tool_brain",
+    "agent_key": null,
+    "agent_identity": "",
+    "display_name": "",
+    "enabled": true,
+    "state": "unbound",
+    "degraded_reason": null,
+    "fallback": "no_ui_brain",
+    "source": "none",
+    "subscriptions": [],
+    "settings": {},
+    "state_words": "aucun agent lié",
+    "reason_words": "Aucun agent de Symphonia n’est lié à ce rôle.",
+    "fallback_words": "À la place : aucun UI Brain ; l’écran reste à Maestro.",
+    "last_activity": null,
+    "editor_url": null
+  }
+}

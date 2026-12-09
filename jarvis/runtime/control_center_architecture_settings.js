@@ -13,6 +13,7 @@
      loadLayout()                                   -> {revision, positions}
      saveLayout({base_revision, positions})         -> {ok:true, layout} | {ok:false, status, code, reason, layout?}
      setNodeActivation(id, {base_revision, active}) -> résultat d'écriture   (FACULTATIF, hors contrat 11)
+     loadActivity(after)                            -> {activities, latest, reset} (FACULTATIF, mode assistant)
 
    Résultat d'écriture : `{ok:true, snapshot}` ou `{ok:false, status, code, reason, snapshot?}`. Un échec de
    transport lève une erreur `.code` (`architecture_timeout`, `architecture_unreachable`) : l'issue est alors
@@ -26,6 +27,13 @@
    (Relire, Gestion, État, Légende) dont les trois derniers ouvrent un petit panneau ancré ; en bas à droite le zoom.
    « Gestion » sauvegarde et charge une architecture en fichier JSON par les seules routes ci-dessus : le serveur n'a
    aucune notion d'architecture enregistrée.
+
+   Mode assistant Symphonia (maestro-brains-v1, Slice 06 ; docs/architecture-graph.md § 8) : le snapshot porte
+   `maestro_brains` et, sur les nœuds Speech / Task / UI, `details.brain` (le rôle de Symphonia, ses mots, son agent).
+   La page les rend tels quels : puce de l'agent sur le nœud, rôle dans l'inspecteur, « Ouvrir dans Symphonia »
+   (`editor_url` servi), avis quand les rôles sont illisibles. Elle sonde le fil d'activité (`loadActivity`, toutes les
+   3 s, 15 s après un échec, en pause quand la page est cachée) : chaque étape fait pulser le nœud et les liaisons que le
+   serveur nomme (`targets`), puis le graphe est relu sans bruit (l'état a pu changer). Aucune pulsation inventée.
 
    Montage : `JarvisArchitectureSettings.mount(host, {adapter, onConfigureBrain, timeoutMs})`, qui rend un
    contrôleur (`destroy()` démonte). « Configurer… » appelle `onConfigureBrain(nodeId, detail)` (fenêtre de la
@@ -51,6 +59,10 @@
   /* Facteur de zoom d'un cran de molette (lignes et pages ramenées en pixels) : vers soi = zoom avant. */
   const wheelFactor=ev=>{const unit=ev&&ev.deltaMode===1?16:ev&&ev.deltaMode===2?400:1;return Math.exp(-(Number(ev&&ev.deltaY)||0)*unit*0.0015)};
   const UNKNOWN_OUTCOME=new Set(['architecture_timeout','architecture_unreachable']);
+  /* Fil d'activité des cerveaux (mode assistant) : rythme de sonde, rythme après un échec, durée d'une pulsation. */
+  const ACTIVITY_MS=3000,ACTIVITY_BACKOFF_MS=15000,ACTIVITY_UNSUPPORTED_MS=60000,PULSE_MS=1800,ACTIVITY_KEEP=6;
+  const ROLE_WORDS={speech:'Speech',task:'Task',ui:'UI'};
+  const PHASE_WORDS={woken:'réveillé',started:'au travail',noop:'rien à faire',completed:'terminé',failed:'en échec'};
   const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const own=(o,k)=>!!o&&Object.prototype.hasOwnProperty.call(o,k);
   const clone=v=>JSON.parse(JSON.stringify(v));
@@ -245,6 +257,8 @@
     const now=typeof opts.now==='function'?opts.now:()=>Date.now();
     const setTimer=opts.setInterval||((fn,ms)=>root.setInterval?root.setInterval(fn,ms):null);
     const clearTimer=opts.clearInterval||(id=>{if(id!=null&&root.clearInterval)root.clearInterval(id)});
+    const later=opts.setTimeout||((fn,ms)=>root.setTimeout?root.setTimeout(fn,ms):null);
+    const cancelLater=opts.clearTimeout||(id=>{if(id!=null&&root.clearTimeout)root.clearTimeout(id)});
     const doc=host.ownerDocument||root.document||null;
     const uid='a'+Math.random().toString(36).slice(2,8);
 
@@ -264,8 +278,11 @@
       pop:null,                 // panneau ouvert depuis la barre d'outils : 'manage' | 'state' | 'legend'
       toast:null,               // retour court d'une action de la barre (relecture, sauvegarde, chargement)
       importing:false,          // chargement d'un fichier d'architecture en cours
+      activity:{cursor:null,primed:false,items:[],problem:null}, // fil d'activité des cerveaux (mode assistant)
+      pulses:{},                // id de nœud ou de liaison -> {at, tone} : pulsation en cours
+      quiet:false,              // relecture silencieuse en cours (après une activité)
     };
-    let ticker=null,layoutTimer=null,drag=null,pan=null,suppressClickUntil=0,suppressMenuUntil=0;
+    let ticker=null,layoutTimer=null,drag=null,pan=null,suppressClickUntil=0,suppressMenuUntil=0,activityTimer=null;
 
     const nodes=()=>(st.snapshot&&st.snapshot.nodes)||[];
     const connections=()=>(st.snapshot&&st.snapshot.connections)||[];
@@ -298,6 +315,21 @@
     function kindLabel(n){
       if(n.kind==='endpoint')return ENDPOINT[n.endpoint_type]||('Endpoint '+(n.endpoint_type||''));
       return KIND[n.kind]||n.kind;
+    }
+
+    /* Rôle de Symphonia d'un nœud (mode assistant), tel que le serveur l'a posé ; `null` sinon. */
+    const brainOf=n=>n&&n.details&&n.details.brain&&typeof n.details.brain==='object'?n.details.brain:null;
+    function pulseClass(id){
+      const p=st.pulses[id];if(!p)return '';
+      return now()-p.at<PULSE_MS?` pulse tone-${esc(p.tone||'ok')}`:'';
+    }
+    function activityText(a){
+      if(!a)return '';
+      /* Le nœud vient du serveur (`targets`) ; sans lui, le rôle du fil (vocabulaire du contrat, pas un nœud). */
+      const who=a.targets&&a.targets.node?nodeLabel(a.targets.node):(ROLE_WORDS[a.role]||a.role);
+      const code=a.outcome||a.error_code||a.reason_code||'';
+      const at=String(a.at||'').slice(11,19);
+      return `${who} · ${PHASE_WORDS[a.phase]||a.phase}${code?' · '+code:''}${at?' · '+at:''}`;
     }
 
     /* --- rendu ------------------------------------------------------------- */
@@ -347,7 +379,16 @@
         <div class="arch-stats">${stat('layers',`${active}<span class="arch-of"> / ${ns.length}</span>`,'Modules actifs')}
           ${stat('link',`${cs.filter(c=>c.enabled).length}<span class="arch-of"> / ${cs.length}</span>`,'Liaisons actives')}
           ${stat('clock',String(pending),pending>1?'Changements en attente':'Changement en attente')}</div>
-        ${voiceRow()}`;
+        ${voiceRow()}${activityPanel()}`;
+    }
+    /* Mode assistant : ce que les cerveaux de Symphonia ont fait depuis l'ouverture (le fil du serveur, en clair). */
+    function activityPanel(){
+      const mb=st.snapshot&&st.snapshot.maestro_brains;if(!mb)return '';
+      const a=st.activity;
+      const body=a.problem?`<p class="arch-hint arch-bad" data-arch-activity-problem>${esc(a.problem.text)} <code>${esc(a.problem.code)}</code></p>`
+        :a.items.length?`<ul class="arch-activity" data-arch-activity>${a.items.map(x=>`<li class="tone-${esc((x.targets&&x.targets.tone)||'ok')}">${esc(activityText(x))}</li>`).join('')}</ul>`
+        :`<p class="arch-hint">${a.primed?'Aucune activité des cerveaux de Symphonia pour l’instant.':'Lecture du fil d’activité…'}</p>`;
+      return `<div class="arch-activity-box"><h4>Activité des cerveaux</h4>${body}</div>`;
     }
     function statusLine(){
       const bits=[];
@@ -445,12 +486,13 @@
       const ports=n.ports.slice(0,5).map(port=>portHtml(n,port)).join('')+(n.ports.length>5?`<span class="arch-port more" title="${esc(n.ports.slice(5).map(x=>x.id).join(', '))}">+${n.ports.length-5}</span>`:'');
       const sub=[kindLabel(n),n.process||''].filter(Boolean).join(' · ');
       const name=`${n.label}, ${kindLabel(n)}, ${(STATE[n.state]||[n.state])[0]}${n.system?', système':''}. Entrée : inspecter${hasMenu?' ; Maj+F10 : actions':''} ; Maj+flèches : déplacer`;
-      return `<div class="arch-node k-${esc(n.kind)} s-${esc(n.state)}${sel?' sel':''}${cfg?' cfg':''}" style="left:${Math.round(p.x)}px;top:${Math.round(p.y)}px;--arch-accent:var(--role-accent-${accentOf(n)})"
+      const b=brainOf(n),agent=b&&b.role!=='voice'?`<span class="arch-agent${b.agent_key?'':' none'}" title="${esc(b.reason_words||'')}">${glyph('link','arch-g arch-g-sm')}<span>${esc(b.display_name||b.agent_key||'aucun agent')}</span></span>`:'';
+      return `<div class="arch-node k-${esc(n.kind)} s-${esc(n.state)}${sel?' sel':''}${cfg?' cfg':''}${pulseClass(n.id)}" style="left:${Math.round(p.x)}px;top:${Math.round(p.y)}px;--arch-accent:var(--role-accent-${accentOf(n)})"
           data-arch-node="${esc(n.id)}" tabindex="0" role="group" aria-roledescription="module" aria-label="${esc(name+(sel?' (sélectionné)':''))}">
         <div class="arch-node-head"><span class="arch-tile">${glyph(nodeGlyph(n),'arch-g arch-g-lg')}</span>
           <span class="arch-node-text"><span class="arch-node-name">${esc(n.label)}</span><span class="arch-node-sub">${esc(sub)}</span></span>
           ${hasMenu?`<button type="button" class="arch-more" data-arch-menu-btn="${esc(n.id)}" aria-haspopup="menu" aria-expanded="${st.menu&&st.menu.nodeId===n.id?'true':'false'}" aria-label="Actions de ${esc(n.label)}" title="Actions">${glyph('more','arch-g')}</button>`:''}</div>
-        <div class="arch-node-meta">${stateChip(n)}${n.system?`<span class="arch-tag" title="${esc(n.activation.reason||'Module système')}">${glyph('lock','arch-g arch-g-sm')}système</span>`:''}</div>
+        <div class="arch-node-meta">${stateChip(n)}${agent}${n.system?`<span class="arch-tag" title="${esc(n.activation.reason||'Module système')}">${glyph('lock','arch-g arch-g-sm')}système</span>`:''}</div>
         <div class="arch-ports">${ports}</div></div>`;
     }
     function edgesHtml(){
@@ -486,7 +528,7 @@
         const f=v=>v.toFixed(1);
         const d=`M${f(g.x1)} ${f(g.y1)}Q${f(g.cx)} ${f(g.cy)} ${f(g.x2)} ${f(g.y2)}`;
         w=Math.max(w,g.cx+PAD,g.x2+PAD);h=Math.max(h,g.cy+PAD,g.y2+PAD);
-        paths.push(`<g data-arch-edge="${esc(c.id)}">${c.mutability==='required_locked'?`<path d="${d}" class="arch-casing ch-${ch}"/>`:''}<path d="${d}" class="${cls}" marker-end="url(#${uid}-arrow-${ch})"/><path d="${d}" class="arch-hit" data-arch-conn="${esc(c.id)}"/></g>`);
+        paths.push(`<g data-arch-edge="${esc(c.id)}"${pulseClass(c.id)?` class="${pulseClass(c.id).trim()}"`:''}>${c.mutability==='required_locked'?`<path d="${d}" class="arch-casing ch-${ch}"/>`:''}<path d="${d}" class="${cls}" marker-end="url(#${uid}-arrow-${ch})"/><path d="${d}" class="arch-hit" data-arch-conn="${esc(c.id)}"/></g>`);
         const mg=c.mutability==='toggleable'?(c.enabled?'on':'off'):(MUT_GLYPH[c.mutability]||'lock');
         const state=c.enabled?'active':'désactivée';
         const mut=(MUTABILITY[c.mutability]||[c.mutability])[0];
@@ -560,9 +602,23 @@
         ${factRows([['Identifiant',`<code>${esc(n.id)}</code>`],n.brain_type?['Type',`<code>${esc(n.brain_type)}</code>`]:null,n.process?['Processus',esc(n.process)]:null,
           ['Activation',n.activation.mutable?'modifiable':`verrouillée${n.activation.reason?' : '+esc(n.activation.reason):''}`],
           ['Ports',n.ports.map(p=>`<code>${esc(p.direction==='in'?'← ':'→ ')}${esc(p.id)}</code>`).join(' ')||'aucun']])}
+        ${brainFacts(n)}
         ${list('Entrantes',ins,c=>c.source.node)}${list('Sortantes',outs,c=>c.target.node)}${create}
         ${st.notice&&st.notice.target===n.id?noticeHtml(st.notice):''}
         ${n.kind==='brain'&&n.configurable?`<div class="arch-actions"><button type="button" class="set-btn set-btn-sm arch-btn" data-arch-act="configure" data-arch-id="${esc(n.id)}">${glyph('sliders','arch-g')}Configurer…</button></div>`:''}`;
+    }
+    /* Rôle de Symphonia dans l'inspecteur : agent, état et ce qui se passe à la place, dernière activité, lien vers
+       l'éditeur canonique de l'agent (jamais un second éditeur ici). */
+    function brainFacts(n){
+      const b=brainOf(n);if(!b||b.role==='voice')return '';
+      const last=b.last_activity?activityText(b.last_activity):'';
+      const open=b.editor_url?`<a class="set-btn set-btn-sm arch-btn" href="${esc(b.editor_url)}" target="_blank" rel="noopener noreferrer" data-arch-open-agent>${glyph('governed','arch-g')}Ouvrir dans Symphonia</a>`:'';
+      return `<div class="arch-insp-list" data-arch-brain="${esc(b.role)}"><h4>Rôle Symphonia</h4>${factRows([
+          ['Agent',b.agent_key?`${esc(b.display_name||b.agent_key)} <code>${esc(b.agent_key)}</code>`:'aucun'],
+          ['État',esc(b.state_words||b.state)],
+          b.reason_words?['Pourquoi',esc(b.reason_words)]:null,
+          b.fallback_words?['À la place',esc(b.fallback_words)]:null,
+          last?['Dernière activité',esc(last)]:null])}${open?`<div class="arch-actions">${open}</div>`:''}</div>`;
     }
     /* Inspecteur flottant, au bord du canevas opposé à l'élément choisi : il ne couvre jamais ce qu'il décrit
        (sauf en colonne unique, où il passe sous le canevas). Absent sans sélection. */
@@ -594,7 +650,9 @@
       const snap=st.snapshot;
       const warn=[snap.versionMismatch?`Version de contrat inattendue (${esc(String(snap.schema_version))}) : affichage au mieux, vérifiez que la page et le serveur sont à jour.`:'',
         snap.dropped?`${snap.dropped} élément(s) du snapshot écarté(s) : nœud sans identifiant ou liaison vers un module absent.`:''].filter(Boolean);
-      const notes=warn.map(t=>`<div class="arch-notice warn">${glyph('clock','arch-g arch-notice-g')}<div><p>${t}</p></div></div>`).join('')+generalNotice()+statusLine()+toastHtml();
+      const mb=snap.maestro_brains;
+      const brainsNote=mb&&mb.status==='unavailable'?`<div class="arch-notice bad" role="status" data-arch-brains-unavailable>${glyph('close','arch-g arch-notice-g')}<div><p>Rôles de Symphonia illisibles : ${esc(mb.reason||'raison non fournie')}</p><p class="arch-hint">Speech, Task et UI sont montrés indisponibles tant qu’ils ne sont pas relus.</p>${codeLine(mb.code)}</div></div>`:'';
+      const notes=warn.map(t=>`<div class="arch-notice warn">${glyph('clock','arch-g arch-notice-g')}<div><p>${t}</p></div></div>`).join('')+brainsNote+generalNotice()+statusLine()+toastHtml();
       const overlay=`${toolsHtml()}${zoomHtml()}${notes?`<div class="arch-notes" data-arch-notes>${notes}</div>`:''}`;
       if(!nodes().length)return frame(`<div class="arch-main"><div class="arch-canvas arch-canvas-skel"><div class="arch-centered"><h3>Aucun module dans l’architecture</h3><p class="arch-hint">Le runtime n’a déclaré aucun nœud. Rien n’est inventé ici : relisez quand Core sera démarré.</p>
         <div class="arch-actions"><button type="button" class="set-btn set-btn-sm arch-btn" data-arch-act="reload">${glyph('refresh','arch-g')}Relire</button></div></div></div>${overlay}</div>`);
@@ -637,7 +695,74 @@
       catch(e){logError('architecture_settings_render_failed',e);st.phase='error';st.error={code:'architecture_settings_render_failed',message:'L’écran n’a pas pu afficher cette réponse : '+(e&&e.message||e)};host.innerHTML=html()}
       restoreScrolls(saved);
       if(key&&host.querySelector){const el=host.querySelector(key);if(el&&el.focus)el.focus({preventScroll:true})}
-      syncTicker();
+      syncTicker();continuePulses();syncActivity();
+    }
+    /* Une pulsation redessinée reprend où elle en était (délai négatif), au lieu de recommencer. */
+    function continuePulses(){
+      if(!host.querySelectorAll)return;
+      for(const el of host.querySelectorAll('.pulse')){
+        const id=el.getAttribute('data-arch-node')||el.getAttribute('data-arch-edge');const p=id&&st.pulses[id];
+        if(p&&el.style)el.style.animationDelay=-(now()-p.at)+'ms';
+      }
+    }
+
+    /* --- fil d'activité des cerveaux (mode assistant) ----------------------- */
+    function syncActivity(){
+      const want=!st.destroyed&&st.phase==='ready'&&!!(st.snapshot&&st.snapshot.maestro_brains)&&typeof adapter.loadActivity==='function';
+      if(want&&activityTimer==null)activityTimer=later(pollActivity,st.activity.primed?ACTIVITY_MS:0);
+      if(!want&&activityTimer!=null){cancelLater(activityTimer);activityTimer=null}
+    }
+    async function pollActivity(){
+      if(st.destroyed)return;
+      let next=ACTIVITY_MS;
+      try{
+        if(doc&&doc.hidden)return;  // page cachée : pas de sonde, reprise au retour
+        const feed=await withDeadline(adapter.loadActivity(st.activity.cursor),timeoutMs,'lecture du fil d’activité');
+        if(st.destroyed)return;
+        const items=Array.isArray(feed&&feed.activities)?feed.activities:[];
+        const first=!st.activity.primed||(feed&&feed.reset===true);
+        if(feed&&feed.latest)st.activity.cursor=String(feed.latest);
+        const recovered=!!st.activity.problem;
+        if(recovered){logInfo('architecture_settings.activity_recovered',{previous:st.activity.problem.code});st.activity.problem=null}
+        /* Première lecture (ou fil remis à zéro) : l'historique s'affiche, rien ne pulse — ce n'est pas « maintenant ». */
+        st.activity.items=[...items.slice().reverse(),...(first?[]:st.activity.items)].slice(0,ACTIVITY_KEEP);
+        st.activity.primed=true;
+        if(!first&&items.length){
+          for(const a of items)pulse(a);
+          announce('Activité : '+activityText(items[items.length-1]));
+          logInfo('architecture_settings.activity',{count:items.length,latest:st.activity.cursor});
+          await refreshQuiet();
+        }else if(recovered||first||st.pop==='state')render();
+      }catch(e){
+        const code=e&&e.code||'maestro_brain_activity_failed';
+        if(!st.activity.problem||st.activity.problem.code!==code)logError(code,e,{phase:'activity'});
+        st.activity.problem={code,text:String(e&&e.message||e)};
+        next=code==='maestro_brain_activity_unsupported'?ACTIVITY_UNSUPPORTED_MS:ACTIVITY_BACKOFF_MS;
+        if(st.pop==='state')render();
+      }finally{
+        activityTimer=null;
+        if(!st.destroyed)activityTimer=later(pollActivity,next);
+      }
+    }
+    function pulse(a){
+      const t=a&&a.targets;if(!t)return;
+      const mark={at:now(),tone:t.tone||'ok'};
+      if(t.node)st.pulses[t.node]=mark;
+      for(const id of t.connections||[])st.pulses[id]=mark;
+      later(()=>{for(const [id,p] of Object.entries(st.pulses))if(now()-p.at>=PULSE_MS)delete st.pulses[id];
+        if(host.querySelectorAll)for(const el of host.querySelectorAll('.pulse')){const id=el.getAttribute('data-arch-node')||el.getAttribute('data-arch-edge');if(!st.pulses[id])el.classList.remove('pulse')}},PULSE_MS+50);
+    }
+    /* Relecture sans indicateur après une activité : l'état d'un rôle a pu changer. Jamais pendant une écriture, un
+       glisser ou une relecture déjà en vol ; un échec est journalisé, l'écran garde la dernière version lue. */
+    async function refreshQuiet(){
+      if(st.write||st.reloading||st.importing||st.quiet||drag||pan||st.destroyed)return render();
+      st.quiet=true;
+      try{
+        const snap=normalizeSnapshot(await withDeadline(adapter.load(),timeoutMs,'relecture de l’architecture'));
+        if(st.destroyed||st.write)return;
+        applySnapshot(snap);
+      }catch(e){logError(e&&e.code||'architecture_quiet_reload_failed',e,{phase:'activity_reload'})}
+      finally{st.quiet=false;if(!st.destroyed)render()}
     }
     function focus(sel){if(!host.querySelector)return;const el=host.querySelector(sel);if(el&&el.focus)el.focus()}
     function announce(text){st.live=text;const el=host.querySelector&&host.querySelector('[data-arch-live]');if(el)el.textContent=text}
@@ -1172,6 +1297,7 @@
       st.destroyed=true;
       if(ticker!=null){clearTimer(ticker);ticker=null}
       if(layoutTimer!=null){clearTimeout(layoutTimer);layoutTimer=null}
+      if(activityTimer!=null){cancelLater(activityTimer);activityTimer=null}
       while(offs.length)offs.pop()();
       host.innerHTML='';
     }
@@ -1258,6 +1384,11 @@
         bump();return {ok:true,snapshot:clone(snap)};
       },
       async loadLayout(){calls.push(['loadLayout']);await delay();return clone(layout)},
+      /* `options.activity` : liste de réponses du fil (une par sonde ; la dernière se répète), ou fonction(after). */
+      ...(o.activity?{async loadActivity(after){calls.push(['loadActivity',after]);await delay();
+        const a=o.activity;if(typeof a==='function')return clone(await a(after));
+        const r=a.length>1?a.shift():a[0];if(r&&r.error)throw codedError(r.error.code,r.error.message);return clone(r)}}:{}),
+      setSnapshot(next){snap=clone(next)},
       async saveLayout({base_revision,positions}){
         calls.push(['saveLayout',{base_revision,positions:clone(positions)}]);await delay();
         if(base_revision!==layout.revision)return {ok:false,status:409,code:'layout_revision_stale',reason:'Disposition modifiée ailleurs.',layout:clone(layout)};
@@ -1296,6 +1427,9 @@
       async createConnection(b){return result(await call('/connections',{method:'POST',body:json(b)}))},
       async removeConnection(id,{base_revision}){return result(await call('/connections/'+encodeURIComponent(id)+'?base_revision='+encodeURIComponent(base_revision??''),{method:'DELETE'}))},
       async loadLayout(){const x=await call('/layout',{method:'GET'});if(!x.ok)throw codedError(x.code||'layout_load_failed',x.reason,{status:x.status});return x.body.layout||x.body},
+      /* Fil d'activité des cerveaux de Symphonia (mode assistant, Slice 06 de maestro-brains-v1) ; refus = erreur codée. */
+      async loadActivity(after){const x=await request((o.activityUrl||'/api/maestro/brains/activity')+(after?'?after='+encodeURIComponent(after):''),{method:'GET'});
+        if(!x.ok)throw codedError(x.code||'maestro_brain_activity_failed',x.reason,{status:x.status});return x.body},
       async saveLayout(b){const x=await call('/layout',{method:'PUT',body:json(b)});
         return x.ok?{ok:true,layout:x.body.layout||x.body}:{ok:false,status:x.status,code:x.code||'layout_save_refused',reason:x.reason,layout:x.body&&x.body.layout||null}},
     };
@@ -1435,6 +1569,21 @@
 .arch-node.s-inactive,.arch-node.s-unavailable{border-style:dashed;box-shadow:0 0 0 1px rgba(0,0,0,.3)}
 .arch-node.s-inactive .arch-tile,.arch-node.s-unavailable .arch-tile{opacity:.55;box-shadow:none}
 .arch-node.s-unavailable{border-color:color-mix(in srgb,var(--set-bad) 55%,transparent)}
+/* Rôle de Symphonia (mode assistant) : l'agent lié, sur le nœud ; le nom se replie, jamais tronqué. */
+.arch-agent{display:inline-flex;align-items:flex-start;gap:4px;min-width:0;max-width:100%;padding:1px 7px;border-radius:var(--set-r-pill);font-size:11.5px;line-height:1.35;
+  border:1px solid color-mix(in srgb,var(--arch-accent) 45%,transparent);background:color-mix(in srgb,var(--arch-accent) 12%,transparent);overflow-wrap:anywhere}
+.arch-agent .arch-g{margin-top:2px}
+.arch-agent.none{border-style:dashed;color:var(--arch-ink-2);background:transparent}
+/* Pulsation d'activité : le nœud du rôle qui a agi et la liaison que l'étape a traversée (fil du serveur). */
+@keyframes arch-node-pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--arch-pulse) 75%,transparent),0 0 34px -4px var(--arch-pulse)}100%{box-shadow:0 0 0 22px transparent,0 0 24px -8px color-mix(in srgb,var(--arch-accent) 70%,transparent)}}
+@keyframes arch-edge-flow{from{stroke-dashoffset:42}to{stroke-dashoffset:0}}
+.arch-node.pulse{--arch-pulse:var(--set-ok);animation:arch-node-pulse ${PULSE_MS}ms ease-out}
+.pulse.tone-bad{--arch-pulse:var(--set-bad)}.pulse.tone-quiet{--arch-pulse:var(--arch-ink-2)}
+g.pulse .arch-edge{stroke-dasharray:9 5;stroke-width:3.6;opacity:1;animation:arch-edge-flow 450ms linear 4;filter:drop-shadow(0 0 6px var(--ch))}
+.arch-activity-box h4{margin:0 0 4px;font-size:12px;color:var(--arch-ink-2);font-weight:600}
+.arch-activity{list-style:none;margin:0;padding:0;display:grid;gap:3px;font-size:12px}
+.arch-activity li{padding-left:10px;border-left:2px solid var(--set-ok);overflow-wrap:anywhere}
+.arch-activity li.tone-bad{border-color:var(--set-bad)}.arch-activity li.tone-quiet{border-color:var(--arch-ink-3)}
 .arch-node-head{display:flex;align-items:center;gap:10px;min-width:0}
 .arch-tile{display:grid;place-items:center;width:38px;height:38px;flex:none;border-radius:50%;color:var(--arch-accent);
   border:1px solid color-mix(in srgb,var(--arch-accent) 60%,transparent);
@@ -1509,7 +1658,7 @@
 .arch-legend strong{color:var(--arch-ink);font-weight:600}
 .arch-legend .arch-hint{margin:0}
 .arch-legend-line{--ch:var(--arch-ink-2);width:44px;height:10px;flex:none;overflow:visible}
-@media(prefers-reduced-motion:reduce){.arch *{transition:none!important}.arch-port.target{animation:none}.arch-spin{animation-duration:2.4s}}
+@media(prefers-reduced-motion:reduce){.arch *{transition:none!important}.arch-node.pulse,g.pulse .arch-edge{animation:none}.arch-node.pulse{outline:2px solid var(--arch-pulse);outline-offset:3px}.arch-port.target{animation:none}.arch-spin{animation-duration:2.4s}}
 @media(forced-colors:active){.arch-node,.arch-label,.arch-inspector,.arch-canvas,.arch-tool,.arch-pop,.arch-zoombar{border-color:CanvasText}.arch-edge{stroke:CanvasText;filter:none}}
 `;
 

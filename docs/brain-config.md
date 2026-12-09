@@ -20,7 +20,8 @@ d'un cerveau ne choisit donc jamais le modèle d'un rôle de sous-agent ([subage
 | `tests/fixtures/brain_config_{core,voice}.json` | Fixtures de la fenêtre du cerveau (Slice 05), produites par le service (`JARVIS_WRITE_BRAIN_CONFIG_FIXTURES=1 pytest tests/unit/test_brain_config.py`) |
 
 Les identifiants de cerveau sont ceux des nœuds du graphe ([architecture-graph.md](architecture-graph.md)) :
-`voice`, `luna` (Front Brain seulement), `core`, `tool_brain`. Il n'y a pas de second registre.
+`voice`, `luna` (Front Brain en mode local, **Speech Brain** en mode assistant, § 7), `core`, `tool_brain`. Il n'y a pas
+de second registre.
 
 ## 2. Champs et propriétaires
 
@@ -203,3 +204,42 @@ Journal : `brain_config.read` | `saved` | `unchanged` | `rejected` | `apply_fail
 - `applies` des instructions vocales est déclaré `voice_restart` par prudence (relecture au démarrage de Voice).
 - Une trace réelle d'un CLI cerveau en `never` (outil absent, refus du hook) reste à faire en bac à sable
   (Slice 08) ; la Slice 02 la prouve par l'argv simulé et par le hook exécuté hors ligne.
+
+## 7. Mode assistant Symphonia : le rôle de Symphonia dans la fenêtre du cerveau (maestro-brains-v1, Slice 06)
+
+Pour `luna` (Speech), `core` (Task, le PA) et `tool_brain` (UI), le descripteur ajoute, lus **chez Symphonia** par Core
+(`MaestroBrainsClient`, [architecture-graph.md](architecture-graph.md) § 8.2) à chaque lecture :
+
+| Élément | Contenu |
+| --- | --- |
+| `symphonia` | le rôle tel que servi (`state`, `agent_key`, `display_name`, `settings`, `subscriptions`, `last_activity`…) avec ses mots (`state_words`, `reason_words`, `fallback_words`), `editor_url` (« Ouvrir dans Symphonia » : `<origine>/agents/<clé>`, l'éditeur canonique), `status: ok`, ou `status: unavailable` + `code` + `reason` |
+| `fields.agent` | l'agent lié ; `choices` = les agents que Symphonia sert (`eligible_agents`), un agent désactivé montré `available: false` avec la raison ; un titulaire absent de la liste montré `unlisted`. Aucune règle d'éligibilité côté Maestro |
+| `fields.role_enabled` | Speech, UI : `on` / `off` (Task ne se coupe pas : pas de Maestro sans PA) |
+| réglages déclarés | Speech `rebrief_max_items` (0–12, défaut 12) ; UI `max_mutations_per_run` (1–24, défaut 8), `preferred_forms` (≤ 4 formes) — la forme du contrôle seulement (`ROLE_SETTING_INPUTS`), Symphonia revalide |
+| `state` | l'état du nœud tel que le graphe le montre (`overlay_brains`), les liaisons du résumé aussi |
+| `mission` | `ASSISTANT_BRAIN_MISSIONS` du rôle |
+
+Speech n'expose rien de Luna (ni modèle d'analyse, ni instructions `front_brain.analysis.addition`) : son modèle, ses
+instructions et ses outils sont ceux de l'agent de Symphonia. Core garde ses champs locaux (CLI et modèle verrouillés
+en mode assistant, instructions, délégation) ; `tool_brain` garde le mode du Tool Brain local historique.
+
+**Écriture.** `PATCH /api/brains/{id}/config` `{"base_revision", "symphonia": {"agent_id"?, "enabled"?, "settings"?}}`
+— seul, un seul propriétaire — devient `PUT /api/maestro/brains/<role>` ; `settings` est fusionné avec ceux servis (une
+clé à `null` revient au défaut), Symphonia remplaçant le document entier. Le rôle entre dans la `revision` du
+descripteur : un changement fait ailleurs (page de Symphonia, autre fenêtre) donne `409 brain_config_revision_stale`.
+Task : `agent_id` change le PA par le service de la page Home de Symphonia (ses refus `previous_agent_in_use`… passent
+tels quels). Refus : le code et le statut de Symphonia, avec sa raison ; `brain_config_symphonia_unavailable` (503)
+quand le rôle n'a pas pu être lu ; `brain_config_field_unsupported` pour `enabled` sur Task ou un cerveau qui n'est pas
+un rôle. `applies: live` : Symphonia applique tout de suite (réveils réconciliés côté Symphonia). Réponse : le
+descripteur relu ; `warning` quand Symphonia a enregistré le rôle sans pouvoir créer ses abonnements
+(`brain_subscriptions_failed`, l'état le dit aussi : `subscriptions_unmaterialized`).
+
+**Fenêtre** (`control_center_brain_config_panel.js`) : section « Rôle Symphonia » en tête, après la mission — l'agent
+lié et pourquoi il tourne ou non, « Ouvrir dans Symphonia », la liste cherchable des agents servis, « Rôle actif », les
+réglages ; une seule étape du brouillon, un seul PATCH, refus affiché avec son code et brouillon gardé. Rôle illisible :
+avis rouge avec la raison et « Relire », champs verrouillés.
+
+Fixtures : `tests/fixtures/brain_config_{speech,ui}_assistant.json` (produites par le service,
+`JARVIS_WRITE_BRAIN_CONFIG_FIXTURES=1 pytest tests/unit/test_maestro_brain_graph.py`) ;
+`architecture_snapshot_assistant.json` (`JARVIS_WRITE_ARCHITECTURE_FIXTURES=1`). Tests :
+`tests/unit/test_maestro_brain_graph.py`, `tests/unit/test_maestro_brain_graph_js.py`.

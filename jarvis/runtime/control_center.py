@@ -1815,6 +1815,7 @@ class ControlCenter:
             # aiohttp (pas d'exécuteur) sur des services uniques (`_install_architecture_services`).
             *self.architecture_routes.routes(),
             *self.brain_config_routes.routes(),
+            *self.maestro_brains_routes.routes(),
             *self.role_routing_routes.routes(),
             web.get("/api/background", self.background_events),
             web.post("/api/background/ack", self.background_ack),
@@ -1852,17 +1853,36 @@ class ControlCenter:
         from jarvis.runtime.subagent_role_routing import RoleRoutingStore
         from jarvis.runtime.subagent_role_routing_http import SubagentRoleRoutingApi
 
+        from jarvis.runtime.maestro_brains_http import MaestroBrainsClient, MaestroBrainsRoutes
+
         self.architecture_graph = ArchitectureGraphService(runtime_root, journal=self.journal)
+        # Mode assistant (maestro-brains-v1 Slice 06, docs/architecture-graph.md § 8) : les rôles de Symphonia, lus et
+        # écrits par Core sur la connexion de boucle locale du relais `assistant` (même transport, jeton relu sur 401).
+        self.maestro_brains = MaestroBrainsClient(self.assistant, getattr(self.assistant_status, "transport", None),
+                                                  journal=self.journal)
+        self.maestro_brains_routes = MaestroBrainsRoutes(self.maestro_brains,
+                                                         connection_ids=self._architecture_connection_ids)
         self.architecture_routes = ArchitectureGraphRoutes(
-            self.architecture_graph, ArchitectureLayoutStore(runtime_root, journal=self.journal), journal=self.journal)
+            self.architecture_graph, ArchitectureLayoutStore(runtime_root, journal=self.journal), journal=self.journal,
+            brains=self.maestro_brains)
         self.brain_config = BrainConfigService(
             self.architecture_graph, catalog=self._catalog_view_dict, journal=self.journal,
             after_settings_write=self._after_brain_settings_write,
-            main_brain_lock=assistant_containment.lock_reason(self.assistant) if self.assistant.is_symphonia else None)
+            main_brain_lock=assistant_containment.lock_reason(self.assistant) if self.assistant.is_symphonia else None,
+            brains=self.maestro_brains)
         self.brain_config_routes = BrainConfigRoutes(self.brain_config, journal=self.journal)
         self.role_routing_routes = SubagentRoleRoutingApi(
             RoleRoutingStore(runtime_root), settings=self._settings, candidates=self._role_routing_candidates,
             journal=self.journal)
+
+    def _architecture_connection_ids(self) -> set[str]:
+        """Liaisons du graphe courant, pour nommer ce qu'une étape d'activité a traversé (`targets`)."""
+        try:
+            return {conn.id for conn in self.architecture_graph.snapshot().connections}
+        except Exception as exc:  # noqa: BLE001 - capture: a pulse without its link is still a pulse on its node
+            self.journal.emit("ui.maestro_brains.graph_unreadable", "Graphe illisible : pulsations sans liaison",
+                              level="warning", data={"exception_type": type(exc).__name__})
+            return set()
 
     def _after_brain_settings_write(self, _written: dict[str, Any]) -> None:
         """Crochet de la fenêtre du cerveau Core (CLI, modèle) : même effet qu'un `POST /api/settings` qui change ces

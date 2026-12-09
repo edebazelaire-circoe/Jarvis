@@ -1,0 +1,215 @@
+{
+  "schema_version": 1,
+  "brain_id": "luna",
+  "revision": "c-ade2697f1e61bffa",
+  "label": "Speech Brain",
+  "brain_type": "speech_brain",
+  "process": "symphonia",
+  "system": false,
+  "state": {
+    "state": "active",
+    "reason": "Lié à Speech Brain dans Symphonia."
+  },
+  "voice_architecture": {
+    "id": "duplex",
+    "label": "Duplex",
+    "settings_target": "architecture_compat",
+    "source": "settings"
+  },
+  "fields": {
+    "activation": {
+      "value": "role",
+      "editable": false,
+      "reason": "Speech s'allume ou se coupe par « Rôle actif » (Symphonia).",
+      "applies": null,
+      "owner": null
+    },
+    "agent": {
+      "value": "speech_brain",
+      "editable": true,
+      "reason": "Agent de Symphonia qui tient ce rôle. Son modèle, ses instructions et ses outils se règlent dans Symphonia.",
+      "applies": "live",
+      "owner": "symphonia:maestro_speech",
+      "kind": "agent",
+      "choices": [
+        {
+          "value": "alfred_2",
+          "label": "Alfred",
+          "available": true,
+          "reason": ""
+        },
+        {
+          "value": "speech_brain",
+          "label": "Speech Brain",
+          "available": true,
+          "reason": ""
+        },
+        {
+          "value": "ui_brain",
+          "label": "UI Brain",
+          "available": true,
+          "reason": ""
+        },
+        {
+          "value": "old_helper",
+          "label": "Old helper",
+          "available": false,
+          "reason": "Désactivé dans Symphonia : activez-le avant de le lier."
+        }
+      ],
+      "editor_url": "http://127.0.0.1:4806/agents/speech_brain",
+      "display_name": "Speech Brain"
+    },
+    "role_enabled": {
+      "value": "on",
+      "editable": true,
+      "reason": "Coupé, le rôle garde son agent. À la place : les annonces du PA sont dites telles quelles, sans tri par Speech.",
+      "applies": "live",
+      "owner": "symphonia:maestro_speech",
+      "choices": [
+        {
+          "value": "on",
+          "label": "Actif"
+        },
+        {
+          "value": "off",
+          "label": "Coupé"
+        }
+      ]
+    },
+    "rebrief_max_items": {
+      "value": 12,
+      "editable": true,
+      "reason": "Combien d’éléments encore utiles Speech redonne à une nouvelle session vocale (0 : aucun).",
+      "applies": "live",
+      "owner": "symphonia:maestro_speech",
+      "setting": true,
+      "stored": false,
+      "label": "Rappels à la reprise d’une session",
+      "kind": "integer",
+      "min": 0,
+      "max": 12,
+      "default": 12,
+      "help": "Combien d’éléments encore utiles Speech redonne à une nouvelle session vocale (0 : aucun)."
+    },
+    "mission": {
+      "value": "Speech Brain : agent de Symphonia qui décide de ce que la voix doit savoir et de ce qui mérite d'être dit (rappels, questions ouvertes, résultats importants). Il briefe la voix sans écrire ses phrases.",
+      "editable": false,
+      "reason": "Rôle de Symphonia : son agent porte ses instructions, son modèle et ses outils (« Ouvrir dans Symphonia »).",
+      "applies": null,
+      "owner": "code:brain_config.ASSISTANT_BRAIN_MISSIONS"
+    },
+    "delegation": {
+      "value": "not_applicable",
+      "editable": false,
+      "reason": "Speech ne lance pas de sous-agents : il trie et briefe ; le travail reste au Task Brain.",
+      "applies": null,
+      "owner": null
+    }
+  },
+  "out_of_scope": {
+    "personality": "Ton, politesse, longueur et humour : page Personnalisation, pas la fenêtre du cerveau.",
+    "subagent_models": "Le modèle de chaque rôle de sous-agent se règle dans l'onglet Sous-agents.",
+    "cli_technical": "Commande, chemin et autorisations du CLI : Avancé › CLI."
+  },
+  "connections": {
+    "graph_revision": "t-071b266059ec7b6b",
+    "edit_on": "graph",
+    "incoming": [
+      {
+        "id": "core.reports->luna.reports",
+        "channel": "event",
+        "purpose": "Comptes rendus de tâche du PA vers Speech (assistant.task.reported.v1)",
+        "enabled": true,
+        "mutability": "governed",
+        "locked_reason": "",
+        "applies": null,
+        "pending": null,
+        "governed_by": {
+          "kind": "brain_config",
+          "node": "luna",
+          "field": "role_enabled"
+        },
+        "peer": "core"
+      }
+    ],
+    "outgoing": [
+      {
+        "id": "luna.briefing->voice.briefing",
+        "channel": "event",
+        "purpose": "Briefings de Speech pour la voix (silent_context, speak) par le long-poll",
+        "enabled": false,
+        "mutability": "governed",
+        "locked_reason": "",
+        "applies": null,
+        "pending": null,
+        "governed_by": {
+          "kind": "brain_config",
+          "node": "luna",
+          "field": "role_enabled"
+        },
+        "peer": "voice"
+      }
+    ]
+  },
+  "catalog": {
+    "status": "unavailable",
+    "reason": "Catalogue des modèles non branché : disponibilité non mesurée."
+  },
+  "store": {
+    "status": "ok",
+    "code": "",
+    "reason": ""
+  },
+  "symphonia": {
+    "role": "speech",
+    "origin": "http://127.0.0.1:4806",
+    "switchable": true,
+    "status": "ok",
+    "role_key": "maestro_speech",
+    "maestro_brain_id": "luna",
+    "agent_key": "speech_brain",
+    "agent_identity": "",
+    "display_name": "Speech Brain",
+    "enabled": true,
+    "state": "bound",
+    "degraded_reason": null,
+    "fallback": "none",
+    "source": "assignment",
+    "subscriptions": [
+      {
+        "descriptor_key": "google_calendar.event.updated.v1",
+        "filters": {},
+        "status": "active",
+        "managed": true,
+        "subscription_id": "brain-speech-0123456789abcdef01234567"
+      },
+      {
+        "descriptor_key": "delegated_mission.reported.v1",
+        "filters": {},
+        "status": "active",
+        "managed": true,
+        "subscription_id": "brain-speech-89abcdef0123456789abcdef"
+      }
+    ],
+    "settings": {
+      "briefing_language": "fr"
+    },
+    "state_words": "lié",
+    "reason_words": "Lié à Speech Brain dans Symphonia.",
+    "fallback_words": "",
+    "last_activity": {
+      "activity_id": "bact_00000000000000000000000000000001",
+      "event": "maestro_brain.completed",
+      "role": "speech",
+      "phase": "completed",
+      "at": "2026-12-08T09:30:00Z",
+      "agent_key": "speech_brain",
+      "run_id": "run_speech_1",
+      "trigger": "event",
+      "outcome": "published_silent_context",
+      "duration_ms": 1840
+    },
+    "editor_url": "http://127.0.0.1:4806/agents/speech_brain"
+  }
+}

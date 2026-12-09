@@ -28,9 +28,17 @@ haute un briefing silencieux. Les annonces `delegated_mission_report` sont incha
 
 ## Ce qui n'est pas encore branché
 
-Hors UI Brain (ci-dessous), rien n'appelle encore ces types : le pont vers Live (quiet context / parole), l'envoi des observations, l'extension du
-graphe et de `brain_config` viennent avec les Slices 03, 02 et 06, après la fusion de la Slice 02 de la tâche Duplex
-(décision H1 : les fichiers de la voix ne sont pas touchés avant).
+Le pont vers Live (quiet context / parole) et l'envoi des observations viennent avec la Slice 03. Le graphe et la
+fenêtre du cerveau (Slice 06) sont construits : section suivante.
+
+## Graphe d'architecture (Slice 06) — [construit]
+
+Les quatre rôles sont les cerveaux du graphe en mode assistant : Speech sur `luna` (même identifiant, aucune migration),
+Task sur `core`, UI sur `tool_brain`. La personne y lie un agent de Symphonia, coupe ou rallume Speech et UI, règle les
+réglages déclarés du rôle et ouvre l'agent dans Symphonia ; le graphe montre l'état de chaque rôle et pulse au fil
+d'activité de Symphonia. Contrat : [architecture-graph.md](architecture-graph.md) § 8 (projection, chemin Core,
+pulsations, `luna`), [brain-config.md](brain-config.md) § 7 (fenêtre, écriture). Domaine :
+`jarvis/domain/maestro_brain_graph.py`.
 
 ## UI Brain (Slice 05) — [construit]
 

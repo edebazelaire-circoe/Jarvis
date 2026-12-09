@@ -42,6 +42,8 @@ from jarvis.domain.architecture_graph import (
     port_incompatibility, topology_revision, validate_snapshot,
 )
 from jarvis.domain.brain_config import DEFAULT_DELEGATION, DelegationTendency
+from jarvis.domain.maestro_brain_graph import ROLE_LABELS, SPEECH_BRIDGE_MISSING
+from jarvis.domain.symphonia_assistant import resolve_assistant_mode
 from jarvis.domain.errors import ConfigurationError
 from jarvis.domain.voice_architecture import DuplexVoiceConfig, FrontBrainVoiceConfig, VoiceConfigError
 from jarvis.runtime.back_brain_delegation import (
@@ -271,8 +273,16 @@ IN, OUT = PortDirection.IN, PortDirection.OUT
 def project_architecture(settings: Mapping[str, Any], *, environ: Mapping[str, str] | None = None,
                          observations: RuntimeObservations,
                          delegation: DelegationTendency = DEFAULT_DELEGATION,
-                         launched_delegation: DelegationTendency | None = None) -> ArchitectureSnapshot:
+                         launched_delegation: DelegationTendency | None = None,
+                         assistant: bool | None = None) -> ArchitectureSnapshot:
     """Snapshot de l'architecture **effective** : seulement les nœuds réels de l'architecture vocale courante.
+
+    `assistant` : mode assistant Symphonia (`None` = lu par le résolveur unique dans `environ`). Les cerveaux y sont
+    ceux de Symphonia (tâche maestro-brains-v1, Slice 06, § 8 de docs/architecture-graph.md) : Speech prend la place de
+    `luna`, Task est `core` (le PA), UI est `tool_brain`, et les liaisons que ces rôles portent sont projetées
+    **gouvernées** par la fenêtre du cerveau ; leur état vivant (`enabled`) et celui des nœuds sont posés par la lecture
+    des rôles de Symphonia (`maestro_brain_graph.overlay_brains`), jamais supposés ici (coupées tant qu'elle manque).
+    Le mode local est inchangé.
 
     `delegation` : tendance du cerveau Core (`brain-config.json`, Slice 02), qui gouverne la liaison vers les
     sous-agents. Le service la lit ; le défaut `standard` est le comportement d'avant ce réglage.
@@ -281,6 +291,8 @@ def project_architecture(settings: Mapping[str, Any], *, environ: Mapping[str, s
     """
 
     env = os.environ if environ is None else environ
+    if assistant is None:
+        assistant = resolve_assistant_mode(environ=env).is_symphonia
     voice = _voice_view(settings, env)
     arch = voice.architecture
     voice_up = observations.voice is not None
@@ -307,6 +319,8 @@ def project_architecture(settings: Mapping[str, Any], *, environ: Mapping[str, s
         voice_ports.append(("delegate", OUT, delegate_channel, delegate_family))
     if arch == "front_brain":
         voice_ports += [("transcripts", OUT, Channel.EVENT, "transcript"), ("hints", IN, Channel.EVENT, "voice_hint")]
+    if assistant:
+        voice_ports.append(("briefing", IN, Channel.EVENT, "speech_briefing"))
     surface_label = {"live": "GPT-Live", "realtime": "OpenAI Realtime", "gemini_live": "Gemini Live"}.get(voice.surface, "")
     nodes: list[Node] = [
         Node("mic", NodeKind.ENDPOINT, "Micro", endpoint_state, _ports(("audio_out", OUT, Channel.AUDIO, "audio")),
@@ -316,8 +330,15 @@ def project_architecture(settings: Mapping[str, Any], *, environ: Mapping[str, s
              Activation(False, "La surface vocale porte l'audio."), voice_reason,
              brain_type="voice_surface", process="voice", configurable=True,
              details={"surface": voice.surface, "surface_label": surface_label, "model": voice.model,
-                      "stack": voice.stack}),
+                      "stack": voice.stack, **({"brain_role": "voice"} if assistant else {})}),
     ]
+    if assistant:
+        nodes.append(Node(
+            "luna", NodeKind.BRAIN, ROLE_LABELS["speech"], NodeState.INACTIVE,
+            _ports(("reports", IN, Channel.EVENT, "task_report"), ("briefing", OUT, Channel.EVENT, "speech_briefing")),
+            Activation(False, "Rôle de Symphonia : agent et activation dans la fenêtre du cerveau."),
+            "État lu dans Symphonia.", brain_type="speech_brain", process="symphonia", system=False, configurable=True,
+            details={"brain_role": "speech"}))
     if arch == "front_brain":
         config = voice.composition.selection.config if voice.composition else None
         nodes.append(Node(
@@ -328,14 +349,17 @@ def project_architecture(settings: Mapping[str, Any], *, environ: Mapping[str, s
             details={"analysis_model": config.analysis_model.model_id if isinstance(config, FrontBrainVoiceConfig) else "",
                      "speculative_deltas": bool(getattr(config, "speculative_deltas", False))}))
     core_state = NodeState.ACTIVE if observations.core_running else NodeState.UNAVAILABLE
+    core_ports = [("request", IN, Channel.REQUEST, "brain_request"), ("job", IN, Channel.TOOL_CALL, "brain_job"),
+                  ("speech", OUT, Channel.SPEECH, "speech"), ("events", OUT, Channel.EVENT, "tool_brain_wake"),
+                  ("agents", OUT, Channel.TOOL_CALL, "subagent_spawn")]
+    if assistant:
+        core_ports += [("reports", OUT, Channel.EVENT, "task_report"), ("ui_requests", OUT, Channel.EVENT, "ui_request")]
     nodes.append(Node(
-        "core", NodeKind.BRAIN, "Core Brain", core_state,
-        _ports(("request", IN, Channel.REQUEST, "brain_request"), ("job", IN, Channel.TOOL_CALL, "brain_job"),
-               ("speech", OUT, Channel.SPEECH, "speech"), ("events", OUT, Channel.EVENT, "tool_brain_wake"),
-               ("agents", OUT, Channel.TOOL_CALL, "subagent_spawn")),
+        "core", NodeKind.BRAIN, ROLE_LABELS["task"] if assistant else "Core Brain", core_state,
+        _ports(*core_ports),
         Activation(False, "Core porte la conversation, le travail et la mémoire."),
         "" if observations.core_running else "Core n'est pas démarré (jeton de session absent).",
-        brain_type="core", process="core", configurable=True))
+        brain_type="core", process="core", configurable=True, details={"brain_role": "task"} if assistant else {}))
 
     tool_mode, tool_source = resolve_mode(settings, env)
     live_mode = _live_tool_brain_mode(observations.tool_brain, observations.core_running)
@@ -351,13 +375,16 @@ def project_architecture(settings: Mapping[str, Any], *, environ: Mapping[str, s
     env_raw = str(env.get(TOOL_BRAIN_MODE_ENV, "") or "").strip()
     env_locked_reason = (f"Imposé par l'environnement ({TOOL_BRAIN_MODE_ENV}={env_raw}) ; retirez la variable "
                          "pour le régler ici.") if tool_source == "env" else ""
+    tool_ports = [("wake", IN, Channel.EVENT, "tool_brain_wake")]
+    if assistant:
+        tool_ports.append(("requests", IN, Channel.EVENT, "ui_request"))
     nodes.append(Node(
-        "tool_brain", NodeKind.BRAIN, "Tool Brain", tool_state, _ports(("wake", IN, Channel.EVENT, "tool_brain_wake")),
+        "tool_brain", NodeKind.BRAIN, ROLE_LABELS["ui"] if assistant else "Tool Brain", tool_state, _ports(*tool_ports),
         Activation(tool_source != "env", env_locked_reason or "Mode lu au démarrage de Core."), tool_reason,
         brain_type="tool_brain", process="core", system=False, configurable=True,
         details={"mode": shown_mode, "persisted_mode": tool_mode.value, "mode_source": tool_source,
                  "modes": ["off", "shadow", "active"], "ownership": observations.tool_brain.ownership,
-                 "ownership_reason": observations.tool_brain.reason}))
+                 "ownership_reason": observations.tool_brain.reason, **({"brain_role": "ui"} if assistant else {})}))
     nodes.append(Node(
         "subagents", NodeKind.POOL, "Sous-agents", NodeState.ACTIVE,
         _ports(("spawn", IN, Channel.TOOL_CALL, "subagent_spawn")),
@@ -382,7 +409,16 @@ def project_architecture(settings: Mapping[str, Any], *, environ: Mapping[str, s
                    "fixed:voice.playback", Applies.VOICE_RESTART,
                    locked_reason="La surface vocale dit les réponses ; il n'y a pas de synthèse séparée."),
     ]
-    if arch == "duplex":
+    if arch == "duplex" and assistant:
+        # Composition contenue du mode assistant (docs/symphonia-assistant-mode.md § 3) : Duplex délègue toujours au PA,
+        # quel que soit le réglage enregistré (jamais relu, jamais réécrit) ; la liaison n'est donc pas un interrupteur.
+        connections.append(Connection(
+            ref("voice", "delegate"), ref("core", "request"), Channel.REQUEST,
+            "Tours cerveau : la voix confie au PA tout ce qui n'est pas un réflexe", True, Mutability.REQUIRED_LOCKED,
+            "fixed:assistant_containment.duplex", Applies.VOICE_RESTART,
+            locked_reason="Mode assistant Symphonia : le PA est le seul cerveau de fond, la voix lui confie toujours "
+                          "les demandes (composition contenue)."))
+    elif arch == "duplex":
         enabled, pending = _voice_link_state(settings, env, BINDING_BRAIN_ORCHESTRATION, observations.voice)
         connections.append(Connection(
             ref("voice", "delegate"), ref("core", "request"), Channel.REQUEST,
@@ -447,12 +483,40 @@ def project_architecture(settings: Mapping[str, Any], *, environ: Mapping[str, s
         BINDING_SUBAGENTS, None, governed_by=GovernedBy("brain_config", "core", "delegation"), pending=agents_pending,
         impact_when_disabled="Gouvernée par la tendance de délégation du cerveau Core (fenêtre du cerveau)."))
 
+    if assistant:
+        connections += _assistant_links()
+
+    inputs = _revision_inputs(settings, env, delegation)
+    if assistant:
+        inputs["assistant"] = True  # seulement en mode assistant : la révision du mode local ne change pas
     snapshot = ArchitectureSnapshot(
-        topology_revision(_revision_inputs(settings, env, delegation)),
+        topology_revision(inputs),
         VoiceArchitectureRef(arch, ARCHITECTURE_LABELS.get(arch, arch), source=voice.source),
         tuple(nodes), tuple(connections))
     validate_snapshot(snapshot)
     return snapshot
+
+
+def _assistant_links() -> list[Connection]:
+    """Les liaisons des rôles de Symphonia (Slice 06) : gouvernées par l'activation du rôle (fenêtre du cerveau),
+    coupées ici ; `overlay_brains` les allume d'après la lecture des rôles (jamais supposé)."""
+
+    def governed(source: PortRef, target: PortRef, node: str, binding: str, purpose: str, impact: str) -> Connection:
+        return Connection(source, target, Channel.EVENT, purpose, False, Mutability.GOVERNED, binding, None,
+                          governed_by=GovernedBy("brain_config", node, "role_enabled"), impact_when_disabled=impact)
+
+    links = [
+        governed(PortRef("core", "reports"), PortRef("luna", "reports"), "luna", "symphonia:maestro_speech",
+                 "Comptes rendus de tâche du PA vers Speech (assistant.task.reported.v1)",
+                 "Speech ne tourne pas : le PA dit lui-même ses comptes rendus (annonces telles quelles)."),
+        governed(PortRef("luna", "briefing"), PortRef("voice", "briefing"), "luna", "symphonia:maestro_speech",
+                 "Briefings de Speech pour la voix (silent_context, speak) par le long-poll",
+                 "Speech ne tourne pas, ou " + SPEECH_BRIDGE_MISSING[0].lower() + SPEECH_BRIDGE_MISSING[1:]),
+        governed(PortRef("core", "ui_requests"), PortRef("tool_brain", "requests"), "tool_brain", "symphonia:maestro_ui",
+                 "Demandes d'affichage du PA vers l'UI Brain (maestro.ui.requested.v1)",
+                 "L'UI Brain ne tourne pas : personne ne décide de l'écran à la place de Maestro."),
+    ]
+    return links
 
 
 def _subagents_link_state(persisted: DelegationTendency,
