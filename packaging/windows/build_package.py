@@ -808,11 +808,15 @@ def package_digest(manifest: dict) -> str:
 
 
 def probe_env(out: Path) -> dict[str, str]:
-    """Environnement d'un poste sans outils de développement : PATH = Windows seulement, aucune variable Python/Node."""
+    """Environnement d'un poste sans outils de développement : PATH = Windows seulement, aucune variable Python/Node.
+
+    Il décrit toujours un poste Windows (la sonde lance le `python.exe` du paquet) : chemins et séparateur sont ceux de
+    Windows (`PureWindowsPath`, `;`), quel que soit l'OS qui l'assemble."""
 
     env = {key: os.environ[key] for key in PROBE_ENV_KEYS if key in os.environ}
     root = os.environ.get("SYSTEMROOT", r"C:\Windows")
-    env["PATH"] = os.pathsep.join([str(Path(root) / "System32"), root, str(Path(root) / "System32" / "Wbem")])
+    system = PureWindowsPath(root) / "System32"
+    env["PATH"] = ";".join([str(system), root, str(system / "Wbem")])
     return env
 
 
