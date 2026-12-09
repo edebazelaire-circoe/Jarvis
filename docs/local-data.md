@@ -391,8 +391,8 @@ dossier et appartient aux agents. Adaptateur :
 - mêmes défenses que `sessions/` sur la racine (`board_memory_unsafe`), et à
   **chaque** opération chaque composant sous `memory/` est inspecté : un lien,
   une jonction ou un point d'analyse n'est jamais suivi
-  (`memory_path_escape`) ; une suppression récursive retire le lien lui-même,
-  jamais sa cible ;
+  (`memory_path_escape`) ; une suppression, directe ou récursive, retire le
+  lien lui-même, jamais sa cible ;
 - course avec un autre processus : avant **et** après chaque acte (écriture,
   création de dossier, déplacement, suppression), l'identité (`lstat`) de
   chaque dossier de `boards/<id>/memory/...` et de l'entrée visée est
