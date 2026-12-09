@@ -271,6 +271,7 @@ def test_a_deferred_removal_that_cannot_finish_keeps_the_key_and_the_next_instal
     assert sorted(p.name for p in t.target.parent.iterdir()) == ["Jarvis"]
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows refuses to delete a file that is open")
 def test_a_direct_uninstall_blocked_by_a_locked_file_keeps_the_key_and_can_be_run_again(tmp_path, monkeypatch):
     monkeypatch.setattr(S, "RETRY_DELAYS_S", (0.0,))
     t = targets(tmp_path)
@@ -333,6 +334,7 @@ def test_a_state_file_never_turns_a_foreign_folder_into_a_leftover(tmp_path):
     assert S.folder_kind(other.target) == "foreign"  # état d'une AUTRE cible : aucune preuve
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows refuses to delete a file that is open")
 def test_a_rollback_blocked_by_a_locked_file_says_so_and_the_next_install_repairs(tmp_path, monkeypatch):
     """Sonde P3 de la QA : la copie ratée ne pouvait pas être effacée (fichier verrouillé) ; `os.replace` levait
     `PermissionError`, l'ancienne version restait sous `Jarvis.previous-*` et l'amorce disait « rien n'a été effacé »."""
@@ -603,7 +605,11 @@ def test_the_owner_of_a_work_folder_is_a_live_process_older_than_the_folder(tmp_
     assert S.setup_owner_alive(os.getpid(), created), "this test process existed before the folder"
     younger = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
     try:
-        assert not S.setup_owner_alive(younger.pid, created - 5), "a PID reused after the folder was made is not its owner"
+        if os.name == "nt":  # the creation time of a process is read only on Windows (`GetProcessTimes`)
+            assert not S.setup_owner_alive(younger.pid, created - 5), \
+                "a PID reused after the folder was made is not its owner"
+        else:  # POSIX: an opaque `ps` start stamp is not compared with a folder time; a live PID is kept, by prudence
+            assert S.probe_process(younger.pid) == S.PROCESS_UNREADABLE and S.setup_owner_alive(younger.pid, created - 5)
     finally:
         younger.kill()
         younger.wait(timeout=30)
