@@ -118,9 +118,11 @@ def test_ffmpeg_only_when_the_manifest_ships_it(tmp_path):
 def test_child_path_puts_the_private_node_first_once(tmp_path):
     layout = make_package(tmp_path / "Jarvis")
     head = str(layout.node_dir)
-    value = PR.child_path(os.pathsep.join([r"C:\Windows", head, r"C:\Program Files\nodejs"]), layout=layout)
+    # Entrées de ce système : un `C:\...` écrit en dur serait coupé en deux par le `:` de `os.pathsep` sous POSIX.
+    system, other_node = str(tmp_path / "Windows"), str(tmp_path / "Program Files" / "nodejs")
+    value = PR.child_path(os.pathsep.join([system, head, other_node]), layout=layout)
     parts = value.split(os.pathsep)
-    assert parts[0] == head and parts.count(head) == 1 and r"C:\Program Files\nodejs" in parts
+    assert parts == [head, system, other_node]
 
 
 # -- branchement dans les adaptateurs ------------------------------------------------------------------------------
