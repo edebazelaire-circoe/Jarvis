@@ -1590,8 +1590,9 @@ g.pulse .arch-edge{stroke-dasharray:9 5;stroke-width:3.6;opacity:1;animation:arc
   background:radial-gradient(circle at 50% 35%,color-mix(in srgb,var(--arch-accent) 26%,rgba(3,8,12,.7)),rgba(3,8,12,.9));
   box-shadow:0 0 16px -4px var(--arch-accent),inset 0 0 10px color-mix(in srgb,var(--arch-accent) 25%,transparent)}
 .arch-node-text{display:grid;min-width:0;flex:1}
-.arch-node-name{font-weight:600;font-size:15px;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.arch-node-sub{font-size:11.5px;color:var(--arch-ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* Nom et sous-titre se replient (jamais tronqués) : « Task Brain · PA », « Cerveau · symphonia » tiennent en deux lignes. */
+.arch-node-name{font-weight:600;font-size:15px;line-height:1.2;overflow-wrap:anywhere}
+.arch-node-sub{font-size:11.5px;line-height:1.3;color:var(--arch-ink-2);overflow-wrap:anywhere}
 .arch-more{display:grid;place-items:center;width:30px;height:30px;flex:none;border-radius:var(--set-r-sm);border:1px solid var(--arch-hair);background:rgba(3,8,12,.5);color:var(--arch-ink-2);cursor:pointer}
 .arch-more:hover,.arch-more[aria-expanded="true"]{color:var(--arch-ink);border-color:var(--arch-accent)}
 .arch-node-meta{display:flex;flex-wrap:wrap;gap:6px;align-items:center}

@@ -454,7 +454,7 @@
         return `<div class="bcp-body">${noticeHtml({tone:'bad',title:'Configuration illisible',text:e.reason||'La configuration de ce cerveau n’a pas pu être lue.',code:e.code,status:e.status},'role="alert"')}
           <div class="bcp-actions"><button type="button" class="set-btn set-btn-sm bcp-btn" data-bcp-act="reload" data-bcp-key="reload">Relire</button></div></div>`}
       const version=st.config&&st.config.schema_version!==1?noticeHtml({tone:'warn',text:`Version de contrat inattendue (${st.config.schema_version}) : l’affichage peut être incomplet.`}):'';
-      return `<div class="bcp-body">${errorHtml()}${version}${missionHtml()}${symphoniaHtml()}${modelHtml()}${delegationHtml()}${instructionsHtml()}${activationHtml()}${connectionsHtml()}${elsewhereHtml()}</div>`;
+      return `<div class="bcp-body">${errorHtml()}${version}${st.config&&st.config.symphonia?symphoniaHtml()+missionHtml():missionHtml()}${modelHtml()}${delegationHtml()}${instructionsHtml()}${activationHtml()}${connectionsHtml()}${elsewhereHtml()}</div>`;
     }
     function html(){
       const accent=accentFor(st.config||{brain_type:st.brainId},opts.accent);
