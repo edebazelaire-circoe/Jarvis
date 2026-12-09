@@ -280,9 +280,10 @@ def test_an_unsafe_tool_use_id_never_becomes_a_path(tmp_path):
 def test_the_ledger_writes_atomically_scans_once_and_prunes(tmp_path):
     from tests.fakes.mission_history import fact
     first = agent_declarations.write_fact(tmp_path, fact("toolu_1"), now_ms=1_000_000_000_000)
-    agent_declarations.write_fact(tmp_path, fact("toolu_2"), now_ms=1_000_000_700_000)
-    assert [p.name for p in agent_declarations.ledger_dir(tmp_path).iterdir()] == sorted(
-        p.name for p in agent_declarations.ledger_dir(tmp_path).iterdir())
+    second = agent_declarations.write_fact(tmp_path, fact("toolu_2"), now_ms=1_000_000_700_000)
+    # Les noms se trient dans l'ordre des écritures, et rien d'autre (aucun `.tmp`) ; l'ordre de `iterdir` est celui du
+    # système de fichiers (trié sous NTFS, quelconque sous ext4) : il n'est pas une propriété du registre.
+    assert sorted(p.name for p in agent_declarations.ledger_dir(tmp_path).iterdir()) == [first.name, second.name]
     scanned = agent_declarations.scan(tmp_path)
     assert [item.fact.tool_use_id for item in scanned.facts] == ["toolu_1", "toolu_2"]
     assert agent_declarations.scan(tmp_path, seen={first.name}).facts[0].fact.tool_use_id == "toolu_2"
