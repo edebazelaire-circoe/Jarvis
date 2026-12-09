@@ -95,7 +95,10 @@ Placement rules that hold in both themes (measured by
   and the uncertain close adds « CONSIDÉRER COMME FERMÉE » beside it. Under it,
   while, and only while, Core lists an open capture, the recording indicators
   `#recIndicators` (chips wrapping downwards, right-aligned, never wider than
-  the space right of the launcher); while the chip shows they move down one row
+  the space right of the launcher; the container lets the pointer through,
+  `pointer-events:none`, and only the chips and the note take it, so the empty
+  left part of a wrapped row never blocks the screenshot preview or anything
+  else below it); while the chip shows they move down one row
   (`--shell-gutter` + `--shell-control` + 6 px). Both sit at
   `right: --shell-gutter + max(--shell-rails-open-w, --shell-panel-open-w)`:
   they step left of the open bands and of an open side panel instead of
