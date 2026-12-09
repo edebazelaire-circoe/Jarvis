@@ -478,14 +478,18 @@ async def test_inactive_board_completion_and_failure_are_attributed_alerts_that_
     b_conv = await bench.turn("sur Recherche")
     spoken_before = len(bench.spoken())
 
-    bench.stub.flag("end-task-ok1")
-    bench.stub.flag("fail-task-ko1")
-
-    async def two_alerts() -> bool:
+    # Une réussite n'est signalée que si elle clôt la tâche entière (`whole_task`, docs/voice-lifecycle.md ›
+    # *Notifications: whole tasks only*) ; un échec l'est toujours. Lever les deux drapeaux ensemble laissait au
+    # premier fil de la doublure qui les voyait le soin de décider si `done` existerait : ok1 vu avant ko1 est une
+    # sous-tâche réussie pendant que ko1 tourne encore, donc pas de `done`. ko1 échoue d'abord, ok1 finit le travail.
+    async def seen(*wanted: str) -> bool:
         body = await bench.ok("GET", "/api/background", params={"limit": "50"})
-        return {e["category"] for e in alerts(bench, body)} >= {"done", "failed", "said"}
+        return {e["category"] for e in alerts(bench, body)} >= set(wanted)
 
-    await bench.until(two_alerts, what="done + failed + said alerts of A")
+    bench.stub.flag("fail-task-ko1")
+    await bench.until(lambda: seen("failed"), what="failed alert of A")
+    bench.stub.flag("end-task-ok1")
+    await bench.until(lambda: seen("done", "failed", "said"), what="done + failed + said alerts of A")
     await asyncio.sleep(0.5)
     assert bench.spoken()[spoken_before:] == [], "the inactive Board never speaks"
     assert not [r for r in bench.trace("core.brain.notice_relayed") if r["data"]["conversation_id"] == a_conv]
