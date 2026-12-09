@@ -86,7 +86,7 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:15px 
    animée, la durée, un carré d'arrêt ; l'état ne s'écrit qu'hors du régime normal (arrêt, clôture incertaine…) et
    le détail (usage, coût, veille auto) se lit au survol et au lecteur d'écran. Jamais plus large que l'espace à
    gauche du lanceur. */
-.live-banner{position:absolute;z-index:35;top:var(--shell-gutter);right:calc(var(--shell-gutter) + max(var(--shell-rails-open-w),var(--shell-panel-open-w)));max-width:calc(100vw - 2 * var(--shell-gutter) - var(--shell-launcher-w) - 12px);display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:6px;pointer-events:auto;font:12px/1.2 ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--text)}
+.live-banner{position:absolute;z-index:35;top:var(--shell-gutter);right:calc(var(--shell-gutter) + max(var(--shell-rails-open-w),var(--shell-panel-open-w)));max-width:calc(100vw - 2 * var(--shell-gutter) - var(--shell-launcher-w) - 12px - max(var(--shell-rails-open-w),var(--shell-panel-open-w)));display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:6px;pointer-events:auto;font:12px/1.2 ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--text)}
 .live-chip{--live-ink:var(--danger);display:inline-flex;align-items:center;gap:8px;height:var(--shell-control);padding:0 5px 0 10px;border:1px solid color-mix(in srgb,var(--live-ink) 55%,transparent);border-radius:var(--shell-radius);background:var(--shell-glass-strong);backdrop-filter:blur(12px);color:var(--live-ink)}
 .live-banner.uncertain .live-chip{--live-ink:var(--warn);border-style:dashed}
 /* Le logo : trois barres qui respirent tant que la session est ouverte. */
@@ -690,14 +690,16 @@ html:root .panel.chat-panel{top:0;bottom:0;right:0;left:auto;width:var(--shell-c
    capture d'écran prise ; côte à côte, à la ligne vers le bas ; la note d'un refus s'ouvre
    sous elles. Haut-gauche, à la gouttière : sous rien (le lanceur est à droite, les panneaux
    commencent à `--shell-panel-top`, la roue est centrée sur le bord gauche ; la puce GPT-Live,
-   affichée, les fait descendre d'une rangée), et leur largeur s'arrête avant le lanceur. Caché tant qu'il n'y a rien à dire :
+   affichée, les fait descendre d'une rangée), et leur largeur s'arrête avant le lanceur (haut-gauche, `.dock`) : la
+   largeur ôte aussi le rail ou le panneau ouvert qui les décale à droite, sinon une seconde puce les poussait sur le
+   lanceur (zoom 200 %, rail de présentation ouvert : maestro-duplex-live11-custom-voices, Slice 05). Caché tant qu'il n'y a rien à dire :
    aucun encombrement sans enregistrement. */
-#recIndicators{position:absolute;z-index:40;right:calc(var(--shell-gutter) + max(var(--shell-rails-open-w),var(--shell-panel-open-w)));top:var(--shell-gutter);max-width:calc(100vw - 2 * var(--shell-gutter) - var(--shell-launcher-w) - 12px);display:flex;flex-direction:column;align-items:flex-end;pointer-events:auto}
+#recIndicators{position:absolute;z-index:40;right:calc(var(--shell-gutter) + max(var(--shell-rails-open-w),var(--shell-panel-open-w)));top:var(--shell-gutter);max-width:calc(100vw - 2 * var(--shell-gutter) - var(--shell-launcher-w) - 12px - max(var(--shell-rails-open-w),var(--shell-panel-open-w)));display:flex;flex-direction:column;align-items:flex-end;pointer-events:auto}
 #recIndicators[hidden]{display:none}
 /* Petit écran : les deux bandes ne font plus toute la hauteur (elles recouvriraient le lanceur, la puce, le centre d'état) ; comme un panneau latéral, elles
    vont de `--shell-panel-top` à `--shell-panel-bottom`, et la puce, les enregistrements et le centre d'état n'ont plus à s'écarter d'elles. */
 @media(max-width:700px){html:root .panel.chat-panel{top:var(--shell-panel-top);bottom:var(--shell-panel-bottom)}
-  .live-banner,#recIndicators{right:var(--shell-gutter)}
+  .live-banner,#recIndicators{right:var(--shell-gutter);max-width:calc(100vw - 2 * var(--shell-gutter) - var(--shell-launcher-w) - 12px)}
   .status-centre{left:calc(var(--shell-gutter) + 64px);right:calc(var(--shell-gutter) + 64px)}}
 /* Aperçu de capture d'écran (orbital-ui Slice 05, `control_center_screenshot_preview.js`) : zone
    `left-low`, à droite de l'ancre de la roue et AU-DESSUS du contexte bas-gauche (carte Board et
