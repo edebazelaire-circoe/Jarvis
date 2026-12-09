@@ -1523,7 +1523,10 @@ the case that needed it.
   or writes scene state. Active browser fullscreen still refuses viewer opening.
 - **`fullscreenchange` is the truth.** `entered` exists only when the browser
   fires it; `exited` likewise (Escape included, with no application code).
-  On exit the page restores focus to the element that had it, removes its
+  On exit the page restores focus to the element that had it when fullscreen
+  was asked for (captured when the prompt is armed or the local entry is
+  requested, not when `fullscreenchange` arrives: Chrome may already have moved
+  the focus to `body` by then), removes its
   marker (`data-jv-fullscreen`) and its key listeners. The element is never
   moved in the DOM, so the previous layout returns by itself when the browser's
   `:fullscreen` styles end (the stylesheet the module adds only matches

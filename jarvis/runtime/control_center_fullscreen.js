@@ -135,7 +135,7 @@
     let active=null;       /* {el,objectId,keys,prevFocus,prevTab,keyHandler,blurHandler,displaySelection} */
     const navListeners=new Set();
     let lastDisplaySelection='not_requested';
-    let pendingLocal=null; /* entrée locale en cours : {objectId,keys}, lue par fullscreenchange */
+    let pendingLocal=null; /* entrée locale en cours : {objectId,keys,restoreFocus}, lue par fullscreenchange */
 
     function transition(event){
       const next=nextState(state,event);
@@ -424,7 +424,10 @@
       pendingLocal=null;
       if(active){unbindKeys(active);active.el.removeAttribute('data-jv-fullscreen')}   /* un autre élément a pris la place */
       const id=spec.id,objectId=spec.objectId;
-      const prevFocus=armed&&armed.restoreFocus||(doc.activeElement!==doc.body?doc.activeElement:null);
+      /* Le focus à rendre est celui du moment de la DEMANDE (invite armée ou entrée locale), pas celui que le
+         navigateur laisse quand `fullscreenchange` arrive : Chrome peut avoir déjà retiré le focus (`body`) et,
+         sous charge, il le fait avant l'événement — la sortie ne rendait alors le focus à personne. */
+      const prevFocus=spec.restoreFocus||(doc.activeElement&&doc.activeElement!==doc.body?doc.activeElement:null);
       removePrompt(false);
       active={el:element,objectId,keys:spec.keys||'none',prevFocus,addedTab:false,keyHandler:null,blurHandler:null,
         displaySelection:lastDisplaySelection};
@@ -532,7 +535,8 @@
         arm(wanted,target,null);
         return {state:'needs_gesture',code:PAGE_CODES.NEEDS_GESTURE,object_id:wanted.object_id};
       }
-      pendingLocal={objectId:wanted.object_id,keys:wanted.keys,id:null};
+      pendingLocal={objectId:wanted.object_id,keys:wanted.keys,id:null,
+        restoreFocus:doc.activeElement&&doc.activeElement!==doc.body?doc.activeElement:null};
       const outcome=await requestOn(target,wanted.display,{via:'local'});
       if(outcome.kind==='entered')return {state:'entered',object_id:wanted.object_id,display_selection:outcome.selection};
       pendingLocal=null;
