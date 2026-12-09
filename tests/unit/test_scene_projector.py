@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timedelta, timezone
+import time
 
 import pytest
 
@@ -75,8 +76,20 @@ from jarvis.domain.work_state import WorkLink, WorkObservation, WorkStatus
 from jarvis.ports.scene import SceneStoreError, SceneStoreErrorCode
 from tests.unit.test_scene_service import MemoryRepository, RecordingDiagnostics
 
-#: Proche de l'horloge réelle : Core date ses propres interruptions avec elle.
+#: Origine des dates d'observation des tests. Core date ses propres interruptions avec son horloge : celle d'une `Stack`
+#: (`CoreClock`) part de `T0`, sinon une observation « une heure plus tard » (`at=3_600`) serait plus vieille qu'une
+#: interruption posée plus d'une heure après l'import de ce module, ce qui arrive dans une gate complète.
 T0 = datetime.now(timezone.utc)
+
+
+class CoreClock:
+    """L'horloge de Core d'une `Stack` : elle vaut `T0` à la création de la pile et avance au rythme réel."""
+
+    def __init__(self) -> None:
+        self._origin = time.perf_counter()
+
+    def now(self) -> datetime:
+        return T0 + timedelta(seconds=time.perf_counter() - self._origin)
 
 
 def obs(external_id: str, status: WorkStatus = WorkStatus.RUNNING, *, at: int = 0, source: str = "claude", **fields) -> WorkObservation:
@@ -90,7 +103,7 @@ class Stack:
     ) -> None:
         self.diagnostics = RecordingDiagnostics()
         self.events = CoreEventBus(diagnostics=self.diagnostics)
-        self.work = WorkStateStore(events=self.events, diagnostics=self.diagnostics, max_items=work_max_items)
+        self.work = WorkStateStore(events=self.events, diagnostics=self.diagnostics, clock=CoreClock(), max_items=work_max_items)
         self.repository = repository or MemoryRepository()
         self.scene = SceneService(self.repository, diagnostics=self.diagnostics)
         projector.setdefault("saturation_warning_interval_s", 0)
