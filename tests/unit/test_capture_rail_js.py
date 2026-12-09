@@ -397,16 +397,19 @@ def test_la_scene_mesure_les_indicateurs_et_la_roue_comme_des_commandes():
     assert "SHELL.CONTROL_SELECTOR" in page
     shell = (RUNTIME / "control_center_shell.js").read_text(encoding="utf-8")
     assert "const CONTROL_SELECTOR=`[${CONTROL_ATTRIBUTE}],#sceneLayer>.sc-status`" in shell
-    # Slice 04 de jarvis-board-ui-wheel-dossier-refactor : les indicateurs sont au haut-gauche.
-    assert "selector:'#recIndicators',zone:'top-left'" in shell
+    # Haut-droit depuis le 2026-10-29 (ee2b541, rail de droite ; docs/control-center-shell.md › Zones) ;
+    # avant : haut-gauche (Slice 04 de jarvis-board-ui-wheel-dossier-refactor).
+    assert "selector:'#recIndicators',zone:'top-right'" in shell
     assert "#captureRail" not in shell
 
 
-def test_les_indicateurs_sont_au_haut_gauche_au_rang_du_centre_d_etat(tmp_path):
+def test_les_indicateurs_sont_au_haut_droit_au_rang_du_centre_d_etat(tmp_path):
     html = PAGE_HTML.read_text(encoding="utf-8")
-    # Slice 04 de jarvis-board-ui-wheel-dossier-refactor (docs/06 › E) : hors du centre d'état, en haut à
-    # gauche, à la gouttière ; même rang 40 que les pastilles ; plus de colonne au bord droit.
-    assert re.search(r"#recIndicators\{position:absolute;z-index:40;left:var\(--shell-gutter\);top:var\(--shell-gutter\);", html)
+    # Hors du centre d'état (Slice 04 de jarvis-board-ui-wheel-dossier-refactor, docs/06 › E), même rang 40
+    # que les pastilles. Haut-droit depuis le 2026-10-29 (ee2b541, rail de droite) : à la gouttière, à
+    # gauche des bandes ouvertes et d'un panneau latéral ouvert (docs/control-center-shell.md › Zones).
+    assert re.search(r"#recIndicators\{position:absolute;z-index:40;right:calc\(var\(--shell-gutter\) \+ "
+                     r"max\(var\(--shell-rails-open-w\),var\(--shell-panel-open-w\)\)\);top:var\(--shell-gutter\);", html)
     assert "@shell-layer 40: #recIndicators, #bgPills\n" in html
     centre = html[html.index('<div class="status-centre" id="statusCentre">'):]
     centre = centre[:centre.index('<section class="panel"')]
