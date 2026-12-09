@@ -246,6 +246,14 @@ RUN_PANEL = """(()=>{const q=s=>document.querySelector(s),attr=(e,k)=>e?e.getAtt
     note:(q('#boardsNote')||{}).hidden===false?q('#boardsNote').textContent:''}})()"""
 
 
+#: Le panneau Board ne bouge plus : son entrée (`bdRise`, 420 ms, 14 px de montée) et ses changements d'écran
+#: (`bd-swap`) sont finis. Le pilote lit le centre d'une commande puis envoie le clic : sur une machine chargée,
+#: une commande encore en mouvement est déjà ailleurs quand le clic arrive, et l'icône Archiver (30 px) laissait le
+#: clic tomber sur la bascule de sa ligne (Board basculé, panneau fermé).
+BOARD_PANEL_SETTLED = _until("(()=>{const p=document.getElementById('boardsPanel');return !p.hidden&&document.getAnimations()"
+                             ".every(a=>a.playState!=='running'||!(a.effect&&a.effect.target&&p.contains(a.effect.target)))})()", 6000)
+
+
 async def test_during_a_run_the_board_panel_opens_no_hidden_layer(run, tmp_path):
     """QA Slice 02, B1 : la carte et son panneau sont au-dessus de Variantes (9150), la confirmation de la
     page (85) et le gestionnaire Sessions & Boards (55) dessous. Pendant la lecture, Archiver, Nouvelle
@@ -262,9 +270,9 @@ async def test_during_a_run_the_board_panel_opens_no_hidden_layer(run, tmp_path)
         {"until": "!document.getElementById('boardsPanel').hidden&&!!document.querySelector('#boardsList .bd-row[data-active=false]')",
          "ms": 6000},
         {"value": "before", "expr": RUN_PANEL},
-        {"click": "#boardsList .bd-row[data-active=false] [data-bd-action=archive]"}, {"wait": 500},
-        {"click": "#boardsList .bd-row[data-active=false] [data-bd-action=inspect]"}, {"wait": 500},
-        {"click": "#boardsNewSession"}, {"wait": 500},
+        BOARD_PANEL_SETTLED, {"click": "#boardsList .bd-row[data-active=false] [data-bd-action=archive]"}, {"wait": 500},
+        BOARD_PANEL_SETTLED, {"click": "#boardsList .bd-row[data-active=false] [data-bd-action=inspect]"}, {"wait": 500},
+        BOARD_PANEL_SETTLED, {"click": "#boardsNewSession"}, {"wait": 500},
         {"value": "after", "expr": RUN_PANEL},
         {"value": "panelOnTop", "expr": "(()=>{const r=document.getElementById('boardsPanel').getBoundingClientRect();"
                                         "const t=document.elementFromPoint(r.left+r.width/2,r.top+30);"
@@ -273,6 +281,7 @@ async def test_during_a_run_the_board_panel_opens_no_hidden_layer(run, tmp_path)
     ], viewport="1280x720")
     reads = result["reads"]
     assert reads["created"] == 201, reads
+    assert all(v for k, v in reads.items() if k.startswith("until:")), reads
     blocked = "Indisponible pendant la lecture : arrêtez la présentation dans Variantes, puis réessayez."
     before = reads["before"]
     assert before["archive"] == ["true", blocked] and before["inspect"] == ["true", blocked], before
