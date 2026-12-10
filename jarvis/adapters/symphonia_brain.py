@@ -1365,9 +1365,9 @@ class SymphoniaPersonalAssistantBrainBackend:
                 await asyncio.gather(*waits, return_exceptions=True)
 
     def _legacy_report_notices(self, items: list[Announcement]) -> list[dict[str, object]]:
-        """COMPATIBILITÉ (PM-D2, `docs/legacy/prose-mission-report-announcements.md`) : la prose du PA
-        (`delegated_mission_report`, Speech non lié) dite telle quelle, comme avant la Slice 03. À retirer quand la
-        Slice 07 aura prouvé la voie de Speech et que Symphonia ne produira plus de prose à dire."""
+        """REPLI DÉCIDÉ (L7, `docs/legacy/prose-mission-report-announcements.md`) : la prose du PA
+        (`delegated_mission_report`, Speech non lié) dite telle quelle, comme avant la Slice 03. Ce n'est plus une
+        compatibilité provisoire : elle ne se retire qu'avec le repli « Speech non lié » lui-même."""
 
         for item in items:
             self._emit("announcement.relayed", "annonce du PA confiée à la parole de Core",

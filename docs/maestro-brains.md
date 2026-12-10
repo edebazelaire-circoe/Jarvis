@@ -122,7 +122,7 @@ les autres, remise par la même voie (Core → Voice `commentary`). Seule la lec
 `maestro_brains.READINESS_REASONS` et dite par le graphe (`maestro_brain_graph.DEGRADED_WORDS`). Fixtures
 `brain_states.json` (cet état) et `ui_events.json` (l'échec porte `subject` et `origin`) : copies à l'octet de Symphonia.
 
-### Speech pour tout : aucun contenu de Brain sans briefing (tâche `maestro-speech-owns-voice`, Slice 05) — [construit] [éprouvé sur faux]
+### Speech pour tout : aucun contenu de Brain sans briefing (tâche `maestro-speech-owns-voice`, Slices 05 et 07) — [construit] [éprouvé sur un vrai Core et un vrai Symphonia, GPT-Live simulé]
 
 **Règle.** Speech lié ET tour rendu avec `speech_owned: true` (drapeau de la réponse du tour, `TurnOutcome.speech_owned`) :
 le texte du PA n'est plus jamais une parole. `SymphoniaPersonalAssistantBrainBackend._settle_success` rend `COMPLETED`
@@ -170,8 +170,17 @@ GPT-Live face à une délégation jamais « répondue » est à confirmer en rec
 
 **Preuves** : `tests/unit/test_speech_owns_voice_bridge.py` (fil, en-tête, aucun `SPEECH`, échec dit par Speech vs panne
 dite par Core, accusés et suppressions, Live, observation, ordonnanceur sans chevauchement, vrai Core, preuve par le
-code qu'aucun autre chemin ne porte du texte de Task). **Non prouvé ici** : la tenue du vrai GPT-Live, la latence
-(Slice 07).
+code qu'aucun autre chemin ne porte du texte de Task).
+
+**Éprouvé en Slice 07** (vrai Symphonia + vrai Core `python -m jarvis core`, GPT-Live simulé, racine de données jetable ;
+preuves dans Symphonia `tasks/maestro-speech-owns-voice/slices/07-integration-e2e-latency/evidence/`) : tour direct
+avec Speech liée = un `assistant.task.reported.v1` `direct_turn`/`speech_brain`, **aucun texte de Task sur le fil de
+Live**, **rien sur le `delegation_id`** (la délégation ne reste pas suspendue côté Core : le tour se règle,
+`turn.speech_owned`), un accusé réflexe (≈ 1,2 s côté Core, ≈ 1,7 à 2,9 s jusqu'au fil), un « toujours dessus » à ≈ 10 s,
+puis un seul briefing ; Speech coupée = chemin d'aujourd'hui, la réponse dite une fois sur la délégation, ni accusé ni
+repli ; bascule en cours de tour dans les deux sens : dite exactement une fois ; deux directs de suite : deux briefings,
+dans l'ordre, une fois chacun ; bavardage : rien envoyé à Live. **Non éprouvé** : la tenue du vrai GPT-Live face à une
+délégation jamais « répondue » (F9), l'audio réel, la latence avec un vrai modèle de Speech (recette Windows).
 
 ### Migration (historique → Speech)
 
