@@ -45,7 +45,7 @@
   const STYLE_ID='jarvisArchitectureSettingsStyle';
   const DEFAULT_TIMEOUT_MS=15000;
   /* ROW laisse ~100 px entre deux rangs : deux libellés de liaisons opposées et leurs pointes y tiennent. */
-  const NODE_W=208,NODE_H=136,COL=340,ROW=236,PAD=28,LAYOUT_STEP=16,BEND_STEP=60,LABEL_H=26;
+  const NODE_W=208,NODE_H=170,COL=340,ROW=236,PAD=28,LAYOUT_STEP=16,BEND_STEP=60,LABEL_H=26;
   /* Au plus trois colonnes de modules : au-delà, les rangs se replient (lecture de gauche à droite conservée). */
   const MAX_COLS=3;
   /* Zoom de la vue : bornes, pas des boutons, seuil (px) au-delà duquel un clic droit devient un déplacement de vue. */
@@ -515,9 +515,9 @@
       const place=(g,text,pending)=>{
         const lw=42+text.length*6.8+(pending?18:0);let best=null;
         const [nx,ny]=(()=>{const [dx,dy]=unit(g.x2-g.x1,g.y2-g.y1);return [-dy,dx]})();
-        search:for(const t of [.5,.42,.58,.34,.66,.26,.74])for(const o of [0,18,-18,36,-36,54,-54]){
+        search:for(const t of [.5,.42,.58,.34,.66,.26,.74,.18,.82,.1,.9])for(const o of [0,18,-18,36,-36,54,-54,72,-72,90,-90,108,-108]){
           const [qx,qy]=quad(g,t),x=qx+nx*o,y=qy+ny*o;
-          const box={l:x-lw/2-3,t:y-LABEL_H/2-3,r:x+lw/2+3,b:y+LABEL_H/2+3};
+          const box={l:x-lw/2-8,t:y-LABEL_H/2-8,r:x+lw/2+8,b:y+LABEL_H/2+8};
           const out=Math.max(0,4-box.l)+Math.max(0,4-box.t);
           const cost=out*1e4+[...placed,...nodeRects,...tips].reduce((sum,r)=>sum+area(box,r),0);
           if(!best||cost<best.cost)best={x,y,box,cost};
@@ -1625,7 +1625,7 @@ g.pulse .arch-edge{stroke-dasharray:9 5;stroke-width:3.6;opacity:1;animation:arc
 .arch-state.off{color:var(--arch-ink-2)}.arch-state.off .arch-dot{border:1.5px solid var(--arch-ink-2)}
 .arch-state.shadow .arch-dot{background:linear-gradient(90deg,var(--set-warn) 50%,transparent 50%);border:1.5px solid var(--set-warn)}
 .arch-state.bad{color:var(--set-bad)}.arch-state.bad .arch-dot{background:var(--set-bad);border-radius:1px;transform:rotate(45deg)}
-.arch-ports{display:flex;flex-wrap:wrap;gap:4px;align-content:end;overflow:hidden;max-height:44px}
+.arch-ports{display:flex;flex-wrap:wrap;gap:4px;align-content:end;min-width:0}
 .arch-port{display:inline-flex;align-items:center;gap:3px;padding:0 6px;height:20px;border-radius:5px;border:1px solid color-mix(in srgb,var(--ch,var(--arch-hair)) 32%,var(--set-hair));
   font-size:10.5px;color:var(--arch-ink-2);white-space:nowrap;background:rgba(3,8,12,.45);font-family:inherit}
 .arch-port-dir{width:0;height:0;border:4px solid transparent}
