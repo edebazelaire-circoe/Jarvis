@@ -1,0 +1,143 @@
+{
+  "speech_bound": {
+    "speech_state": "bound",
+    "nodes": [
+      {
+        "role": "voice",
+        "state": "client_owned"
+      },
+      {
+        "role": "speech",
+        "state": "bound"
+      },
+      {
+        "role": "task",
+        "state": "bound"
+      },
+      {
+        "role": "ui",
+        "state": "bound"
+      }
+    ],
+    "edges": [
+      {
+        "kind": "delegation",
+        "from": "voice",
+        "to": "task",
+        "fallback": false
+      },
+      {
+        "kind": "observations",
+        "from": "voice",
+        "to": "speech",
+        "fallback": false
+      },
+      {
+        "kind": "reports",
+        "from": "task",
+        "to": "speech",
+        "fallback": false
+      },
+      {
+        "kind": "queries",
+        "from": "speech",
+        "to": "task",
+        "fallback": false
+      },
+      {
+        "kind": "briefing",
+        "from": "speech",
+        "to": "voice",
+        "fallback": false
+      },
+      {
+        "kind": "ui_requests",
+        "from": "task",
+        "to": "ui",
+        "fallback": false
+      }
+    ]
+  },
+  "speech_unbound": {
+    "speech_state": "unbound",
+    "nodes": [
+      {
+        "role": "voice",
+        "state": "client_owned"
+      },
+      {
+        "role": "speech",
+        "state": "unbound"
+      },
+      {
+        "role": "task",
+        "state": "bound"
+      },
+      {
+        "role": "ui",
+        "state": "unbound"
+      }
+    ],
+    "edges": [
+      {
+        "kind": "delegation",
+        "from": "voice",
+        "to": "task",
+        "fallback": false
+      },
+      {
+        "kind": "legacy_speech",
+        "from": "task",
+        "to": "voice",
+        "fallback": true
+      },
+      {
+        "kind": "ui_requests",
+        "from": "task",
+        "to": "ui",
+        "fallback": false
+      }
+    ]
+  },
+  "speech_unavailable": {
+    "speech_state": "unavailable",
+    "nodes": [
+      {
+        "role": "voice",
+        "state": "client_owned"
+      },
+      {
+        "role": "speech",
+        "state": "unavailable"
+      },
+      {
+        "role": "task",
+        "state": "bound"
+      },
+      {
+        "role": "ui",
+        "state": "bound"
+      }
+    ],
+    "edges": [
+      {
+        "kind": "delegation",
+        "from": "voice",
+        "to": "task",
+        "fallback": false
+      },
+      {
+        "kind": "legacy_speech",
+        "from": "task",
+        "to": "voice",
+        "fallback": true
+      },
+      {
+        "kind": "ui_requests",
+        "from": "task",
+        "to": "ui",
+        "fallback": false
+      }
+    ]
+  }
+}

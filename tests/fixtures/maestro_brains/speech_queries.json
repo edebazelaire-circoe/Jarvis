@@ -1,0 +1,81 @@
+{
+  "queries": {
+    "plain": {
+      "query_id": "sq_0123456789abcdef0123456789abcdef",
+      "question": "As-tu verifie l'agenda avant de repondre pour le rendez-vous ?",
+      "deadline_ms": 6000
+    },
+    "with_ref": {
+      "query_id": "sq_fedcba9876543210fedcba9876543210",
+      "question": "Quel est le montant exact du devis ?",
+      "deadline_ms": 4500,
+      "ref": {
+        "kind": "home_turn",
+        "ref": "turn_9a41",
+        "observed_at": "2026-12-10T09:30:12Z"
+      }
+    }
+  },
+  "answers": {
+    "answered": {
+      "query_id": "sq_0123456789abcdef0123456789abcdef",
+      "status": "answered",
+      "answer": "Oui : l'agenda Google principal a ete lu a 09:29, un seul rendez-vous a 14 h 30.",
+      "answer_chars": 80
+    },
+    "pending": {
+      "query_id": "sq_fedcba9876543210fedcba9876543210",
+      "status": "pending",
+      "code": "task_query_pending"
+    },
+    "refused_depth": {
+      "query_id": "sq_0123456789abcdef0123456789abcdef",
+      "status": "refused",
+      "code": "task_query_depth"
+    },
+    "refused_budget": {
+      "query_id": "sq_0123456789abcdef0123456789abcdef",
+      "status": "refused",
+      "code": "task_query_budget"
+    },
+    "refused_not_found": {
+      "query_id": "sq_0123456789abcdef0123456789abcdef",
+      "status": "refused",
+      "code": "task_query_not_found"
+    }
+  },
+  "late_answers": {
+    "answered": {
+      "occurred_at": "2026-12-10T09:30:19Z",
+      "payload": {
+        "schema": 1,
+        "audience": {
+          "user_id": "usr_alice",
+          "organization_id": "org_demo"
+        },
+        "query_id": "sq_fedcba9876543210fedcba9876543210",
+        "status": "answered",
+        "query_turn_id": "turn_q_41de",
+        "agent_run_id": "run_pa_7740",
+        "answer": "Le devis est de 1 240 EUR TTC, valable jusqu'au 20 decembre.",
+        "answer_chars": 60
+      }
+    },
+    "failed": {
+      "occurred_at": "2026-12-10T09:30:20Z",
+      "payload": {
+        "schema": 1,
+        "audience": {
+          "user_id": "usr_alice",
+          "organization_id": "org_demo"
+        },
+        "query_id": "sq_0123456789abcdef0123456789abcdef",
+        "status": "failed",
+        "query_turn_id": "turn_q_41df",
+        "agent_run_id": "run_pa_7741",
+        "error_code": "assistant_turn_failed",
+        "error_class": "internal"
+      }
+    }
+  }
+}
