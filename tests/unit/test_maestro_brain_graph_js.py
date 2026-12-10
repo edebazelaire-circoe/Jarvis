@@ -72,6 +72,53 @@ out({graph,insp,ui:host.innerHTML,errors});""", {"snap": load("architecture_snap
     assert "l’écran reste à Maestro" in out["ui"].replace("&#39;", "’") and "data-arch-open-agent" not in out["ui"]
 
 
+def test_bound_speech_draws_no_task_to_voice_edge_and_names_what_each_edge_carries(tmp_path):
+    out = run(tmp_path, CANVAS_PRELUDE, """
+const a=A.createFixtureAdapter(DATA.snap);const v=A.mount(host,{adapter:a,...clock});await v.ready;
+const graph=host.innerHTML;v.select('node','luna');const speech=host.innerHTML;v.select('node','core');
+out({graph,speech,task:host.innerHTML,errors});""", {"snap": load("architecture_snapshot_assistant.json")})
+    graph = out["graph"]
+    assert out["errors"] == []
+    assert 'data-arch-edge="core.speech-&gt;voice.speech_in"' not in graph  # L5 : aucune arête Task -> Voice
+    for edge in ("core.reports-&gt;luna.reports", "luna.queries-&gt;core.queries", "luna.speech-&gt;voice.speech_in"):
+        assert f'data-arch-edge="{edge}"' in graph
+    for words in ("comptes rendus", "interrogation · réponse", "briefing · parole"):
+        assert f"<span>{words}</span>" in graph
+    assert "arch-edge m-governed ch-speech on" in graph and " on fb" not in graph  # aucun repli dessiné
+    assert "Dernière décision" in out["speech"] and "a briefé en silence" in out["speech"]
+    assert "Dernier saut" in out["speech"] and "1,8 s" in out["speech"] and "data-arch-deadlines>0<" in out["speech"]
+    assert "Rend compte à Speech." in out["task"]
+
+
+def test_unbound_speech_draws_the_historical_edge_only_as_a_distinct_fallback(tmp_path):
+    out = run(tmp_path, CANVAS_PRELUDE, """
+const v=A.mount(host,{adapter:A.createFixtureAdapter(DATA.snap),...clock});await v.ready;
+const graph=host.innerHTML;v.togglePanel('legend');const legend=host.innerHTML;v.select('node','core');
+out({graph,legend,task:host.innerHTML,errors});""", {"snap": load("architecture_snapshot_assistant_unbound.json")})
+    graph = out["graph"]
+    assert 'data-arch-edge="core.speech-&gt;voice.speech_in"' in graph
+    assert "arch-edge m-governed ch-speech on fb" in graph and "<span>repli · parole directe</span>" in graph
+    assert "luna.speech-" not in graph and "core.reports-" not in graph  # aucune arête de Speech sans Speech
+    assert "<strong>Repli</strong>" in out["legend"]
+    assert "Parle directement à la voix" in out["task"]
+
+
+def test_the_hot_path_deadline_pulses_speech_to_voice_with_its_own_tone_and_is_counted(tmp_path):
+    speech_voice = "luna.speech->voice.speech_in"
+    step = {"activity_id": "bact_9", "event": "maestro_brain.noop", "role": "speech", "phase": "noop",
+            "at": "2026-12-10T09:30:24Z", "trigger": "event", "reason_code": "speech_deadline",
+            "targets": {"node": "luna", "connections": [speech_voice], "tone": "warn"}}
+    feeds = [{"ok": True, "activities": [], "latest": "bact_1", "reset": False},
+             {"ok": True, "activities": [step], "latest": "bact_9", "reset": False}]
+    out = run(tmp_path, CANVAS_PRELUDE, """
+const a=A.createFixtureAdapter(DATA.snap,{activity:DATA.feeds});const v=A.mount(host,{adapter:a,...clock});await v.ready;
+await fire();await fire();v.togglePanel('state');const state=host.innerHTML;v.togglePanel('state');v.select('node','luna');
+out({pulsed:state,insp:host.innerHTML,errors});""", {"snap": load("architecture_snapshot_assistant.json"), "feeds": feeds})
+    assert f'<g data-arch-edge="{speech_voice.replace(">", "&gt;")}" class="pulse tone-warn">' in out["pulsed"]
+    assert "li class=\"tone-warn\"" in out["pulsed"]
+    assert "data-arch-deadlines>1<" in out["insp"]
+
+
 def test_each_served_activity_step_pulses_its_node_and_link_then_the_graph_is_reread(tmp_path):
     step = {"activity_id": "bact_2", "event": "maestro_brain.woken", "role": "ui", "phase": "woken",
             "at": "2026-12-09T10:00:05Z", "trigger": "event",
