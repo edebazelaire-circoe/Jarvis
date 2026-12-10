@@ -206,6 +206,8 @@ def test_containment_never_rewrites_the_stored_settings(choice):
     else:
         assert contained["voice_architecture"]["config"]["conversation_model"]["model_id"] == DEFAULT_LIVE_MODEL
         assert contained["voice_architecture"]["config"]["brain_orchestration"] is True
+        # GPT-Live décide des interruptions : le décideur local rejetait la reprise de parole (2026-12-10).
+        assert contained["voice_architecture"]["config"]["barge_in_decider"] == "provider"
     assert contained["voice_surface"] == {"back_brain_delegation": False}
     assert contained["audio_input_device"] == "mic-3" and contained["voice_stack_settings"] == stored["voice_stack_settings"]
 
