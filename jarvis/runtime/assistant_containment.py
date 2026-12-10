@@ -103,6 +103,9 @@ def _assistant_duplex_selection() -> dict[str, Any]:
     l'identité publiée ne doit pas dépendre d'un réglage qu'elle ne voit pas. Orchestration cerveau et délégation
     client toujours actives : sans elles GPT-Live répondrait seul, ou la voie spéculative locale serait demandée.
     Délais IDLE/SLEEP par défaut ; la Voix borne la séance par le minuteur de Maestro (`app._run_voice_v2`).
+    Interruption décidée par GPT-Live (`provider`) : le décideur local rejetait toute reprise de parole de la personne
+    (`barge_in_local_voice_gone` : la capture retombe à -90 dB sous l'annulation d'écho pendant que Maestro parle),
+    alors que `provider` était le comportement éprouvé jusqu'au 2026-12-09 (trace du poste, 2026-12-10).
     """
 
     from jarvis.domain.voice_architecture import DuplexVoiceConfig, VoiceModelRef
@@ -110,7 +113,7 @@ def _assistant_duplex_selection() -> dict[str, Any]:
     from jarvis.v2_config import DEFAULT_LIVE_MODEL
 
     config = DuplexVoiceConfig(VoiceModelRef("openai", DEFAULT_LIVE_MODEL), client_delegation=True,
-                               brain_orchestration=True, barge_in_decider="local")
+                               brain_orchestration=True, barge_in_decider="provider")
     return VoiceArchitectureSettings(config).to_dict()
 
 
