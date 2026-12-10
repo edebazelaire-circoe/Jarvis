@@ -38,6 +38,33 @@ export function killChrome(child, profile){
   }catch(_){/* intentionnel : rien à arrêter, ou PowerShell indisponible ; le profil restera, rien d'étranger n'est touché */}
 }
 
+/* Port de débogage d'un Chrome lancé avec `--remote-debugging-port=0` : Chrome choisit un port libre et l'écrit dans
+   `DevToolsActivePort` de son profil (aucune collision avec un autre Chrome ou un autre harnais, ce qu'un port tiré
+   au hasard ne garantit pas). On attend une CONDITION (le fichier, puis une page qui répond), sous un plafond large
+   et borné : un premier démarrage de Chrome sur une machine chargée dépasse les 15 s d'une boucle de 100 × 150 ms.
+   Même plafond que `_workspace_browser.mjs` (`BOOT_MS`). Rend la cible `page` de `/json/list`. */
+export const DEVTOOLS_BOOT_MS=60000;
+export async function devtoolsPage(profile, bootMs=DEVTOOLS_BOOT_MS){
+  const file=join(profile,'DevToolsActivePort'),started=Date.now(),deadline=started+bootMs;
+  let port=null;
+  while(Date.now()<deadline){
+    if(!port&&existsSync(file)){
+      const first=readFileSync(file,'utf8').split(/\r?\n/)[0].trim();
+      if(/^\d+$/.test(first))port=Number(first);
+    }
+    if(port){
+      try{
+        const list=await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+        const page=list.find(t=>t.type==='page');
+        if(page&&page.webSocketDebuggerUrl)return page;
+      }catch(_){/* Chrome n'écoute pas encore */}
+    }
+    await new Promise(r=>setTimeout(r,150));
+  }
+  throw new Error(`Chrome n'a pas ouvert son port de débogage en ${Math.round((Date.now()-started)/1000)} s`
+    +(port?` (port ${port} lu, aucune page)`:' (DevToolsActivePort absent)'));
+}
+
 export function disposeChromeOnExit(chrome, profile){
   process.once('exit', ()=>{
     killChrome(chrome, profile);

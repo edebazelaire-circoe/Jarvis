@@ -29,16 +29,15 @@ import {spawn} from 'node:child_process';
 import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {disposeChromeOnExit,killChrome,assertSafeTarget} from './_cdp_profile.mjs';
+import {disposeChromeOnExit,killChrome,assertSafeTarget,devtoolsPage} from './_cdp_profile.mjs';
 
 const [,,URL_,CHROME,PLAN]=process.argv;
 /* Jamais le JARVIS vivant : ni ses ports, ni son dossier d'exécution (QA S09, `_cdp_profile.mjs`). */
 assertSafeTarget(URL_,null);
 const plan=JSON.parse(PLAN);
 const profile=mkdtempSync(join(tmpdir(),'jarvis-ww-cdp-'));
-const port=9800+Math.floor(Math.random()*500);
 const chrome=spawn(CHROME,[
-  '--headless=new',`--remote-debugging-port=${port}`,`--user-data-dir=${profile}`,
+  '--headless=new','--remote-debugging-port=0',`--user-data-dir=${profile}`,
   '--no-first-run','--no-default-browser-check','--disable-gpu','--disable-extensions',
   '--hide-scrollbars','--mute-audio','about:blank',
 ],{stdio:'ignore'});
@@ -49,7 +48,7 @@ let stubs=[],fetching=false;
 const consoleErrors=[];
 
 try{
-  const target=await poll(`http://127.0.0.1:${port}/json/list`);
+  const target=await devtoolsPage(profile);
   const ws=new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((ok,ko)=>{ws.onopen=ok;ws.onerror=()=>ko(new Error('websocket refuse'))});
   let id=0;const pending=new Map();
@@ -176,16 +175,4 @@ try{
 }finally{
   chrome.kill();
   try{rmSync(profile,{recursive:true,force:true})}catch(_){/* Windows tient le dossier */}
-}
-
-async function poll(url){
-  for(let i=0;i<100;i+=1){
-    try{
-      const list=await (await fetch(url)).json();
-      const page=list.find(t=>t.type==='page');
-      if(page&&page.webSocketDebuggerUrl)return page;
-    }catch(_){/* Chrome n ecoute pas encore */}
-    await sleep(150);
-  }
-  throw new Error('Chrome n a pas ouvert son port de debogage');
 }
