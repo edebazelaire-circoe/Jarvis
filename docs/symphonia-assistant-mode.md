@@ -142,7 +142,7 @@ par la Slice 06, qui ferme aussi la route Back Brain dans Core :
 | --- | --- | --- | --- |
 | Voix `legacy` : la surface Realtime répond elle-même, avec le catalogue d'outils Core et `claude_task` | `v2_config.VoiceArchitecture.LEGACY`, `runtime/realtime_tools.py` | jamais composée : la composition est **Duplex délégant au PA** (défaut) ou la compatibilité `continuous_brain` (catalogue vide), choisie par le seul réglage `assistant_voice_composition`, dans `voice_composition.resolve_voice_composition` → `assistant_containment.contained_voice_settings`, le seul point lu par la Voix, le Control Center, le graphe d'architecture et la bascule de Voix ; `voice_arch`, `voice_architecture` et `JARVIS_VOICE_ARCH` sont ignorés, jamais réécrits | `test_assistant_mode_composes_duplex_live_1_1_delegating_to_the_pa_by_default`, `test_continuous_brain_stays_selectable_as_the_rollback`, `test_containment_never_rewrites_the_stored_settings` |
 | **Simple** — le modèle vocal converse lui-même avec outils | `voice_architecture.config` | jamais composé (même résolveur) ; le choix reste enregistré | idem (paramétré Simple, Front Brain, Duplex enregistrés) |
-| **Duplex répondant seul** (`brain_orchestration=false` : voie spéculative locale ; ou Duplex local `gpt-live-1` enregistré) | `runtime/live_frontend_session.py`, `live_delegation.py` | la sélection Duplex du mode assistant est **construite** par `contained_voice_settings` (jamais lue des réglages) : `gpt-live-1.1`, `brain_orchestration=true`, `client_delegation=true`, `barge_in_decider=provider` (GPT-Live décide des interruptions : le décideur local rejetait la reprise de parole, `barge_in_local_voice_gone`, 2026-12-10) ; `resolve_voice_composition` refuse une composition contenue sans orchestration (`assistant_mode_duplex_without_core`), `_run_voice_v2` le revérifie ; la session reçoit les règles de Maestro (`maestro.live.assistant.v1`, § 5 bis) | idem (Duplex `brain_orchestration: false` enregistré), `test_the_assistant_live_session_starts_on_live_1_1_with_the_maestro_rules` |
+| **Duplex répondant seul** (`brain_orchestration=false` : voie spéculative locale ; ou Duplex local `gpt-live-1` enregistré) | `runtime/live_frontend_session.py`, `live_delegation.py` | la sélection Duplex du mode assistant est **construite** par `contained_voice_settings` (jamais lue des réglages) : `gpt-live-1.1`, `brain_orchestration=true`, `client_delegation=true`, `barge_in_decider=provider` (GPT-Live décide des interruptions : le décideur local rejetait la reprise de parole, `barge_in_local_voice_gone`, 2026-12-10) ; `resolve_voice_composition` refuse une composition contenue sans orchestration (`assistant_mode_duplex_without_core`), `_run_voice_v2` le revérifie ; la session reçoit les règles de Maestro (`maestro.live.assistant.v2`, § 5 bis) | idem (Duplex `brain_orchestration: false` enregistré), `test_the_assistant_live_session_starts_on_live_1_1_with_the_maestro_rules` |
 | Front Brain « Luna » (`front_brain`) | `domain/voice_architecture.py` | jamais composé ; le choix reste enregistré | idem |
 | Une pile sans contrôles de sortie sémantiques (Gemini Live) | `app._run_voice_v2` | en `continuous_brain` (la seule composition qui lit la pile enregistrée) la Voix refuse de démarrer **avant d'ouvrir quoi que ce soit** (`assistant_mode_voice_stack_refused`, journal `voice.assistant_mode.stack_refused`) ; en Duplex la pile enregistrée n'est pas lue, la séance est GPT-Live | `test_voice_refuses_gemini_live_in_assistant_mode_before_opening_anything`, `test_duplex_ignores_a_stored_gemini_stack_it_never_uses` |
 | `ClaudeGateway` vers l'agent du Control Center | `runtime/claude_gateway.py` | non construit (capture continue) ; garde explicite dans `_run_voice_v2` | même test (journal `voice.assistant_mode.contained`) |
@@ -321,7 +321,7 @@ Détails fixés par l'implémentation :
 > confirmé contre le vrai fournisseur tant qu'elle n'est pas passée. Le retour arrière « Continu » reste à un clic.
 
 ```
- micro ⇄ GPT-Live 1.1 (session Live, règles maestro.live.assistant.v1)
+ micro ⇄ GPT-Live 1.1 (session Live, règles maestro.live.assistant.v2)
             │  réflexe (salut, accusé, clarification…) ─► parlé tout de suite ─► trace locale `voice.live.exchange` (Q3)
             │  session.delegation.created {id}
             ▼
@@ -385,7 +385,7 @@ pas le tour délégué sur une reprise de parole. Une correction (« non, plutô
 l'ordonnanceur n'est jamais dite (`turn_abandoned`, même règle qu'en `continuous_brain`).
 
 **Politique des règles (prompt).** `jarvis/domain/live_prompt.py` : `MAESTRO_LIVE_OPERATING_RULES`
-(`maestro.live.assistant.v1`, programme `voice.duplex.openai.assistant.session` de `prompt_catalog`, cible
+(`maestro.live.assistant.v2`, programme `voice.duplex.openai.assistant.session` de `prompt_catalog`, cible
 `compatibility = "symphonia_assistant"`) ; le mode local garde `jarvis.live.duplex.v4`. Maestro, en français ;
 **réflexes permis** : saluer, accuser réception, poser **une** question de clarification, reformuler ce qui a déjà été
 dit ou reçu en commentary sans rien ajouter, dire qu'une demande déléguée attend la réponse ; **délégation
@@ -396,6 +396,11 @@ la faire répéter, puis déléguer la demande répétée. L'ajout de la personn
 (`live.duplex.addition`) reste appliqué après. **Un prompt est probabiliste** : il réduit les réponses de fond
 autonomes, il ne les empêche pas. Les gardes sont la voie de délégation, le refus par Core de toute voie locale
 (§ 3) et les traces qui rendent une réponse non déléguée visible.
+
+**Speech possède la voix (tâche `maestro-speech-owns-voice`, Slice 05).** Quand Speech est liée et que le tour est rendu
+`speech_owned`, le PA ne parle plus : la délégation reçoit un acquittement neutre (contexte discret), au plus deux accusés
+réflexes sans contenu (1,2 s, 10 s), puis le briefing de Speech ; Live ne reçoit aucun texte de Task. Règle et journal :
+[maestro-brains.md](maestro-brains.md) § Speech pour tout. Non liée : tout ce qui précède reste comme décrit.
 
 **Traces (évidence pour la Slice 05).**
 

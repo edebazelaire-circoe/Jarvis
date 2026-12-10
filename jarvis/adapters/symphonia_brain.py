@@ -66,7 +66,8 @@ from jarvis.adapters.symphonia_capabilities import BarehandsControl, CoreTools, 
 from jarvis.core.speech_observations import SpeechObservationFeed
 from jarvis.domain.maestro_brains import BRAINS_PATH, BrainsSnapshot, SpeechAnnouncement, observations_request
 from jarvis.domain.speech_bridge import (
-    NOTICE_CHANNEL_KEY, NOTICE_CHANNEL_QUIET, BridgeItem, PublicationInbox, quiet_context_texts,
+    NEUTRAL_ACK_TEXT, NOTICE_CHANNEL_KEY, NOTICE_CHANNEL_QUIET, REFLEX_TEXTS, BridgeItem, PublicationInbox,
+    quiet_context_texts, reflex_slot, reflex_work_id,
 )
 from jarvis.domain.brain_notice import MAX_NOTICE_TTL_S, MIN_NOTICE_TTL_S
 from jarvis.runtime.tool_brain_ownership import UiBrainView, write_ui_brain
@@ -163,6 +164,17 @@ INSTANCE_PREFIX = "jvi_"
 #: Distribution dont la version est annoncée à Symphonia (`client.version`).
 DISTRIBUTION = "jarvis-local-v1"
 
+#: En-tête d'annonce de capacité (protocole 1 inchangé, aucune version de fil neuve) : cette Maestro honore le drapeau
+#: `speech_owned` d'une réponse de tour. Un Symphonia qui ne le reçoit pas ne l'envoie pas ; un Symphonia qui l'envoie à
+#: une Maestro d'avant la tâche `maestro-speech-owns-voice` la voit ne pas l'annoncer.
+FEATURES_HEADER = "X-Maestro-Features"
+FEATURES = "speech_owned"
+#: Après l'échéance du briefing, l'attente de Voice s'éteint : le repli publié par l'hôte (ou la vraie publication) a eu
+#: ce temps pour arriver.
+REFLEX_WINDOW_GRACE_S = 3.0
+#: Durée de vie d'un accusé réflexe à la parole : passé ce délai, il est périmé (la personne parlait, Voice était prise).
+REFLEX_TTL_S = 8.0
+
 #: Code d'une action reçue alors qu'aucun exécuteur n'est branché (Core sans routeur d'outils : manifeste vide, le
 #: serveur n'en remet donc pas) : refus `unavailable`, jamais exécutée (§ 10).
 ACTION_UNAVAILABLE_CODE = "maestro_capability_unavailable"
@@ -238,6 +250,13 @@ class SymphoniaTimings:
     min_poll_interval_s: float = MIN_POLL_INTERVAL_S
     #: Facteur appliqué à chaque délai de reprise (`backoff_delay`) : 1 en production.
     retry_scale: float = 1.0
+    #: Speech pour tout (réponses du Human, Q3) : sans briefing, UN accusé réflexe de Voice après ce délai, puis au plus
+    #: un « toujours là-dessus » après le second. Réglages, jamais des constantes de logique ; 0 = pas d'accusé.
+    reflex_ack_delay_s: float = 1.2
+    still_on_it_delay_s: float = 10.0
+    #: Échéance dure du briefing (Q2 : 12 s) : la valeur par défaut ; le réglage de Speech `briefing_deadline_ms`, lu
+    #: avec les rôles, la remplace. Ni accusé réflexe ni attente n'en dépassent la fin (+ `REFLEX_WINDOW_GRACE_S`).
+    briefing_deadline_s: float = 12.0
 
 
 #: Longueur gardée de la phrase d'un refus de Symphonia (`SymphoniaCallError.message`).
@@ -361,6 +380,11 @@ class SymphoniaConnection:
         self.notice_ready = asyncio.Event()
         #: Ce que Maestro croit du rôle Speech (`None` avant toute lecture) : les observations ne partent que lié.
         self._speech_bound: bool | None = None
+        #: Échéance dure du briefing de Speech (réglage `briefing_deadline_ms`, sinon `SymphoniaTimings`), en secondes.
+        self.briefing_deadline_s: float = self._timings.briefing_deadline_s
+        #: Notices d'attente de Voice (acquittement neutre, accusés réflexes), rendues AUSSITÔT par `next_notices` —
+        #: même pendant un tour en vol : c'est précisément pour l'attente qu'elles existent.
+        self._voice_waits: deque[dict[str, object]] = deque()
         self.speech_feed = SpeechObservationFeed(
             session_id=lambda: self._session.session_id if self._session is not None else None,
             enabled=lambda: self._speech_bound is True, candidate_of=self.speech_inbox.candidate_of,
@@ -598,7 +622,7 @@ class SymphoniaConnection:
         if cookie is None:
             raise SymphoniaCallError(operation, "maestro_no_session_cookie", reaction=RefusalReaction.DEGRADE,
                                      reason=self._credential_reason)
-        headers = {PROTOCOL_HEADER: str(PROTOCOL_VERSION), "Cookie": cookie.header_value()}
+        headers = {PROTOCOL_HEADER: str(PROTOCOL_VERSION), FEATURES_HEADER: FEATURES, "Cookie": cookie.header_value()}
         timeout = aiohttp.ClientTimeout(total=timeout_s or self._timings.request_timeout_s)
         http = await self._http_session()
         try:
@@ -912,6 +936,20 @@ class SymphoniaConnection:
                        data={"bound": speech.runs, "state": speech.state, "degraded_reason": speech.degraded_reason,
                              "agent_key": speech.agent_key, "fallback": speech.fallback})
         self._speech_bound = speech.runs
+        deadline_ms = speech.settings.get("briefing_deadline_ms") if isinstance(speech.settings, Mapping) else None
+        if isinstance(deadline_ms, int) and not isinstance(deadline_ms, bool) and deadline_ms > 0:
+            self.briefing_deadline_s = deadline_ms / 1000.0
+
+    def push_voice_wait(self, notice: dict[str, object]) -> None:
+        """Ranger une notice d'attente de Voice (acquittement neutre, accusé réflexe) et réveiller `next_notices`."""
+
+        self._voice_waits.append(notice)
+        self.notice_ready.set()
+
+    def take_voice_waits(self) -> list[dict[str, object]]:
+        taken = list(self._voice_waits)
+        self._voice_waits.clear()
+        return taken
 
     @property
     def speech_brain_bound(self) -> bool | None:
@@ -1209,10 +1247,12 @@ class SymphoniaConnection:
 class _TurnFailed(Exception):
     """Issue d'échec d'un tour, avec sa classe stable (`TurnFailure`) et le code qui l'a causée (diagnostic)."""
 
-    def __init__(self, failure: TurnFailure, code: str) -> None:
+    def __init__(self, failure: TurnFailure, code: str, *, speech_owned: bool = False) -> None:
         super().__init__(f"{failure.value}: {code}")
         self.failure = failure
         self.code = code
+        #: Le serveur a rendu l'échec avec le drapeau `speech_owned` : un compte rendu existe, Speech dira l'échec.
+        self.speech_owned = speech_owned
 
 
 class SymphoniaPersonalAssistantBrainBackend:
@@ -1245,6 +1285,8 @@ class SymphoniaPersonalAssistantBrainBackend:
         self._turns_in_flight = 0
         self._no_turn_in_flight = asyncio.Event()
         self._no_turn_in_flight.set()
+        #: Attente de Voice par tour (clé : corrélation), tant que Speech n'a pas parlé (`_VoiceWait`).
+        self._voice_waits: dict[str, _VoiceWait] = {}
 
     # -- capacités optionnelles de Core -------------------------------------------------------------------
 
@@ -1288,6 +1330,10 @@ class SymphoniaPersonalAssistantBrainBackend:
         held = False
         while True:
             connection.notice_ready.clear()
+            waits = connection.take_voice_waits()
+            if waits:
+                # Attente de Voice (acquittement neutre, accusés réflexes) : rendue aussitôt, même pendant un tour en vol.
+                return tuple(waits)
             quiet, expired = connection.speech_inbox.take(connection.now(), include_spoken=False)
             self._log_expired(expired)
             if quiet:
@@ -1326,6 +1372,12 @@ class SymphoniaPersonalAssistantBrainBackend:
         for item in items:
             self._emit("announcement.relayed", "annonce du PA confiée à la parole de Core",
                        data={"announcement_id": item.announcement_id, "kind": item.kind, "chars": len(item.content)})
+            if self.connection.speech_brain_bound is True:
+                # Symphonia décide qui possède la voix : une prose reçue alors que Speech est liée vient d'un état plus
+                # récent que le nôtre (rôle relu au plus toutes les 30 s). Rien n'est perdu (L8) ; on le dit.
+                self._emit("announcement.legacy_while_bound", "prose du PA reçue alors que Speech semble liée : dite "
+                           "(Symphonia fait foi sur l'état du rôle)", level="warning",
+                           data={"announcement_id": item.announcement_id})
         return [{"text": item.content, "kind": SpeechKind.RESULT.value, "supersedes_key": None, "ttl_s": None,
                  "work_id": None} for item in items]
 
@@ -1407,6 +1459,9 @@ class SymphoniaPersonalAssistantBrainBackend:
         try:
             return await self._run_turn(turn, state, emit)
         finally:
+            # L'attente de Voice ne survit au tour que si Speech en a reçu la voix (`_settle_success`) ; sinon (tour
+            # annulé, réponse dite par Core) elle s'éteint avec lui.
+            self._end_voice_wait(turn.correlation_id, "turn_ended", only_unkept=True)
             self._turns_in_flight -= 1
             if not self._turns_in_flight:
                 self._no_turn_in_flight.set()
@@ -1444,6 +1499,7 @@ class SymphoniaPersonalAssistantBrainBackend:
         await emit.emit(BrainEvent(kind=BrainEventKind.ACCEPTED, conversation_id=turn.conversation_id,
                                    correlation_id=turn.correlation_id, work_id=work_id,
                                    public_summary=f"Demande transmise à {assistant.display_name}."))
+        self._begin_voice_wait(turn)
         if turn.attachments:
             self._emit("attachments_dropped", "pièces jointes non transmises au PA (V1)", level="warning",
                        data={**ids, "count": len(turn.attachments)})
@@ -1453,16 +1509,17 @@ class SymphoniaPersonalAssistantBrainBackend:
             self._emit("turn_dispatched", "tour transmis au PA",
                        data={**ids, "turn_id": dispatched.turn_id, "replayed": dispatched.replayed,
                              "session_id": dispatched.maestro_session_id, "pa_agent_id": assistant.agent_id})
-            answer = await self._follow(turn, dispatched)
+            answer, owned = await self._follow(turn, dispatched)
         except asyncio.CancelledError:
             await self._stop_after_cancel(turn, dispatched)
             raise
         except _TurnFailed as failed:
             return await self._settle_failure(turn, work_id, failed.failure, failed.code, emit,
-                                              turn_id=None if dispatched is None else dispatched.turn_id)
+                                              turn_id=None if dispatched is None else dispatched.turn_id,
+                                              speech_owned=failed.speech_owned)
         self._emit("turn_completed", "réponse du PA reçue",
                    data={**ids, "turn_id": dispatched.turn_id, "answer_chars": len(answer)})
-        result = await self._settle_success(turn, work_id, answer, emit)
+        result = await self._settle_success(turn, work_id, answer, emit, speech_owned=owned)
         # Le serveur dit quel agent a servi le tour : un PA changé sur la page Home est relu (nom des bulles, roue).
         self.connection.refresh_assistant(dispatched.agent_id)
         return result
@@ -1531,7 +1588,7 @@ class SymphoniaPersonalAssistantBrainBackend:
             self._emit("greeting_dispatched", "accueil de lancement transmis au PA",
                        data={**ids, "turn_id": dispatched.turn_id, "replayed": dispatched.replayed,
                              "session_id": dispatched.maestro_session_id, "pa_agent_id": assistant.agent_id})
-            answer = await self._follow(turn, dispatched)
+            answer, owned = await self._follow(turn, dispatched)
         except asyncio.CancelledError:
             await self._stop_after_cancel(turn, dispatched)
             raise
@@ -1540,7 +1597,7 @@ class SymphoniaPersonalAssistantBrainBackend:
                                                turn_id=None if dispatched is None else dispatched.turn_id)
         self._emit("greeting_completed", "accueil du PA reçu",
                    data={**ids, "turn_id": dispatched.turn_id, "answer_chars": len(answer)})
-        result = await self._settle_success(turn, work_id, answer, emit)
+        result = await self._settle_success(turn, work_id, answer, emit, speech_owned=owned)
         self.connection.refresh_assistant(dispatched.agent_id)
         return result
 
@@ -1557,7 +1614,7 @@ class SymphoniaPersonalAssistantBrainBackend:
                                    correlation_id=turn.correlation_id, work_id=work_id, error=failure.value))
         return BrainTurnResult(correlation_id=turn.correlation_id, status=BrainRunStatus.FAILED, error=failure.value)
 
-    async def _follow(self, turn: BrainTurnInput, dispatched: TurnDispatched) -> str:
+    async def _follow(self, turn: BrainTurnInput, dispatched: TurnDispatched) -> tuple[str, bool]:
         """Sonder l'issue (§ 5.3) jusqu'au délai du tour (§ 5.4) : tout de suite, puis chaque `turn_poll_interval_s`.
 
         Le premier sondage part sans attendre (PM-D3, Slice 01 maestro-latency) : dormir
@@ -1602,14 +1659,14 @@ class SymphoniaPersonalAssistantBrainBackend:
             if outcome.status is TurnStatus.PENDING:
                 continue
             if outcome.status is TurnStatus.DONE:
-                return (outcome.answer or "").strip()
+                return (outcome.answer or "").strip(), outcome.speech_owned
             failure = outcome.failure or TurnFailure.TURN_FAILED
             # Le code du serveur va au journal, jamais dans la parole (§ 5.3).
             self._emit("turn_failed_remote", "le tour a échoué chez Symphonia", level="warning",
                        data={"conversation_id": turn.conversation_id, "correlation_id": turn.correlation_id,
                              "turn_id": dispatched.turn_id, "code": outcome.error_code,
                              "error": _redact(outcome.error_message or "")[:300]})
-            raise _TurnFailed(failure, str(outcome.error_code))
+            raise _TurnFailed(failure, str(outcome.error_code), speech_owned=outcome.speech_owned)
 
     def _failure_of(self, error: SymphoniaCallError) -> TurnFailure:
         """Classe stable d'un tour pour un appel en échec ; la connexion apprend ce qui la concerne (`report`)."""
@@ -1663,10 +1720,35 @@ class SymphoniaPersonalAssistantBrainBackend:
         except asyncio.CancelledError:
             pass  # argued: a second cancellation leaves the bounded stop running; close() awaits it
 
+    def _speech_owns(self, flagged: bool, turn: BrainTurnInput, *, outcome: str) -> bool:
+        """Speech possède-t-elle la voix de ce tour ? Le drapeau du serveur ET le rôle lié (L1 / L7).
+
+        Un drapeau sans rôle lié (Speech tombée entre-temps) n'ôte pas la parole à Core : la personne doit entendre la
+        réponse, c'est le repli documenté, tracé en avertissement."""
+
+        if not flagged:
+            return False
+        if self.connection.speech_brain_bound is True:
+            return True
+        self._emit("turn.speech_owned_unbound", "drapeau speech_owned reçu alors que Speech n'est plus liée : Core dit "
+                   "le tour lui-même", level="warning",
+                   data={"conversation_id": turn.conversation_id, "correlation_id": turn.correlation_id,
+                         "outcome": outcome})
+        return False
+
     async def _settle_success(self, turn: BrainTurnInput, work_id: str, answer: str,
-                              emit: BrainEventSink) -> BrainTurnResult:
+                              emit: BrainEventSink, *, speech_owned: bool = False) -> BrainTurnResult:
         await emit.emit(BrainEvent(kind=BrainEventKind.COMPLETED, conversation_id=turn.conversation_id,
                                    correlation_id=turn.correlation_id, work_id=work_id, public_summary=answer))
+        if self._speech_owns(speech_owned, turn, outcome="done"):
+            # Speech pour tout (L1, L4) : le texte du PA est pour l'écran et l'historique (COMPLETED ci-dessus), jamais
+            # une parole. La voix de ce tour est le briefing de Speech ; l'attente de Voice (accusés) continue jusque-là.
+            self._emit("turn.speech_owned", "tour rendu sans parole de Core : le briefing de Speech le dira",
+                       data={"conversation_id": turn.conversation_id, "correlation_id": turn.correlation_id,
+                             "outcome": "done", "answer_chars": len(answer)})
+            self._keep_voice_wait(turn.correlation_id)
+            return BrainTurnResult(correlation_id=turn.correlation_id, status=BrainRunStatus.COMPLETED,
+                                   public_summary=answer)
         if answer:
             await emit.emit(BrainEvent(
                 kind=BrainEventKind.SPEECH, conversation_id=turn.conversation_id, correlation_id=turn.correlation_id,
@@ -1678,13 +1760,29 @@ class SymphoniaPersonalAssistantBrainBackend:
                                public_summary=answer)
 
     async def _settle_failure(self, turn: BrainTurnInput, work_id: str, failure: TurnFailure, code: str,
-                              emit: BrainEventSink, *, turn_id: str | None = None) -> BrainTurnResult:
-        """Parole d'erreur puis `FAILED` à classe stable : la personne entend pourquoi, rien ne répond à la place."""
+                              emit: BrainEventSink, *, turn_id: str | None = None,
+                              speech_owned: bool = False) -> BrainTurnResult:
+        """Parole d'erreur puis `FAILED` à classe stable : la personne entend pourquoi, rien ne répond à la place.
+
+        Exception (Speech pour tout) : un échec que Symphonia a rendu avec `speech_owned` a un compte rendu chez Speech,
+        qui le dira ; Core ne parle alors pas. Toute autre panne (Symphonia injoignable, refusée, sans drapeau) n'a aucun
+        compte rendu possible : la phrase d'erreur de Core reste, la personne doit entendre que rien n'a marché."""
 
         speech = failure_speech(failure)
         self._emit("turn_failed", "tour non servi par le PA", level="warning",
                    data={"conversation_id": turn.conversation_id, "correlation_id": turn.correlation_id,
                          "turn_id": turn_id, "error_class": failure.value, "code": code})
+        if self._speech_owns(speech_owned, turn, outcome="failed"):
+            self._emit("turn.speech_owned", "tour échoué rendu sans parole de Core : le briefing de Speech le dira",
+                       level="warning", data={"conversation_id": turn.conversation_id,
+                                              "correlation_id": turn.correlation_id, "outcome": "failed",
+                                              "error_class": failure.value})
+            self._keep_voice_wait(turn.correlation_id)
+            await emit.emit(BrainEvent(kind=BrainEventKind.FAILED, conversation_id=turn.conversation_id,
+                                       correlation_id=turn.correlation_id, work_id=work_id, public_summary=speech,
+                                       error=failure.value))
+            return BrainTurnResult(correlation_id=turn.correlation_id, status=BrainRunStatus.FAILED,
+                                   error=failure.value)
         await emit.emit(BrainEvent(
             kind=BrainEventKind.SPEECH, conversation_id=turn.conversation_id, correlation_id=turn.correlation_id,
             work_id=work_id,
@@ -1696,8 +1794,92 @@ class SymphoniaPersonalAssistantBrainBackend:
                                    error=failure.value))
         return BrainTurnResult(correlation_id=turn.correlation_id, status=BrainRunStatus.FAILED, error=failure.value)
 
+    # -- l'attente de Voice : acquittement neutre et accusés réflexes (Speech pour tout, L6) --------------------------
+
+    def _begin_voice_wait(self, turn: BrainTurnInput) -> None:
+        """Un tour de la voix part chez le PA alors que Speech possède la voix : Voice reçoit un acquittement NEUTRE
+        (contexte discret, aucun mot de Task) et, tant que Speech n'a rien publié, UN accusé réflexe de ses mots après
+        `reflex_ack_delay_s`, au plus un « toujours là-dessus » après `still_on_it_delay_s`. Speech non liée : rien
+        (le chemin d'aujourd'hui, L7). Tour tapé ou de Core : rien (aucune voix n'attend)."""
+
+        connection = self.connection
+        if turn.source is not BrainTurnSource.REALTIME or connection.speech_brain_bound is not True:
+            return
+        correlation = turn.correlation_id
+        if correlation in self._voice_waits:
+            return
+        wait = _VoiceWait(correlation, baseline=connection.speech_inbox.received)
+        self._voice_waits[correlation] = wait
+        connection.push_voice_wait({NOTICE_CHANNEL_KEY: NOTICE_CHANNEL_QUIET, "text": NEUTRAL_ACK_TEXT})
+        self._emit("ack.neutral", "acquittement neutre remis à Voice : la demande est partie, un briefing suivra",
+                   data={"conversation_id": turn.conversation_id, "correlation_id": correlation})
+        wait.task = asyncio.create_task(self._voice_wait_run(wait, turn.conversation_id),
+                                        name="jarvis-symphonia-voice-wait")
+
+    async def _voice_wait_run(self, wait: _VoiceWait, conversation_id: str) -> None:
+        timings, connection = self._timings, self.connection
+        ids = {"conversation_id": conversation_id, "correlation_id": wait.correlation_id}
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        window = connection.briefing_deadline_s + REFLEX_WINDOW_GRACE_S
+        delays = (timings.reflex_ack_delay_s, timings.still_on_it_delay_s)
+        try:
+            for index, delay in enumerate(delays):
+                if delay <= 0 or delay > window:
+                    self._emit("ack.suppressed", "accusé réflexe non prévu : délai nul ou hors de l'échéance du briefing",
+                               data={**ids, "index": index, "reason": "not_configured"})
+                    return
+                await asyncio.sleep(max(0.0, started + delay - loop.time()))
+                if connection.speech_inbox.received > wait.baseline:
+                    # Speech a parlé (briefing, `progress` compris) : l'accusé réflexe n'a plus lieu d'être.
+                    self._emit("ack.suppressed", "accusé réflexe supprimé : Speech a déjà publié", data={
+                        **ids, "index": index, "reason": "briefing_arrived",
+                        "elapsed_ms": round((loop.time() - started) * 1000)})
+                    return
+                if connection.speech_brain_bound is not True:
+                    self._emit("ack.suppressed", "accusé réflexe supprimé : Speech n'est plus liée",
+                               data={**ids, "index": index, "reason": "speech_unbound"})
+                    return
+                connection.push_voice_wait({
+                    "text": REFLEX_TEXTS[index], "kind": SpeechKind.ACK.value,
+                    "supersedes_key": reflex_slot(wait.correlation_id),
+                    "ttl_s": max(MIN_NOTICE_TTL_S, REFLEX_TTL_S), "work_id": reflex_work_id(wait.correlation_id, index)})
+                self._emit("ack.reflex_said", "accusé réflexe remis à la parole de Core (contenu vide : Voice l'exprime "
+                           "avec ses mots)", data={**ids, "index": index,
+                                                   "elapsed_ms": round((loop.time() - started) * 1000)})
+        except asyncio.CancelledError:
+            raise
+        finally:
+            if self._voice_waits.get(wait.correlation_id) is wait:
+                del self._voice_waits[wait.correlation_id]
+
+    def _keep_voice_wait(self, correlation_id: str) -> None:
+        wait = self._voice_waits.get(correlation_id)
+        if wait is not None:
+            wait.keep = True
+
+    def _end_voice_wait(self, correlation_id: str, reason: str, *, only_unkept: bool = False) -> None:
+        wait = self._voice_waits.get(correlation_id)
+        if wait is None or (only_unkept and wait.keep):
+            return
+        del self._voice_waits[correlation_id]
+        if wait.task is not None and not wait.task.done():
+            wait.task.cancel()
+            self._emit("ack.suppressed", "attente de Voice close : plus d'accusé réflexe", data={
+                "correlation_id": correlation_id, "reason": reason})
+
     def _emit(self, kind: str, message: str, *, level: str = "info", data: dict[str, object] | None = None) -> None:
         self._diagnostics.emit(JOURNAL_PREFIX + kind, message, level=level, data=data or {})
+
+
+@dataclass(slots=True)
+class _VoiceWait:
+    """L'attente de Voice d'un tour confié au PA : la tâche des accusés, et si elle survit au tour (`keep`)."""
+
+    correlation_id: str
+    baseline: int
+    keep: bool = False
+    task: asyncio.Task[None] | None = None
 
 
 __all__ = [

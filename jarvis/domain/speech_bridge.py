@@ -96,6 +96,47 @@ LIVE_SPEAK_FRAME = ("Speech : point à communiquer maintenant à la personne, av
 LIVE_VERBATIM_FRAME = "Speech : à dire mot pour mot, sans rien changer ni ajouter : "
 
 
+# ---------------------------------------------------------------------- attente de Voice (Speech pour tout, L6)
+#
+# Quand Speech possède la voix, rien du résultat de Task ne parvient à Voice avant le briefing. Pendant l'attente, Voice
+# ne reçoit que deux choses, ni l'une ni l'autre un contenu : un acquittement NEUTRE (contexte discret : la demande est
+# partie, un briefing suivra, n'invente rien) et, au plus, un ou deux accusés RÉFLEXES dits avec ses propres mots.
+
+#: Contexte discret remis à Voice dès qu'un tour est confié à l'assistant alors que Speech possède la voix. Texte fixe :
+#: aucun mot de Task, aucun fait. Sur GPT-Live il est un `thinking` : à savoir, jamais à dire de lui-même.
+NEUTRAL_ACK_TEXT = ("Maestro : la demande de la personne est partie à l'assistant ; Speech te fera un briefing dès "
+                    "qu'il y aura un résultat vérifié. Tu n'as encore aucun résultat : n'en invente aucun, ne devine "
+                    "rien et ne dis rien de son contenu avant ce briefing (tu peux dire que tu attends).")
+#: Les deux accusés réflexes : phrases sans contenu (sur GPT-Live elles sont encadrées et reformulées, sur Realtime
+#: elles sont dites telles quelles : d'où leur forme de phrase complète).
+REFLEX_TEXTS = ("Je m'en occupe.", "Je suis toujours dessus.")
+REFLEX_WORK_PREFIX = "speech_reflex:"
+#: Cadre d'un accusé réflexe sur GPT-Live : les mots sont les siens, le fond est vide.
+LIVE_REFLEX_FRAME = ("Accusé de réception (sans aucun contenu) : en UNE très courte phrase, avec tes propres mots, "
+                     "fais seulement savoir que tu t'en occupes ; n'annonce, ne suppose et n'ajoute aucun fait ni "
+                     "aucun résultat. Sens : ")
+
+
+def _reflex_digest(correlation_id: str) -> str:
+    return hashlib.sha256(correlation_id.encode("utf-8")).hexdigest()[:16]
+
+
+def reflex_work_id(correlation_id: str, index: int) -> str:
+    """Le `work_id` d'un accusé réflexe (`index` 0 = « je m'en occupe », 1 = « toujours dessus ») : borné, sans texte."""
+
+    return f"{REFLEX_WORK_PREFIX}{index}:{_reflex_digest(correlation_id)}"
+
+
+def reflex_slot(correlation_id: str) -> str:
+    """L'emplacement de parole des accusés réflexes d'UN tour : le second remplace le premier s'il n'a pas démarré."""
+
+    return f"{REFLEX_WORK_PREFIX}slot:{_reflex_digest(correlation_id)}"
+
+
+def is_reflex_work_id(work_id: object) -> bool:
+    return isinstance(work_id, str) and work_id.startswith(REFLEX_WORK_PREFIX)
+
+
 def _sentence(text: str) -> str:
     text = " ".join(text.split())
     return text if text[-1:] in ".!?…" else text + "."
@@ -167,6 +208,8 @@ def spoken_text(publication: SpeechPublication, content: str) -> str:
 def live_commentary(work_id: object, text: str) -> str:
     """Le commentary GPT-Live d'une parole : encadré si c'est une publication de Speech, inchangé sinon."""
 
+    if is_reflex_work_id(work_id):
+        return LIVE_REFLEX_FRAME + text
     parsed = parse_publication_work_id(work_id)
     if parsed is None:
         return text
@@ -243,6 +286,9 @@ class PublicationInbox:
         self._slots: OrderedDict[str, str] = OrderedDict()  # candidate_id -> emplacement de parole
         self._subjects: OrderedDict[str, str] = OrderedDict()  # candidate_id -> sujet
         self._spoken: OrderedDict[str, None] = OrderedDict()  # empreintes confirmées dites par Voice
+        #: Publications reçues et retenues (`queued` / `revised`), depuis la création : un tour qui attend son briefing
+        #: compare ce compteur à sa valeur de départ pour savoir si Speech a parlé (l'accusé réflexe se tait alors).
+        self.received = 0
 
     # -- réception ------------------------------------------------------------------------------------
 
@@ -283,6 +329,7 @@ class PublicationInbox:
         text = line if delivery is Delivery.QUIET else spoken_text(publication, announcement.content)
         revised = self._pending.pop(cid, None) is not None
         self._pending[cid] = BridgeItem(aid, cid, delivery, text, slot, expires_at)
+        self.received += 1
         while len(self._pending) > self.MAX_PENDING:
             self._pending.popitem(last=False)
         return Receipt("revised" if revised else "queued", aid, cid, delivery, tuple(withdrawn))
@@ -342,8 +389,9 @@ class PublicationInbox:
 
 
 __all__ = [
-    "BRAIN_CONTEXT_REQUESTED", "CONTEXT_BRIEFING_KEY", "LIVE_SPEAK_FRAME", "LIVE_VERBATIM_FRAME", "MAX_BRIEFING_CHARS",
-    "NOTICE_CHANNEL_KEY", "NOTICE_CHANNEL_QUIET", "QUIET_HEADER", "STANDING_HEADER", "BridgeItem", "Delivery",
-    "PublicationInbox", "Receipt", "briefing_line", "live_commentary", "parse_publication_work_id",
-    "publication_work_id", "quiet_context_text", "quiet_context_texts", "spoken_text",
+    "BRAIN_CONTEXT_REQUESTED", "CONTEXT_BRIEFING_KEY", "LIVE_REFLEX_FRAME", "LIVE_SPEAK_FRAME", "LIVE_VERBATIM_FRAME",
+    "MAX_BRIEFING_CHARS", "NEUTRAL_ACK_TEXT", "NOTICE_CHANNEL_KEY", "NOTICE_CHANNEL_QUIET", "QUIET_HEADER",
+    "REFLEX_TEXTS", "REFLEX_WORK_PREFIX", "STANDING_HEADER", "BridgeItem", "Delivery",
+    "PublicationInbox", "Receipt", "briefing_line", "is_reflex_work_id", "live_commentary", "parse_publication_work_id",
+    "publication_work_id", "reflex_slot", "reflex_work_id", "quiet_context_text", "quiet_context_texts", "spoken_text",
 ]
