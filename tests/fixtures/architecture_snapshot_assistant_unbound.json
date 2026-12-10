@@ -1,0 +1,564 @@
+{
+  "schema_version": 1,
+  "revision": "t-071b266059ec7b6b",
+  "voice_architecture": {
+    "id": "duplex",
+    "label": "Duplex",
+    "settings_target": "architecture_compat",
+    "source": "settings"
+  },
+  "nodes": [
+    {
+      "id": "mic",
+      "kind": "endpoint",
+      "label": "Micro",
+      "endpoint_type": "audio_input",
+      "process": "voice",
+      "system": true,
+      "state": "inactive",
+      "state_reason": "Voice ne tourne pas.",
+      "activation": {
+        "mutable": false,
+        "reason": "Entrée audio de la surface vocale."
+      },
+      "configurable": false,
+      "ports": [
+        {
+          "id": "audio_out",
+          "direction": "out",
+          "channel": "audio",
+          "family": "audio"
+        }
+      ]
+    },
+    {
+      "id": "voice",
+      "kind": "brain",
+      "label": "Voice Brain",
+      "brain_type": "voice_surface",
+      "process": "voice",
+      "system": true,
+      "state": "inactive",
+      "state_reason": "Voice ne tourne pas (aucun battement récent).",
+      "activation": {
+        "mutable": false,
+        "reason": "La surface vocale porte l'audio."
+      },
+      "configurable": true,
+      "ports": [
+        {
+          "id": "audio_in",
+          "direction": "in",
+          "channel": "audio",
+          "family": "audio"
+        },
+        {
+          "id": "audio_out",
+          "direction": "out",
+          "channel": "audio",
+          "family": "audio"
+        },
+        {
+          "id": "speech_in",
+          "direction": "in",
+          "channel": "speech",
+          "family": "speech"
+        },
+        {
+          "id": "delegate",
+          "direction": "out",
+          "channel": "request",
+          "family": "brain_request"
+        },
+        {
+          "id": "observations",
+          "direction": "out",
+          "channel": "event",
+          "family": "voice_observation"
+        }
+      ],
+      "details": {
+        "surface": "live",
+        "surface_label": "GPT-Live",
+        "model": "gpt-live-1.1",
+        "stack": "openai_realtime",
+        "brain_role": "voice",
+        "brain": {
+          "role": "voice",
+          "role_key": null,
+          "maestro_brain_id": "voice",
+          "agent_key": null,
+          "agent_identity": "",
+          "display_name": "",
+          "enabled": true,
+          "state": "client_owned",
+          "degraded_reason": null,
+          "fallback": "maestro_voice_config",
+          "source": "client",
+          "subscriptions": [],
+          "settings": {},
+          "last_activity": null,
+          "state_words": "réglé dans Maestro",
+          "reason_words": "",
+          "fallback_words": "",
+          "editor_url": null
+        }
+      }
+    },
+    {
+      "id": "luna",
+      "kind": "brain",
+      "label": "Speech Brain",
+      "brain_type": "speech_brain",
+      "process": "symphonia",
+      "system": false,
+      "state": "inactive",
+      "state_reason": "Aucun agent de Symphonia n’est lié à ce rôle. À la place : les annonces du PA sont dites telles quelles, sans tri par Speech.",
+      "activation": {
+        "mutable": false,
+        "reason": "Rôle de Symphonia : agent et activation dans la fenêtre du cerveau."
+      },
+      "configurable": true,
+      "ports": [
+        {
+          "id": "reports",
+          "direction": "in",
+          "channel": "event",
+          "family": "task_report"
+        },
+        {
+          "id": "queries",
+          "direction": "out",
+          "channel": "event",
+          "family": "speech_query"
+        },
+        {
+          "id": "speech",
+          "direction": "out",
+          "channel": "speech",
+          "family": "speech"
+        },
+        {
+          "id": "observations",
+          "direction": "in",
+          "channel": "event",
+          "family": "voice_observation"
+        }
+      ],
+      "details": {
+        "brain_role": "speech",
+        "brain": {
+          "role": "speech",
+          "role_key": "maestro_speech",
+          "maestro_brain_id": "luna",
+          "agent_key": null,
+          "agent_identity": "",
+          "display_name": "",
+          "enabled": true,
+          "state": "unbound",
+          "degraded_reason": null,
+          "fallback": "legacy_announcements",
+          "source": "none",
+          "subscriptions": [
+            {
+              "descriptor_key": "google_calendar.event.updated.v1",
+              "filters": {},
+              "status": "active",
+              "managed": true,
+              "subscription_id": "brain-speech-0123456789abcdef01234567"
+            },
+            {
+              "descriptor_key": "delegated_mission.reported.v1",
+              "filters": {},
+              "status": "active",
+              "managed": true,
+              "subscription_id": "brain-speech-89abcdef0123456789abcdef"
+            }
+          ],
+          "settings": {
+            "briefing_language": "fr"
+          },
+          "last_activity": null,
+          "state_words": "aucun agent lié",
+          "reason_words": "Aucun agent de Symphonia n’est lié à ce rôle.",
+          "fallback_words": "À la place : les annonces du PA sont dites telles quelles, sans tri par Speech.",
+          "editor_url": null
+        }
+      }
+    },
+    {
+      "id": "core",
+      "kind": "brain",
+      "label": "Task Brain · PA",
+      "brain_type": "core",
+      "process": "core",
+      "system": true,
+      "state": "active",
+      "state_reason": "Lié à Alfred dans Symphonia.",
+      "activation": {
+        "mutable": false,
+        "reason": "Core porte la conversation, le travail et la mémoire."
+      },
+      "configurable": true,
+      "ports": [
+        {
+          "id": "request",
+          "direction": "in",
+          "channel": "request",
+          "family": "brain_request"
+        },
+        {
+          "id": "job",
+          "direction": "in",
+          "channel": "tool_call",
+          "family": "brain_job"
+        },
+        {
+          "id": "speech",
+          "direction": "out",
+          "channel": "speech",
+          "family": "speech"
+        },
+        {
+          "id": "events",
+          "direction": "out",
+          "channel": "event",
+          "family": "tool_brain_wake"
+        },
+        {
+          "id": "agents",
+          "direction": "out",
+          "channel": "tool_call",
+          "family": "subagent_spawn"
+        },
+        {
+          "id": "reports",
+          "direction": "out",
+          "channel": "event",
+          "family": "task_report"
+        },
+        {
+          "id": "queries",
+          "direction": "in",
+          "channel": "event",
+          "family": "speech_query"
+        },
+        {
+          "id": "ui_requests",
+          "direction": "out",
+          "channel": "event",
+          "family": "ui_request"
+        }
+      ],
+      "details": {
+        "brain_role": "task",
+        "brain": {
+          "role": "task",
+          "role_key": "personal_assistant",
+          "maestro_brain_id": "core",
+          "agent_key": "alfred_2",
+          "agent_identity": "",
+          "display_name": "Alfred",
+          "enabled": true,
+          "state": "bound",
+          "degraded_reason": null,
+          "fallback": "none",
+          "source": "assignment",
+          "subscriptions": [
+            {
+              "descriptor_key": "assistant.review_due.v1",
+              "filters": {
+                "role_ref": "u_1@org_1"
+              },
+              "status": "active",
+              "managed": false,
+              "subscription_id": "pa-review-0011223344556677889900aa"
+            }
+          ],
+          "settings": {},
+          "last_activity": null,
+          "state_words": "lié",
+          "reason_words": "Lié à Alfred dans Symphonia.",
+          "fallback_words": "",
+          "flow_words": "Parle directement à la voix (repli : Speech ne tourne pas).",
+          "editor_url": "http://127.0.0.1:4806/agents/alfred_2"
+        }
+      }
+    },
+    {
+      "id": "tool_brain",
+      "kind": "brain",
+      "label": "UI Brain",
+      "brain_type": "tool_brain",
+      "process": "core",
+      "system": false,
+      "state": "inactive",
+      "state_reason": "Aucun agent de Symphonia n’est lié à ce rôle. À la place : aucun UI Brain ; l’écran reste à Maestro.",
+      "activation": {
+        "mutable": true,
+        "reason": "Mode lu au démarrage de Core."
+      },
+      "configurable": true,
+      "ports": [
+        {
+          "id": "wake",
+          "direction": "in",
+          "channel": "event",
+          "family": "tool_brain_wake"
+        },
+        {
+          "id": "requests",
+          "direction": "in",
+          "channel": "event",
+          "family": "ui_request"
+        }
+      ],
+      "details": {
+        "mode": "off",
+        "persisted_mode": "off",
+        "mode_source": "default",
+        "modes": [
+          "off",
+          "shadow",
+          "active"
+        ],
+        "ownership": "jarvis_direct",
+        "ownership_reason": "no_publication",
+        "brain_role": "ui",
+        "brain": {
+          "role": "ui",
+          "role_key": "maestro_ui",
+          "maestro_brain_id": "tool_brain",
+          "agent_key": null,
+          "agent_identity": "",
+          "display_name": "",
+          "enabled": true,
+          "state": "unbound",
+          "degraded_reason": null,
+          "fallback": "no_ui_brain",
+          "source": "none",
+          "subscriptions": [],
+          "settings": {},
+          "last_activity": null,
+          "state_words": "aucun agent lié",
+          "reason_words": "Aucun agent de Symphonia n’est lié à ce rôle.",
+          "fallback_words": "À la place : aucun UI Brain ; l’écran reste à Maestro.",
+          "editor_url": null
+        }
+      }
+    },
+    {
+      "id": "subagents",
+      "kind": "pool",
+      "label": "Sous-agents",
+      "process": "cli",
+      "system": true,
+      "state": "inactive",
+      "state_reason": "Mode assistant Symphonia : le cerveau CLI local n'est pas démarré, il ne lance aucun sous-agent. Le PA confie le travail à ses missions déléguées, dans Symphonia.",
+      "activation": {
+        "mutable": false,
+        "reason": "Lancés à la demande par le cerveau ; rôles et modèles dans l'onglet Sous-agents."
+      },
+      "configurable": false,
+      "ports": [
+        {
+          "id": "spawn",
+          "direction": "in",
+          "channel": "tool_call",
+          "family": "subagent_spawn"
+        }
+      ]
+    },
+    {
+      "id": "speakers",
+      "kind": "endpoint",
+      "label": "Haut-parleurs",
+      "endpoint_type": "audio_output",
+      "process": "voice",
+      "system": true,
+      "state": "inactive",
+      "state_reason": "Voice ne tourne pas.",
+      "activation": {
+        "mutable": false,
+        "reason": "Sortie audio de la surface vocale."
+      },
+      "configurable": false,
+      "ports": [
+        {
+          "id": "audio_in",
+          "direction": "in",
+          "channel": "audio",
+          "family": "audio"
+        }
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "mic.audio_out->voice.audio_in",
+      "source": {
+        "node": "mic",
+        "port": "audio_out"
+      },
+      "target": {
+        "node": "voice",
+        "port": "audio_in"
+      },
+      "channel": "audio",
+      "purpose": "Audio du micro vers la surface vocale",
+      "enabled": true,
+      "mutability": "required_locked",
+      "locked_reason": "La surface vocale ne fonctionne pas sans micro.",
+      "impact_when_disabled": "",
+      "applies": "voice_restart",
+      "pending": null,
+      "governed_by": null,
+      "binding": "fixed:voice.capture"
+    },
+    {
+      "id": "voice.audio_out->speakers.audio_in",
+      "source": {
+        "node": "voice",
+        "port": "audio_out"
+      },
+      "target": {
+        "node": "speakers",
+        "port": "audio_in"
+      },
+      "channel": "audio",
+      "purpose": "Voix de Maestro vers les haut-parleurs",
+      "enabled": true,
+      "mutability": "required_locked",
+      "locked_reason": "La surface vocale dit les réponses ; il n'y a pas de synthèse séparée.",
+      "impact_when_disabled": "",
+      "applies": "voice_restart",
+      "pending": null,
+      "governed_by": null,
+      "binding": "fixed:voice.playback"
+    },
+    {
+      "id": "voice.delegate->core.request",
+      "source": {
+        "node": "voice",
+        "port": "delegate"
+      },
+      "target": {
+        "node": "core",
+        "port": "request"
+      },
+      "channel": "request",
+      "purpose": "Tours cerveau : la voix confie au PA tout ce qui n'est pas un réflexe",
+      "enabled": true,
+      "mutability": "required_locked",
+      "locked_reason": "Mode assistant Symphonia : le PA est le seul cerveau de fond, la voix lui confie toujours les demandes (composition contenue).",
+      "impact_when_disabled": "",
+      "applies": "voice_restart",
+      "pending": null,
+      "governed_by": null,
+      "binding": "fixed:assistant_containment.duplex"
+    },
+    {
+      "id": "core.speech->voice.speech_in",
+      "source": {
+        "node": "core",
+        "port": "speech"
+      },
+      "target": {
+        "node": "voice",
+        "port": "speech_in"
+      },
+      "channel": "speech",
+      "purpose": "Repli : Speech ne tourne pas, les annonces du PA sont dites telles quelles par la voix",
+      "enabled": true,
+      "mutability": "governed",
+      "locked_reason": "",
+      "impact_when_disabled": "Speech tourne : c'est lui qui parle (arête Speech vers Voice).",
+      "applies": null,
+      "pending": null,
+      "governed_by": {
+        "kind": "brain_config",
+        "node": "luna",
+        "field": "role_enabled"
+      },
+      "binding": "fixed:brain.speech.requested",
+      "label": "repli · parole directe",
+      "fallback": true
+    },
+    {
+      "id": "core.events->tool_brain.wake",
+      "source": {
+        "node": "core",
+        "port": "events"
+      },
+      "target": {
+        "node": "tool_brain",
+        "port": "wake"
+      },
+      "channel": "event",
+      "purpose": "Réveils du Tool Brain : tours, intentions d'interface, parole, changements d'écran",
+      "enabled": false,
+      "mutability": "toggleable",
+      "locked_reason": "",
+      "impact_when_disabled": "Le Tool Brain ne se réveille plus ; Maestro garde seul la main sur l'écran.",
+      "applies": "core_restart",
+      "pending": null,
+      "governed_by": null,
+      "binding": "tool_brain.mode"
+    },
+    {
+      "id": "core.agents->subagents.spawn",
+      "source": {
+        "node": "core",
+        "port": "agents"
+      },
+      "target": {
+        "node": "subagents",
+        "port": "spawn"
+      },
+      "channel": "tool_call",
+      "purpose": "Lancement de sous-agents (outil Agent) pour les rôles du registre",
+      "enabled": false,
+      "mutability": "governed",
+      "locked_reason": "",
+      "impact_when_disabled": "Gouvernée par la tendance de délégation du cerveau Core (fenêtre du cerveau).",
+      "applies": null,
+      "pending": null,
+      "governed_by": {
+        "kind": "brain_config",
+        "node": "core",
+        "field": "delegation"
+      },
+      "binding": "brain_config.core.delegation"
+    },
+    {
+      "id": "core.ui_requests->tool_brain.requests",
+      "source": {
+        "node": "core",
+        "port": "ui_requests"
+      },
+      "target": {
+        "node": "tool_brain",
+        "port": "requests"
+      },
+      "channel": "event",
+      "purpose": "Demandes d'affichage du PA vers l'UI Brain (maestro.ui.requested.v1)",
+      "enabled": false,
+      "mutability": "governed",
+      "locked_reason": "",
+      "impact_when_disabled": "L'UI Brain ne tourne pas : personne ne décide de l'écran à la place de Maestro.",
+      "applies": null,
+      "pending": null,
+      "governed_by": {
+        "kind": "brain_config",
+        "node": "tool_brain",
+        "field": "role_enabled"
+      },
+      "binding": "symphonia:maestro_ui",
+      "label": "affichage"
+    }
+  ],
+  "maestro_brains": {
+    "status": "ok",
+    "symphonia_origin": "http://127.0.0.1:4806"
+  }
+}
