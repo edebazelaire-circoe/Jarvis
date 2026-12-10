@@ -29,8 +29,8 @@ par agent 0. La tâche reste ouverte : rien n'est mergé, archivé ni déplacé 
 - Tests de la tâche : contrat de wire 1.1, délégation Duplex vers le PA, inventaire et création de voix, routes
   `/api/voices`, interface (26 tests JS, 2 parcours Chrome, captures `slices/04-voice-settings/evidence/`),
   convergence des deux compositions contre le faux PA (`tests/integration/test_maestro_assistant_convergence.py`).
-- Gate complète n° 2 sur `739b1bb` : 26 157 passés, 8 rouges, tous corrigés ensuite (`a699e24`..`8595a16`) et
-  revérifiés fichier par fichier. **Gate n° 3 en cours sur la tête finale** ; son résultat sera ajouté au LOG.
+- Gate complète n° 4 sur la tête `6873568` (2026-12-10) : **26 165 passés, 230 ignorés, 0 échec** en 5 h 57. Les rouges
+  des gates 1 à 3 (hérités de `main` pour la plupart, 4 introduits par la tâche) sont détaillés dans le LOG.
 
 ## 4. Ce que le Human doit vérifier (Windows, ~45 min)
 
