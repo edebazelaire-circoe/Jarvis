@@ -15,7 +15,7 @@ import {spawn, execFileSync} from 'node:child_process';
 import {mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {disposeChromeOnExit,killChrome,assertSafeTarget} from './_cdp_profile.mjs';
+import {disposeChromeOnExit,killChrome,assertSafeTarget,devtoolsPort} from './_cdp_profile.mjs';
 
 const [,,BASE,CHROME,PLAN]=process.argv;
 /* Jamais le JARVIS vivant : ni ses ports, ni son dossier d'exécution (QA S09, `_cdp_profile.mjs`). */
@@ -23,10 +23,10 @@ assertSafeTarget(BASE,null);
 const plan=JSON.parse(PLAN);
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const profile=mkdtempSync(join(tmpdir(),'jarvis-chat-tabs-'));
-const port=9222+Math.floor(Math.random()*500);
-const chrome=spawn(CHROME,['--headless=new',`--remote-debugging-port=${port}`,`--user-data-dir=${profile}`,
+const chrome=spawn(CHROME,['--headless=new','--remote-debugging-port=0',`--user-data-dir=${profile}`,
   '--no-first-run','--no-default-browser-check','--disable-gpu','--disable-extensions','--hide-scrollbars','about:blank'],{stdio:'ignore'});
 disposeChromeOnExit(chrome,profile);
+const port=await devtoolsPort(profile);  /* le port que Chrome a choisi (`--remote-debugging-port=0`, `_cdp_profile.mjs`) */
 
 async function poll(url){
   for(let i=0;i<100;i+=1){

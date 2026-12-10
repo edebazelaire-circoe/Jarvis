@@ -33,7 +33,7 @@ import {createServer} from 'node:http';
 import {readFileSync, writeFileSync, mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {disposeChromeOnExit,killChrome,assertSafeTarget} from './_cdp_profile.mjs';
+import {disposeChromeOnExit,killChrome,assertSafeTarget,devtoolsPort} from './_cdp_profile.mjs';
 
 const [,,PAGE,CHROME,PLAN]=process.argv;
 /* Jamais le JARVIS vivant : ni ses ports, ni son dossier d'exécution (QA S09, `_cdp_profile.mjs`). */
@@ -165,14 +165,14 @@ const READ=`(function(){
   return seen})()`;
 
 const profile=mkdtempSync(join(tmpdir(),'jarvis-pa-cdp-'));
-const port=9300+Math.floor(Math.random()*300);
 const chrome=spawn(CHROME,[
-  '--headless=new',`--remote-debugging-port=${port}`,`--user-data-dir=${profile}`,
+  '--headless=new','--remote-debugging-port=0',`--user-data-dir=${profile}`,
   '--no-first-run','--no-default-browser-check','--disable-gpu','--disable-extensions',
   '--hide-scrollbars','--autoplay-policy=no-user-gesture-required','--mute-audio',
   'about:blank',
 ],{stdio:'ignore'});
 disposeChromeOnExit(chrome,profile);
+const port=await devtoolsPort(profile);  /* le port que Chrome a choisi (`--remote-debugging-port=0`, `_cdp_profile.mjs`) */
 
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const reads=[];

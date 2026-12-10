@@ -13,7 +13,7 @@ import {spawn} from 'node:child_process';
 import {mkdtempSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {disposeChromeOnExit,killChrome,assertSafeTarget} from './_cdp_profile.mjs';
+import {disposeChromeOnExit,killChrome,assertSafeTarget,devtoolsPort} from './_cdp_profile.mjs';
 
 const [,,URL_,CHROME,PLAN]=process.argv;
 /* Jamais le JARVIS vivant : ni ses ports, ni son dossier d'exécution (QA S09, `_cdp_profile.mjs`). */
@@ -21,12 +21,12 @@ assertSafeTarget(URL_,null);
 const plan=JSON.parse(PLAN);
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const profile=mkdtempSync(join(tmpdir(),'jarvis-two-windows-'));
-const port=9222+Math.floor(Math.random()*500);
-const chrome=spawn(CHROME,['--headless=new',`--remote-debugging-port=${port}`,`--user-data-dir=${profile}`,
+const chrome=spawn(CHROME,['--headless=new','--remote-debugging-port=0',`--user-data-dir=${profile}`,
   '--no-first-run','--no-default-browser-check','--disable-gpu','--disable-extensions',
   '--disable-background-timer-throttling','--disable-renderer-backgrounding','--disable-backgrounding-occluded-windows',
   'about:blank'],{stdio:'ignore'});
 disposeChromeOnExit(chrome,profile);
+const port=await devtoolsPort(profile);  /* le port que Chrome a choisi (`--remote-debugging-port=0`, `_cdp_profile.mjs`) */
 
 async function poll(url){
   for(let i=0;i<100;i+=1){try{const r=await fetch(url);if(r.ok)return await r.json()}catch(_e){/* Chrome démarre */}await sleep(100)}

@@ -19,20 +19,20 @@ import {spawn, execFileSync} from 'node:child_process';
 import {mkdtempSync, rmSync, writeFileSync, readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {disposeChromeOnExit,killChrome,assertSafeTarget} from './_cdp_profile.mjs';
+import {disposeChromeOnExit,killChrome,assertSafeTarget,devtoolsPort} from './_cdp_profile.mjs';
 
 const [,,PAGE,CHROME,STEP]=process.argv;
 /* Jamais le JARVIS vivant : ni ses ports, ni son dossier d'exécution (QA S09, `_cdp_profile.mjs`). */
 assertSafeTarget(PAGE,null);
 const step=JSON.parse(STEP.startsWith('@')?readFileSync(STEP.slice(1),'utf-8'):STEP);
 const profile=mkdtempSync(join(tmpdir(),'jarvis-capture-wheel-cdp-'));
-const port=9222+Math.floor(Math.random()*500);
 const chrome=spawn(CHROME,[
-  '--headless=new',`--remote-debugging-port=${port}`,`--user-data-dir=${profile}`,
+  '--headless=new','--remote-debugging-port=0',`--user-data-dir=${profile}`,
   '--no-first-run','--no-default-browser-check','--disable-gpu','--disable-extensions','--hide-scrollbars',
   '--use-fake-ui-for-media-stream','--use-fake-device-for-media-stream','about:blank',
 ],{stdio:'ignore'});
 disposeChromeOnExit(chrome,profile);
+const port=await devtoolsPort(profile);  /* le port que Chrome a choisi (`--remote-debugging-port=0`, `_cdp_profile.mjs`) */
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 
 /* Le relevé : roue, secteurs, sous-arc, indicateurs, note, modèle publié,

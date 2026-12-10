@@ -73,6 +73,26 @@ def test_every_harness_guards_before_it_launches_chrome():
         assert guard >= 0 and (launch < 0 or guard < launch), harness.name
 
 
+#: Le port de débogage donné à Chrome, sous toutes ses formes d'écriture (`'...=0'`, `` `...=${port}` ``, `"...=9222"`).
+DEBUG_PORT = re.compile(r"--remote-debugging-port=([^'\"`,\s\]]+)")
+
+
+def test_every_harness_lets_chrome_choose_its_debugging_port():
+    """Gate 3 : un port tiré au hasard peut être déjà pris (autre harnais, autre Chrome de ce VPS partagé) ; Chrome
+    n'y écoute alors jamais et le test échoue par malchance. Tout harnais passe `--remote-debugging-port=0` et lit le
+    port choisi dans `DevToolsActivePort` (`devtoolsPort` / `devtoolsPage` de `_cdp_profile.mjs`)."""
+
+    found = 0
+    for harness in sorted(UNIT.glob("_*.mjs")):
+        code = _code(harness.read_text(encoding="utf-8"))
+        for value in DEBUG_PORT.findall(code):
+            found += 1
+            assert value == "0", f"{harness.name} gives Chrome the debugging port {value!r}, not 0"
+        if DEBUG_PORT.search(code):
+            assert "DevToolsActivePort" in code or "devtoolsPort(" in code or "devtoolsPage(" in code, harness.name
+    assert found >= 20, found  # le garde voit bien les harnais
+
+
 def _reasons(cases: dict, env: dict | None = None) -> dict:
     script = (f"import {{unsafeTargetReason}} from {json.dumps(PROFILE_MJS.as_uri())};"
               f"const C={json.dumps(cases)},E={json.dumps(env or {})};"

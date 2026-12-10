@@ -4,12 +4,13 @@ import {spawn} from 'node:child_process';
 import {mkdtempSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {assertSafeTarget,disposeChromeOnExit,killChrome} from './_cdp_profile.mjs';
+import {assertSafeTarget,disposeChromeOnExit,killChrome,devtoolsPort} from './_cdp_profile.mjs';
 const [,,url,binary,rawPlan]=process.argv;assertSafeTarget(url,null);
-const plan=JSON.parse(rawPlan),profile=mkdtempSync(join(tmpdir(),'jarvis-viewer-cdp-')),port=9600+Math.floor(Math.random()*300);
-const chrome=spawn(binary,['--headless=new',`--remote-debugging-port=${port}`,`--user-data-dir=${profile}`,
+const plan=JSON.parse(rawPlan),profile=mkdtempSync(join(tmpdir(),'jarvis-viewer-cdp-'));
+const chrome=spawn(binary,['--headless=new','--remote-debugging-port=0',`--user-data-dir=${profile}`,
   '--no-first-run','--no-default-browser-check','--disable-gpu','--disable-extensions','--hide-scrollbars','about:blank'],{stdio:'ignore'});
 disposeChromeOnExit(chrome,profile);const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const port=await devtoolsPort(profile);  /* le port que Chrome a choisi (`--remote-debugging-port=0`, `_cdp_profile.mjs`) */
 try{
   let target;
   for(let i=0;i<150;i++){try{target=(await(await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find(t=>t.type==='page');if(target)break}catch{}await sleep(50)}

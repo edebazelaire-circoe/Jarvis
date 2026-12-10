@@ -40,18 +40,41 @@ export function killChrome(child, profile){
 
 /* Port de débogage d'un Chrome lancé avec `--remote-debugging-port=0` : Chrome choisit un port libre et l'écrit dans
    `DevToolsActivePort` de son profil (aucune collision avec un autre Chrome ou un autre harnais, ce qu'un port tiré
-   au hasard ne garantit pas). On attend une CONDITION (le fichier, puis une page qui répond), sous un plafond large
-   et borné : un premier démarrage de Chrome sur une machine chargée dépasse les 15 s d'une boucle de 100 × 150 ms.
-   Même plafond que `_workspace_browser.mjs` (`BOOT_MS`). Rend la cible `page` de `/json/list`. */
+   au hasard ne garantit pas : un port déjà pris, Chrome n'y écoute jamais). On attend une CONDITION (le fichier, puis
+   une réponse de Chrome), sous un plafond large et borné : un premier démarrage de Chrome sur une machine chargée
+   dépasse les 15 s d'une boucle de 100 × 150 ms. Même plafond que `_workspace_browser.mjs` (`BOOT_MS`).
+   `devtoolsPort(profile)` rend le port dès que `/json/version` répond ; `devtoolsPage(profile)` rend la cible `page`
+   de `/json/list`. Tout harnais navigateur lance Chrome ainsi (`test_browser_harness_safety.py`). */
 export const DEVTOOLS_BOOT_MS=60000;
-export async function devtoolsPage(profile, bootMs=DEVTOOLS_BOOT_MS){
-  const file=join(profile,'DevToolsActivePort'),started=Date.now(),deadline=started+bootMs;
+const pause=ms=>new Promise(r=>setTimeout(r,ms));
+function bootError(started, port, what){
+  return new Error(`Chrome n'a pas ouvert son port de débogage en ${Math.round((Date.now()-started)/1000)} s`
+    +(port?` (port ${port} lu, ${what})`:' (DevToolsActivePort absent)'));
+}
+function portIn(profile){
+  const file=join(profile,'DevToolsActivePort');
+  if(!existsSync(file))return null;
+  const first=readFileSync(file,'utf8').split(/\r?\n/)[0].trim();
+  return /^\d+$/.test(first)?Number(first):null;
+}
+export async function devtoolsPort(profile, bootMs=DEVTOOLS_BOOT_MS){
+  const started=Date.now(),deadline=started+bootMs;
   let port=null;
   while(Date.now()<deadline){
-    if(!port&&existsSync(file)){
-      const first=readFileSync(file,'utf8').split(/\r?\n/)[0].trim();
-      if(/^\d+$/.test(first))port=Number(first);
+    port=port||portIn(profile);
+    if(port){
+      try{if((await fetch(`http://127.0.0.1:${port}/json/version`)).ok)return port}
+      catch(_){/* Chrome n'écoute pas encore */}
     }
+    await pause(150);
+  }
+  throw bootError(started, port, 'aucune réponse');
+}
+export async function devtoolsPage(profile, bootMs=DEVTOOLS_BOOT_MS){
+  const started=Date.now(),deadline=started+bootMs;
+  let port=null;
+  while(Date.now()<deadline){
+    port=port||portIn(profile);
     if(port){
       try{
         const list=await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
@@ -59,10 +82,9 @@ export async function devtoolsPage(profile, bootMs=DEVTOOLS_BOOT_MS){
         if(page&&page.webSocketDebuggerUrl)return page;
       }catch(_){/* Chrome n'écoute pas encore */}
     }
-    await new Promise(r=>setTimeout(r,150));
+    await pause(150);
   }
-  throw new Error(`Chrome n'a pas ouvert son port de débogage en ${Math.round((Date.now()-started)/1000)} s`
-    +(port?` (port ${port} lu, aucune page)`:' (DevToolsActivePort absent)'));
+  throw bootError(started, port, 'aucune page');
 }
 
 export function disposeChromeOnExit(chrome, profile){
