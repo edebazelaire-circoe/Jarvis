@@ -354,6 +354,14 @@ reste un doublon pour Core (`duplicate=true`) et pour Symphonia (`client_request
 porte d'entrée que `continuous_brain` (`brain-turns`), donc le même orchestrateur et le même PA (§ 5) : rien de
 nouveau côté Core ni côté Symphonia. Une demande vide n'est jamais soumise (`empty_request`).
 
+**Demande gardée jusqu'à sa délégation.** La demande accumulée n'est close que par la délégation qui la porte (ou la
+fin de séance), jamais par un silence : une pause de la personne > `REQUEST_STALE_GAP_S` (8 s) après un réflexe du
+modèle (« D'accord ») ne l'efface plus (2026-12-11 : « …la page des agences s'il te plaît » perdue, la délégation ne
+portait que le « C'est fait » fantôme, et le PA reprenait un vieux sujet). Une délégation porte donc tout ce qui a été
+dit depuis la précédente, borné par `MAX_REQUEST_DELTAS` / `MAX_REQUEST_UTF8` (le plus ancien d'abord) : mieux vaut une
+phrase de trop que la demande perdue. Trace `voice.live.request_boundary` : `decision` = `kept_over_model_speech`
+(pause courte) ou `kept_after_gap` (pause > seuil ; l'ancienne décision `expired` n'existe plus).
+
 **Retour.** La réponse du PA revient par `brain.speech.requested` → SpeechScheduler (sa politique de présentation,
 de péremption et d'abandon est celle de `continuous_brain`) → `LiveFrontendSession.speak` → `session.commentary.append`
 portant **le `delegation_id` de la délégation**, comme le demande le contrat fournisseur (« include it unchanged in
