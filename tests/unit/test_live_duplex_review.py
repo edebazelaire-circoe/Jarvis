@@ -329,25 +329,38 @@ async def test_model_backchannel_during_a_pause_keeps_the_start_of_the_request(t
         await asyncio.wait_for(reader, 1)
 
 
-async def test_model_answer_followed_by_a_long_user_silence_closes_the_previous_request(tmp_path):
+async def test_long_user_silence_after_a_model_reflex_keeps_the_undelegated_request(tmp_path):
+    # Coupure du 2026-12-11 : « …la page des agences s'il te plaît » (réflexe
+    # « D'accord » du modèle, 21 s avant « plaît ») était effacée ; la
+    # délégation ne portait que le « C'est fait » fantôme.
     wire, core = LiveWire(), BrainCore()
     journal = RuntimeJournal(tmp_path)
     session = await live_session(wire, core, journal=journal)
     session.request_stale_gap_s = .05
     reader = drain(session)
-    try:
-        user_says(wire, "i0", "Merci", 0)
-        model_says(wire, "o0", "Avec plaisir.", 300)
+
+    async def heard(count):
         async with asyncio.timeout(1):
-            while session.input_observation_revision < 1:
+            while session.input_observation_revision < count:
                 await asyncio.sleep(0)
+    try:
+        user_says(wire, "i0", "Est-ce que tu peux m'afficher euh dans Symphonia", 0)
+        user_says(wire, "i1", " la page des agences s'il te", 1000)
+        model_says(wire, "o0", "D'accord", 1500)
+        model_says(wire, "o1", ",", 1700)
+        await heard(2)
         await asyncio.sleep(.15)
-        user_says(wire, "i1", "Lance la vidéo", 9000)
-        delegate(wire, "d1", "item-l", 9500)
+        user_says(wire, "i2", " plaît", 22600)
+        await heard(3)
+        user_says(wire, "i3", " C'est fait", 23000)
+        delegate(wire, "d1", "item-m", 23500)
         await wait_turns(session, core)
-        assert core.turns[0][1]["content"] == "Lance la vidéo"
+        content = core.turns[0][1]["content"]
+        assert "la page des agences" in content and content.endswith("C'est fait")
         rows = [row for row in read_jsonl_tail(journal.trace_path) if row["kind"] == "voice.live.request_boundary"]
-        assert [(row["data"]["decision"], row["data"]["text"]) for row in rows] == [("expired", "Merci")]
+        assert [row["data"]["decision"] for row in rows] == ["kept_after_gap"]
+        assert "agences" in rows[0]["data"]["text"]
+        assert session.pending_request_text() is None
     finally:
         await asyncio.wait_for(session.close(), 3)
         await asyncio.wait_for(reader, 1)

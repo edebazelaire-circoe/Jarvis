@@ -34,8 +34,9 @@ from jarvis.v2_config import DEFAULT_LIVE_MODEL
 MAX_REQUEST_UTF8 = 8192
 MAX_REQUEST_DELTAS = 256
 #: Silence de l'utilisateur (entre deux mots transcrits) au-delà duquel, si le
-#: modèle a parlé entretemps, la demande précédente est close : il y a répondu
-#: seul. En deçà, c'est une pause au milieu d'une phrase, que la demande garde.
+#: modèle a parlé entretemps, la frontière est tracée `kept_after_gap` au lieu
+#: de `kept_over_model_speech`. Dans les deux cas la demande est GARDÉE : seule
+#: une délégation (ou la fin de séance) la clôt, jamais un silence.
 REQUEST_STALE_GAP_S = 8.0
 # MAX_APPEND_UTF8 vaut 500 côté adaptateur : on découpe sous cette borne pour
 # qu'un résultat de cerveau, régulièrement plus long, reste prononçable.
@@ -292,10 +293,15 @@ class LiveFrontendSession:
             self._request_bytes -= len(self._request_deltas.popleft().encode("utf-8"))
 
     def _continue_request(self, observed_ns: int) -> None:
-        """Keep the request across model speech, unless the user moved on.
+        """Keep the request across model speech, whatever the user's silence.
 
-        Only a long silence on the user's side, with the model speaking in
-        between, closes the previous request: the model then answered it alone.
+        A request is closed only by the delegation that carries it (or the end
+        of the session). A long silence with a model reflex in between used to
+        clear it (2026-12-11: « …la page des agences s'il te plaît » lost, the
+        delegation then carried only a phantom « C'est fait »). Losing the
+        request is worse than carrying an earlier sentence: it is kept, bounded
+        by MAX_REQUEST_DELTAS / MAX_REQUEST_UTF8, oldest first. The gap only
+        selects the trace decision.
         """
         last, self._request_last_input_ns = self._request_last_input_ns, observed_ns
         spoke, model_delta = self._request_model_spoke, self._request_model_delta
@@ -303,12 +309,9 @@ class LiveFrontendSession:
         if not spoke or not self._request_deltas or self._request_held:
             return
         gap_s = (observed_ns - last) / 1e9 if last is not None else None
-        expired = gap_s is not None and gap_s > self.request_stale_gap_s
+        after_gap = gap_s is not None and gap_s > self.request_stale_gap_s
         text = self.pending_request_text() or ""
-        if expired:
-            self._request_deltas.clear()
-            self._request_bytes = 0
-        self._trace_request("expired" if expired else "kept_over_model_speech", text, gap_s, model_delta)
+        self._trace_request("kept_after_gap" if after_gap else "kept_over_model_speech", text, gap_s, model_delta)
 
     def _trace_request(self, decision: str, text: str, gap_s: float | None, model_delta: str) -> None:
         # Diagnostic des coupures de parole : ce que le modèle a dit pendant la
