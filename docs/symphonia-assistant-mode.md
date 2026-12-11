@@ -681,6 +681,63 @@ et `.voice_heartbeat`, battement valable 5 s). Le Control Center les publie auss
   SHA-256 ; celui de Jarvis vérifie chaque valeur contre le source Cosmos. Changer le dessin de la boule = changer la
   fixture des deux côtés.
 
+## 8 ter. Sous-titres de Maestro — [construit] [éprouvé sur faux] (2026-12-11, branche `task/maestro-subtitles`)
+
+**Décision Humain (2026-12-11)** : des sous-titres dans **la fenêtre de Maestro** (tous thèmes, pas sur l'accueil de
+Symphonia), qui montrent **seulement la voix de Maestro** — jamais ce que la personne dit. Valable dans tous les modes
+(local et assistant), toutes les compositions vocales qui passent par le bridge (Duplex GPT-Live, `continuous_brain`,
+Realtime).
+
+**Source du texte.** La transcription de sortie du fournisseur : `realtime.assistant_transcript_delta` (fragments) et,
+quand le fournisseur en donne une, `realtime.assistant_transcript` (finale, qui remplace les fragments). Un réflexe
+GPT-Live et une réponse du PA prononcée par la surface passent par le même chemin. La transcription de l'entrée
+(`realtime.transcript_delta`, `realtime.transcript`) n'y entre jamais.
+
+**Écriture (Voice, `jarvis/runtime/maestro_captions.py`, `MaestroCaptions`).**
+
+- Le bridge (`RealtimeConversationBridge._dispatch`) copie chaque message de texte de sortie dans **sa file de
+  lecture** : il n'est écrit (`_show_caption`) qu'une fois joué l'audio reçu avant lui — le texte suit la voix au lieu
+  de la devancer (le fournisseur génère plus vite que le temps réel).
+- Une sortie à la fois, identifiée comme le fait le bridge (`speech_id`, sinon `output_id`) : une nouvelle sortie
+  remplace la précédente.
+- **Barge-in** (`_barge_in`, au même point que `_drop_audio_before`) : le sous-titre est effacé, et la sortie coupée
+  n'en écrit plus (le texte encore en file ou encore en vol est jeté, comme son audio). Fin de séance du bridge : effacé.
+  `VisualSignalBus.reset()` (donc `offline()`) l'efface aussi.
+- Fichier `<racine runtime>/.voice_caption` : `{"id", "text", "final", "ts"}`, réécrit au plus toutes les 100 ms
+  (`WRITE_EVERY_S`, le dernier texte part toujours), fin du texte gardée sur 4 000 caractères.
+- **Une panne de sous-titre n'arrête jamais la voix** : l'exception est tracée une fois par séance
+  (`voice.caption_failed`, `code` `caption_write_failed` | `caption_clear_failed`) et la lecture continue.
+
+**Lecture (Control Center).** `GET /api/maestro/caption` (`read_caption`), dans `READ_GUARDED_ROUTES` (boucle locale ;
+le texte de Maestro ne sort pas de la machine par cette route) ; rien n'est journalisé par lecture :
+
+```json
+{"schema": "maestro.caption", "schema_version": 1, "online": true, "state": "speaking",
+ "id": "speech-1", "text": "Bonjour, je regarde.", "final": false, "age_ms": 120}
+```
+
+`online` et `state` suivent la règle de `/api/maestro/activity` (`read_voice_signal`). Voice hors ligne, fichier
+absent, abîmé ou plus vieux que 60 s (`MAX_AGE_S`) : `text` vide, `id` et `age_ms` nuls. La route
+`/api/maestro/activity` reste **sans contenu** (§ 8 bis) : les sous-titres ont leur propre route.
+
+**Affichage (fenêtre, `control_center_work.js`, `maestroCaptions`).**
+
+- Une bande centrée en bas de la fenêtre, au-dessus du visualiseur, sans capter la souris (`pointer-events: none`),
+  `role="status"`, `aria-live="off"` (Maestro le dit déjà à voix haute).
+- **Seule la phrase en cours**, entière ; une phrase de plus de 130 caractères passe par tranches de mots, comme un
+  sous-titre de film — jamais de « … » ni de coupe au milieu d'un mot.
+- Visible pendant que la boule est `speaking`, puis 2,5 s après la fin de la parole ou le dernier mot ; une fois
+  effacé, le même sous-titre ne revient pas au début de la parole suivante. Effacé par Voice (barge-in) : disparaît
+  tout de suite. Un vieux sous-titre trouvé au chargement de la page ne s'affiche pas (`age_ms`).
+- Lecture toutes les 200 ms pendant la parole ou tant qu'un sous-titre est affiché, toutes les 600 ms sinon, jamais
+  page masquée, une à la fois. Enveloppe étrangère ignorée ; un échec dit une fois sur la console, son retour aussi ;
+  une route absente (404, Control Center plus ancien) arrête la lecture jusqu'au rechargement.
+
+**Tests.** `tests/unit/test_maestro_captions.py` (écrivain, lecture, route, bridge : texte au rythme de l'audio joué,
+barge-in, parole de l'utilisateur exclue, panne sans effet sur la voix) ; `tests/unit/test_maestro_captions_window.py`
+(le vrai code de la fenêtre exécuté dans node). **Reste à éprouver** sur le poste Windows de l'Humain avec GPT-Live
+réel : rythme perçu du texte par rapport à la voix.
+
 ## 9. Lancement, focus, amorçage — Desktop
 
 Contrat demandé par la tâche sœur `symphonia-desktop-shell-pa-v1` : Desktop lance Jarvis, ne le reconstruit pas.
