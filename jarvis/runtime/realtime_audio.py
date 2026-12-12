@@ -1805,6 +1805,14 @@ class RealtimeConversationBridge:
         # Voir `_on_barge_timeout` et `_late_barge_confirmation`.
         self._barge_rejected_at: float | None = None
         self._barge_rejections = 0
+        # -- Confirmation par la transcription (fil GPT-Live, 12/12/2026) ------
+        # Le fil Live n'émet jamais `speech_started` : le seul signe que le
+        # fournisseur a entendu des mots est la transcription de l'entrée. Elle
+        # confirme le candidat acoustique ouvert à `_barge_candidate_at`, si ce
+        # qu'elle dit n'est pas ce que JARVIS vient lui-même de prononcer.
+        self._barge_candidate_at: float | None = None
+        self._barge_user_text = ""
+        self._recent_assistant_text = ""
         # -- La main tenue par le cerveau, sans un mot (19/09/2026) -----------
         # Corrélation du tour confié au cerveau qui n'a pas encore ouvert la
         # bouche, et l'instant où il est parti. Tant qu'elle vaut quelque chose,
@@ -2046,6 +2054,8 @@ class RealtimeConversationBridge:
         self._barge_pending_token += 1
         self._barge_rejected_at = None
         self._barge_rejections = 0
+        self._barge_candidate_at = None
+        self._barge_user_text = ""
         self._last_engaged = self._clock()
         if self._live_output_identity in self._received_outputs:
             self._canonical_playback(self._received_outputs[self._live_output_identity], terminal=True)
@@ -3493,11 +3503,13 @@ class RealtimeConversationBridge:
             self._barge_pending = True
             self._barge_pending_ducked = False
             self._barge_pending_token += 1
+            self._open_barge_candidate()
             await self._confirm_sustained_barge_in()
             return
         self._barge_pending = True
         self._barge_pending_ducked = False
         self._barge_pending_token += 1
+        self._open_barge_candidate()
         token = self._barge_pending_token
         self._trace(
             "voice.barge_in_pending",
@@ -3506,6 +3518,67 @@ class RealtimeConversationBridge:
                   **self._near_end_levels()},
         )
         asyncio.get_running_loop().call_later(self.barge_in_confirm_s, self._post, "barge_timeout", token)
+
+    #: Délai, depuis l'ouverture du dernier candidat acoustique, pendant lequel
+    #: la transcription de l'entrée vaut confirmation. Mesuré le 12/12/2026 sur
+    #: GPT-Live : « C'est bon » transcrit 1,47 s après le candidat.
+    TRANSCRIPT_BARGE_IN_WINDOW_S = 2.5
+    #: Lettres transcrites exigées avant de couper (« stop » en a quatre).
+    TRANSCRIPT_BARGE_IN_MIN_LETTERS = 3
+    #: Ce que JARVIS a dit récemment, en caractères, pour reconnaître l'écho transcrit.
+    RECENT_ASSISTANT_TEXT_CHARS = 600
+
+    def _open_barge_candidate(self) -> None:
+        self._barge_candidate_at = asyncio.get_running_loop().time()
+        self._barge_user_text = ""
+
+    @staticmethod
+    def _letters(text: str) -> str:
+        return "".join(char for char in fold_text(text) if char.isalnum())
+
+    def _note_assistant_text(self, text: str) -> None:
+        if text:
+            self._recent_assistant_text = (self._recent_assistant_text + text)[-self.RECENT_ASSISTANT_TEXT_CHARS:]
+
+    async def _transcript_barge_in(self, text: str) -> None:
+        """La transcription de l'entrée arrive pendant que JARVIS parle : couper ?
+
+        Sur le fil GPT-Live, aucun `speech_started` ne vient jamais confirmer un
+        candidat acoustique ; la décision locale seule échoue quand l'annulation
+        d'écho du poste étouffe la voix proche (12/12/2026 : « C'est bon, c'est
+        ok ça » transcrit, et 33 s de réponse jouées jusqu'au bout). Des mots
+        transcrits sont une preuve plus forte qu'un VAD : on coupe, à deux
+        conditions. Un candidat acoustique récent doit avoir ouvert la garde
+        (sinon le fournisseur n'a pu entendre que l'écho d'avant la garde), et
+        ces mots ne doivent pas être ceux que JARVIS vient de prononcer.
+        """
+
+        if not text or not self.continuous or not self._floor_live() or not self._output_live():
+            return
+        if self.barge_in_authority is not BargeInAuthority.ACOUSTIC:
+            return
+        opened = self._barge_candidate_at
+        now = asyncio.get_running_loop().time()
+        if opened is None or now - opened > self.TRANSCRIPT_BARGE_IN_WINDOW_S:
+            self._barge_user_text = ""
+            return
+        self._barge_user_text = (self._barge_user_text + text)[-200:]
+        heard = self._letters(self._barge_user_text)
+        if len(heard) < self.TRANSCRIPT_BARGE_IN_MIN_LETTERS:
+            return
+        if heard in self._letters(self._recent_assistant_text):
+            # L'écho de JARVIS transcrit comme une entrée : surtout ne pas se couper soi-même.
+            return
+        self._trace(
+            "voice.barge_in_transcript_confirmed",
+            "Mots de l'utilisateur transcrits pendant que JARVIS parle : coupure",
+            data={"conversation_id": self.conversation_id,
+                  "session_id": str(getattr(self.session, "session_id", "")) or None,
+                  "after_candidate_ms": round((now - opened) * 1000),
+                  "letters": len(heard), "was_confirming": self._barge_confirming,
+                  "decider": self.barge_in_decider, **self._near_end_levels()},
+        )
+        await self._barge_in()
 
     async def _on_barge_timeout(self, token: object) -> None:
         if not self._barge_pending or token != self._barge_pending_token or self._barge_confirming:
@@ -3704,12 +3777,26 @@ class RealtimeConversationBridge:
         now = loop.time()
         rejection = self._accumulate_barge_evidence(now)
         if rejection is not None:
+            if self._local_decides_barge_in() and self._barge_evidence_sufficient():
+                # La voix s'est tue avant la fin de la fenêtre, mais la preuve
+                # exigée à son terme est déjà là (10/12/2026 : 550 ms de voix,
+                # 30 dB de marge, rejetée à 896 ms sur 900). Trancher, pas jeter.
+                await self._decide_sustained_barge_in()
+                return
             await self._reject_barge_confirmation(rejection)
             return
         if now - self._barge_ducked_at < self.barge_in_sustain_s:
             loop.call_later(BARGE_IN_POLL_S, self._post, "barge_sustain", self._barge_pending_token)
             return
         await self._decide_sustained_barge_in()
+
+    def _barge_evidence_sufficient(self) -> bool:
+        """La preuve locale accumulée suffit-elle déjà à la décision de fin de fenêtre ?"""
+
+        if self._barge_counters is None or not self._barge_frames_seen:
+            return False
+        return (self._barge_voiced_seen * NEAR_END_FRAME_MS >= self.barge_in_min_voiced_ms
+                and self._barge_peak_margin_db >= self.barge_in_min_margin_db)
 
     async def _decide_sustained_barge_in(self, *, require_provider_speech: bool = True) -> None:
         """Fin de la fenêtre : couper seulement sur une preuve locale tenue.
@@ -4701,8 +4788,13 @@ class RealtimeConversationBridge:
             # révisable, pas un tour adressé (Décisions 07 et 10). Elle
             # ne réarme pas le délai, et elle n'est pas journalisée :
             # elle arrive plusieurs fois par seconde. Elle prouve en revanche
-            # que l'utilisateur parle : l'orbe passe au vert.
+            # que l'utilisateur parle : l'orbe passe au vert. Sur le fil Live,
+            # c'est aussi la seule confirmation d'une reprise de parole.
+            await self._transcript_barge_in(str((event.payload or {}).get("text") or ""))
             await self._note_user_voice()
+        elif event.message_type == "realtime.assistant_transcript_delta":
+            # Ce que JARVIS dit, pour reconnaître son propre écho transcrit.
+            self._note_assistant_text(str((event.payload or {}).get("text") or ""))
             await self._call(self.on_ambient)
         elif event.message_type == "realtime.brain_pending":
             # Le cerveau se met au travail, annoncé par la façade duplex faute
