@@ -33,6 +33,8 @@ class VisualSignalBus:
         self.state("idle")
         self.alert(None)
         (self.root / ".voice_waveform").unlink(missing_ok=True)
+        # Sous-titre de Maestro (`maestro_captions.py`) : une voix arrêtée ne laisse pas sa dernière phrase.
+        (self.root / ".voice_caption").unlink(missing_ok=True)
         self.authorization(None)
         self.capture(None)
         self.presentation(None)

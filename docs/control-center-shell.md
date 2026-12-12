@@ -244,6 +244,7 @@ override native dialog inertness.
 | 30 | `#toolWheel` | `control_center.html` | `#toolWheel` | wheel anchor at rest |
 | 30 | `#barehandsPalette` | `control_center_barehands_hud.js` | `#${DOM.paletteId}` | below the Bare Hands control and its selector, which open over it |
 | 30 | `#presentationRail` | `control_center_presentation_rail.js` | `#${DOM.hostId}` | workspace rail band (right zone) outside the Studio; side panels (33) open over it |
+| 31 | `#maestroCaption` | `control_center_work.js` | `.maestro-caption` | Maestro's subtitles ([symphonia-assistant-mode.md](symphonia-assistant-mode.md) § 8 ter): bottom-centre band above the face and the wheel at rest, under the launcher, the bottom cards and every panel; lifted above the bottom cards that cross its axis; never catches the mouse |
 | 32 | `.dock` | `control_center.html` | `.dock` | launcher |
 | 32 | `#railDock` | `control_center.html` | `#railDock` | the « Présentations » and « Chat » icon buttons (right edge), same class as the launcher |
 | 32 | `#barehandsHud` | `control_center_barehands_hud.js` | `#${DOM.hostId} .bh-hud-btn` | Bare Hands control button |
