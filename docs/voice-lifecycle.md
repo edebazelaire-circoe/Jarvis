@@ -206,6 +206,42 @@ the voice ledger (`POST /v1/conversations/{id}/voice/session/settle`, only for a
 bind is refused (`voice_ledger_bind_rejected`). Automatic openings (speech, end of task) never crash Voice: a failure is
 traced `voice.unattended_activation_failed` and the voice rests.
 
+### Mute buttons (user card 2026-12-12, Slice 16)
+
+Two round buttons « comme dans Teams » in Maestro's window, top-right, right of the live / Symphonia chip
+([control-center-shell.md](control-center-shell.md) › *Zones*), shown while Voice runs, in local and assistant mode:
+
+| Button | What it does | Where it is cut |
+| --- | --- | --- |
+| « Couper le micro » (`#muteMicrophone`) | Maestro hears **nothing**; the person talks to others; the session stays open, nothing restarts | `SoundDeviceRealtimeAudio` input callback: each captured block becomes the same length of silence **before** the duplex capture, the owner verifier and the send queue (so no near-voice signal, no barge-in, no green orb, no provider speech); the near-voice memory is forgotten and the echo gate closed without learning (`set_input_muted`). At rest: the wake word's microphone and the IDLE speech detector are suspended (`wakeword.suspend_for_active_session`, `_set_speech_listening(False)`); the **manual key stays armed** |
+| « Couper le son » (`#muteSound`) | cuts Maestro's voice | a mute multiplier in `SoundDeviceRealtimeAudio._apply_gain`, separate from the barge-in gain (which `stop_output` resets to 1.0): the device plays silence in real time, so the playback cursor, barge-in truncation and end-of-speech proof stay right (a muted write is never `_write_incomplete`); the subtitles keep showing in sync |
+
+- **State.** Held by `PersistentVoiceRuntime` (`set_microphone_muted`, `set_sound_muted`, `mute_report`), applied to
+  the session's audio at once and re-applied to every new audio object (`activate`), so it **survives a session
+  re-open**. It **resets to unmuted when Maestro (the Voice process) restarts**, a voice-stack switch included:
+  `VisualSignalBus.reset()` at Voice start removes both files.
+- **Mic mute and the timers (decision 2026-12-12).** Muted time counts as **silence**: the session closes to IDLE
+  after the usual inactivity delay and IDLE falls to SLEEP as in a silent room, so a muted Maestro never keeps a
+  billed GPT-Live session open. **Unmuting is an engagement**, like a wake: session open → inactivity delay re-armed;
+  at rest → the wake word resumes and, where IDLE exists (Duplex rest levels with the speech detector), Voice goes
+  back to IDLE with the SLEEP clock restarted, so the person simply speaks and the first words reopen the session
+  (pre-roll). A key press or the end of a whole task still opens a session while muted: it opens muted.
+- **Wire.** The window → `POST /api/voice/mute` `{"microphone": bool}` and/or `{"sound": bool}` (anything else:
+  400 `voice_mute_invalid`; Voice not beating or older than the buttons: 409 `voice_mute_unavailable`, nothing
+  written) → the Control Center writes the **whole wanted state** with a new `request_id` to
+  `<runtime root>/.voice_mute_request` (a pending request is the base of the next one: two quick clicks never undo
+  each other) → Voice (`jarvis/runtime/voice_mute.py`, `voice_mute_loop`, every 150 ms) applies it and publishes what
+  it really applies to `.voice_mute` (`microphone`, `sound`, `request_id`) → `/api/status` `voice_mute`
+  (`available`, `microphone`, `sound`, `pending`, `wanted`). The buttons show only what Voice applies; a request not
+  yet applied shows the wanted state with `aria-busy` and « (en cours…) » in the name, never as done.
+- **Visible.** `aria-pressed`, crossed icon and red ink when muted; name and `title` say what a click does
+  (« Couper le micro » / « Rendre le micro »). A refused click is a toast and a console line.
+- **Journal.** `voice.mute.requested` (Control Center), `voice.mute.refused` (`code`), `voice.mute.applied`,
+  `voice.mute.microphone` / `voice.mute.sound` (`muted`, `source`, `runtime_state`, `rest_level`, `session_audio`),
+  `voice.mute.request_invalid`, `voice.mute.apply_failed` (once per episode; Voice keeps running).
+- **Tests.** `tests/unit/test_voice_mute.py` (real PortAudio callback, gain, runtime across a re-open, rest levels,
+  the wire and its refusals), `tests/unit/test_voice_mute_browser.py` (Chrome: place, no overlap, states, click).
+
 ### Notifications: whole tasks only
 
 Voice and Control Center report **only the end of a whole task**, never a sub-task nor an intermediate step, and

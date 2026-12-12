@@ -436,6 +436,16 @@ class SoundDeviceRealtimeAudio:
         # Gain des prochains blocs ; un candidat faible ne le change jamais.
         self._output_gain = 1.0
         self._applied_gain = 1.0
+        # Boutons « couper le micro » / « couper le son » de la fenêtre de Maestro (Slice 16,
+        # `docs/voice-lifecycle.md` › *Mute buttons*). Tenus par `PersistentVoiceRuntime` et reposés sur chaque
+        # nouvel objet audio. Le micro coupé : chaque bloc capté devient du silence AVANT tout traitement (capture
+        # duplex, vérificateur du propriétaire, file d'envoi) — Maestro n'entend rien, la séance reste ouverte. Le son
+        # coupé : un multiplicateur distinct du gain du barge-in (que `stop_output` remet à 1.0), appliqué dans
+        # `_apply_gain` ; le périphérique joue du silence en temps réel, donc curseur de lecture, troncature et fin de
+        # parole restent justes.
+        self._input_muted = False
+        self._output_muted = False
+        self._applied_mute = 1.0
         # Les deux sens n'ont pas forcément la même fréquence : OpenAI Realtime
         # travaille en 24 kHz dans les deux sens, Gemini Live veut 16 kHz en
         # entrée et rend 24 kHz. `sample_rate` reste celui de l'entrée, car
@@ -547,6 +557,10 @@ class SoundDeviceRealtimeAudio:
             if loop is None or self._closing:
                 return
             raw = bytes(indata)
+            if self._input_muted:
+                # Micro coupé : la même longueur de silence suit le chemin normal (horloge de la capture, référence
+                # d'écho consommée, flux du fournisseur vivant), sans un échantillon de la pièce.
+                raw = bytes(len(raw))
             capture = self.capture
             try:
                 if capture is None:
@@ -745,18 +759,59 @@ class SoundDeviceRealtimeAudio:
 
         self._output_gain = max(0.0, min(1.0, float(gain)))
 
+    @property
+    def input_muted(self) -> bool:
+        return self._input_muted
+
+    @property
+    def output_muted(self) -> bool:
+        return self._output_muted
+
+    def set_input_muted(self, muted: bool) -> None:
+        """Couper / rendre le micro (bouton de la fenêtre). Lu par le thread PortAudio au bloc suivant.
+
+        Coupé : la mémoire de la voix proche est oubliée tout de suite (sinon `input_speech_active` resterait vrai
+        `NEAR_END_HOLD_S` et tiendrait la séance sur une voix que Maestro n'entend plus) et la garde d'écho est
+        refermée sans apprendre.
+        """
+
+        muted = bool(muted)
+        if muted == self._input_muted:
+            return
+        self._input_muted = muted
+        if muted:
+            self._last_near_end_at = None
+            self._voiced_marks.clear()
+            self.release_near_end(learn=False)
+
+    def set_output_muted(self, muted: bool) -> None:
+        """Couper / rendre le son de Maestro (bouton de la fenêtre), en rampe sur le bloc suivant."""
+
+        self._output_muted = bool(muted)
+
     def _apply_gain(self, block: bytes) -> bytes:
-        """Appliquer le gain courant, en rampe sur le bloc pour éviter un clic."""
+        """Appliquer le gain courant et la coupure du son, en rampe sur le bloc pour éviter un clic.
+
+        Seul un gain réduit (barge-in) rend l'écriture incomplète : le son coupé joue la parole entière, en silence,
+        et sa fin se prouve comme d'habitude.
+        """
 
         target, start = self._output_gain, self._applied_gain
         self._applied_gain = target
-        if target == 1.0 and start == 1.0:
+        mute_target, mute_start = (0.0 if self._output_muted else 1.0), self._applied_mute
+        self._applied_mute = mute_target
+        if target == 1.0 and start == 1.0 and mute_target == 1.0 and mute_start == 1.0:
             return block
-        self._write_incomplete = True  # Includes a recovery ramp from reduced gain.
+        if target != 1.0 or start != 1.0:
+            self._write_incomplete = True  # Includes a recovery ramp from reduced gain.
         import numpy as np
 
         samples = np.frombuffer(block, dtype=np.int16).astype(np.float32)
         ramp = np.linspace(start, target, num=len(samples), dtype=np.float32) if start != target else target
+        if mute_start != mute_target:
+            ramp = ramp * np.linspace(mute_start, mute_target, num=len(samples), dtype=np.float32)
+        elif mute_target == 0.0:
+            ramp = ramp * 0.0
         return np.clip(samples * ramp, -32768, 32767).astype(np.int16).tobytes()
 
     #: Plafond de la parole d'IDLE amorcée (`prime_input`), en secondes : la file d'envoi tient 64 blocs
