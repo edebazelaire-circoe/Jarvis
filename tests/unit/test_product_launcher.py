@@ -370,3 +370,24 @@ def test_a_reused_pid_is_never_taken_for_a_running_launcher(tmp_path):
     assert L.launcher_alive({"pid": 77, "process_ref": "78:123"}, pid_alive=lambda p: p == 77) is True
     for bad in (None, [], {"pid": "77"}, {"pid": True}, {"pid": 0}, {}):
         assert L.launcher_alive(bad, pid_alive=lambda _pid: True) is False
+
+
+def test_the_voice_is_launched_before_the_ui_answers_its_health_probe(tmp_path):
+    """Slice 12 : l'UI (5 s) ne retient plus le lancement de la Voix ; Core reste attendu avant les deux."""
+
+    seen: list[tuple[str, int]] = []
+    holder: dict = {}
+
+    def probe(url, headers=None):
+        spawned = holder["spawned"]
+        seen.append((url, len(spawned)))
+        return True, b"{}"
+
+    instance, spawned, _notices, _opened = launcher(tmp_path, probe=probe, stop_after=2.0)
+    holder["spawned"] = spawned
+    assert instance.run() == 0
+    core_probe = next(n for url, n in seen if url.endswith("/v1/health"))
+    ui_probe = next(n for url, n in seen if url.endswith("api/status"))
+    assert core_probe == 1, "UI et Voix attendent que Core réponde"
+    assert ui_probe == 3, "l'UI n'est sondée qu'une fois la Voix lancée"
+    assert [p.argv[-1] for p in spawned][:3] == ["core", "control-center", "voice"]

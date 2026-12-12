@@ -316,7 +316,7 @@ def view(**kw):
 @pytest.mark.parametrize("kw, state, code", [
     ({"voice_online": True, "runtime_state": "background"}, "sleep", None),
     ({"voice_online": True, "runtime_state": "active"}, "active", None),
-    ({"voice_online": True, "runtime_state": "connecting"}, "active", None),
+    ({"voice_online": True, "runtime_state": "connecting"}, "starting", "voice_connecting"),
     ({"voice_online": True, "runtime_state": "error"}, "degraded", "voice_runtime_error"),
     ({"preference": "off"}, "off", "voice_off"),
     ({"preference": "off", "voice_online": True, "runtime_state": "background"}, "stopping", "voice_stopping"),

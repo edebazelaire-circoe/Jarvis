@@ -217,7 +217,11 @@ offert seulement dans cet état et confirmé par un second clic, fait clore la
 session par Core (`POST /api/live/acknowledge-closed` →
 `/v1/live/sessions/{id}/acknowledge-closed`, preuve `operator_acknowledged`,
 usage observé conservé et jamais final). Voice relit Core chaque seconde et
-rouvre dès qu'aucune session n'est en suspens, sans relance.
+rouvre dès qu'aucune session n'est en suspens, sans relance. Si le processus Voix lui-même est
+mort (crash), Core n'attend ni le rattachement ni le bouton : dès que ce processus
+précis n'existe plus (pid et heure de création), il clôt la session avec la preuve
+`owner_process_exited` (trace `live.reaper.owner_exited`), et la Voix relancée
+rouvre aussitôt.
 
 The architecture does not say **who** may talk to JARVIS: that is the separate
 role of the conversation mode (`open_room` / `solo_owner`), set right below it in

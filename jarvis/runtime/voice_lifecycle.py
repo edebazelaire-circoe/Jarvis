@@ -68,6 +68,7 @@ VOICE_NOT_LAUNCHED = "voice_not_launched"
 VOICE_NOT_RUNNING = "voice_not_running"
 VOICE_RUNTIME_ERROR = "voice_runtime_error"
 VOICE_STARTING = "voice_starting"
+VOICE_CONNECTING = "voice_connecting"
 VOICE_STOPPING = "voice_stopping"
 VOICE_PREFERENCE_UNREADABLE = "voice_preference_unreadable"
 
@@ -87,6 +88,7 @@ MESSAGES: Mapping[str, str] = {
                                   "Rallumez-la ou coupez-la pour l'enregistrer de nouveau."),
     VOICE_RUNTIME_ERROR: "La voix est en erreur. Elle revient en veille d'elle-même ; sinon, coupez-la puis rallumez-la.",
     VOICE_STARTING: "La voix démarre…",
+    VOICE_CONNECTING: "La voix se connecte…",
     VOICE_STOPPING: "La voix s'arrête…",
 }
 
@@ -305,7 +307,10 @@ def project(*, preference: str, voice_online: bool, runtime_state: str | None, l
     elif preference == PREFERENCE_UNREADABLE:
         state, code = (STATE_STOPPING, VOICE_STOPPING) if voice_online else (STATE_DEGRADED, VOICE_PREFERENCE_UNREADABLE)
     elif voice_online:
-        if runtime_state in ("active", "connecting"):
+        if runtime_state == "connecting":
+            # Slice 12 : la session s'ouvre, elle n'est pas encore active (2026-12-12 : « active » dit 75 s trop tôt).
+            state, code = STATE_STARTING, VOICE_CONNECTING
+        elif runtime_state == "active":
             state = STATE_ACTIVE
         elif runtime_state == "error":
             state, code = STATE_DEGRADED, VOICE_RUNTIME_ERROR

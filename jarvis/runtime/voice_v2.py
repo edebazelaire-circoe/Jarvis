@@ -1150,7 +1150,11 @@ class PersistentVoiceRuntime:
             )
             await self.mute()
             raise ConfigurationError(message)
+        suspend_started = self.clock.now()
+        self._trace("voice.wake_suspend.begin", "Suspending the wake word for the active session")
         await self.wakeword.suspend_for_active_session()
+        self._trace("voice.wake_suspend.end", "Wake word suspended for the active session",
+                    data={"waited_s": round((self.clock.now() - suspend_started).total_seconds(), 3)})
         # La parole tampon d'IDLE n'est reprise que par la séance que cette parole a ouverte ;
         # pour tout autre déclencheur elle est jetée (rien de ce que le micro de repos a entendu ne survit).
         preroll = self._take_speech_preroll()

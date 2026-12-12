@@ -20,9 +20,33 @@ def _fit_lines(text: str, limit: int) -> str:
     return "\n".join(kept) if len(kept) > 1 else ""
 
 
+def _fit_briefing(text: str, limit: int) -> str:
+    """Le briefing de Speech dans `limit` octets, le contexte d'ouverture d'abord (Slice 11, `maestro-speech-owns-voice`).
+
+    Le briefing peut s'ouvrir par un bloc `contexte d'ouverture` séparé du reste par une ligne vide : il est servi avant les
+    éléments permanents, même seul sur une ligne (la règle « l'en-tête ne va pas seul » ne vaut que pour la liste
+    permanente) ; ce qui reste de la borne va à la liste permanente. Sans ce bloc : comportement historique."""
+
+    head, sep, tail = text.partition("\n\n")
+    if not sep:
+        return _fit_lines(text, limit)
+    kept, size = [], 0
+    for line in head.splitlines():
+        cost = len(line.encode("utf-8")) + (1 if kept else 0)
+        if size + cost > limit:
+            break
+        kept.append(line)
+        size += cost
+    opening = "\n".join(kept)
+    if not opening:
+        return _fit_lines(tail, limit)
+    standing = _fit_lines(tail, limit - size - 2)
+    return f"{opening}\n\n{standing}" if standing else opening
+
+
 def selected_voice_context(context: dict) -> VoiceContext:
     briefing = context.get(CONTEXT_BRIEFING_KEY)
-    briefing = _fit_lines(briefing, MAX_BRIEFING_BYTES) if isinstance(briefing, str) else ""
+    briefing = _fit_briefing(briefing, MAX_BRIEFING_BYTES) if isinstance(briefing, str) else ""
     task_context = context.get("switch_task_context")
     task_context = task_context if isinstance(task_context, str) and 0 < len(task_context) <= 4096 else ""
     # Without a briefing the historical budget (8192 characters of turns) is unchanged; with one, the turns share

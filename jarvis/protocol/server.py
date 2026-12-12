@@ -678,6 +678,9 @@ class LocalProtocolServer:
         if evidence is LiveCloseEvidence.OPERATOR_ACKNOWLEDGED:
             # Seul le constat explicite de l'utilisateur (route ci-dessous) la pose.
             raise ValueError("operator acknowledgement has its own route")
+        if evidence is LiveCloseEvidence.OWNER_PROCESS_EXITED:
+            # Constat de Core seul (son reaper), jamais une affirmation d'un client.
+            raise ValueError("owner process exit is observed by Core only")
         return self._live_response(await self.core.live_lifecycle.finalize(
             request.match_info["session_id"], body["owner_incarnation_id"],
             body["owner_epoch"], body["expected_revision"], body["provider_session_id"],

@@ -180,6 +180,10 @@ def detection_trace_data(engine: object, keyword: str, provider: str | None) -> 
     return data
 
 
+class _BuildAbandoned(Exception):
+    """`start()` rend le verrou : la construction du moteur continue sans lui."""
+
+
 class OwnStreamWakeWordBackend:
     """`WakeWordBackend` qui ouvre son propre micro et fait l'inférence hors rappel."""
 
@@ -225,6 +229,13 @@ class OwnStreamWakeWordBackend:
         #: est rendu, jamais au moment où le moteur détecte.
         self.last_detection: dict[str, object] | None = None
         self._lock = asyncio.Lock()
+        #: Construction du moteur en cours (partagée entre `start()` successifs) ; voir `_build_engine`.
+        self._inflight: asyncio.Future[Any] | None = None
+        self._build_waiters = 0
+        self._build_orphaned = False
+        self._build_t0 = 0.0
+        #: Levé par `suspend()` : un `start()` qui attend la construction rend le verrou.
+        self._abandon = asyncio.Event()
         self._loop: asyncio.AbstractEventLoop | None = None
         self._stream: Any = None
         self._run: _Run | None = None
@@ -275,8 +286,12 @@ class OwnStreamWakeWordBackend:
             self._input_failed(exc)
             return
         self._loop = asyncio.get_running_loop()
+        self._abandon.clear()
+        self._build_orphaned = False
         try:
             engine = await self._build_engine()
+        except _BuildAbandoned:
+            return
         except Exception as exc:  # noqa: BLE001 - dit, jamais fatal
             self._engine_failed("wake_engine_unavailable", exc)
             return
@@ -316,38 +331,70 @@ class OwnStreamWakeWordBackend:
         )
 
     async def _build_engine(self) -> Any:
-        """Construire le moteur dans un thread, sans jamais le laisser fuir.
+        """Construire le moteur dans un thread, sans jamais le laisser fuir ni bloquer une séance.
 
-        Si la tâche est annulée pendant la construction (arrêt pendant le
-        premier chargement), le thread finit quand même : le moteur qu'il rend
-        n'a plus de destinataire. Exactement un des deux côtés le supprime, selon
-        qui arrive le dernier sous le verrou.
+        La construction (jusqu'à 79 s à froid sur disque dur) n'est jamais
+        annulée : elle est **partagée**. Si `suspend()` demande l'arrêt pendant
+        qu'elle tourne, `start()` rend le verrou (`_BuildAbandoned`) et le
+        thread continue ; le `start()` suivant reprend la même construction au
+lieu d'en lancer une seconde. Si la tâche est annulée ou si le détecteur est
+        fermé, le moteur que le thread finira par rendre n'a plus de
+        destinataire : il est supprimé dès qu'il arrive.
         """
 
-        lock = threading.Lock()
-        state: dict[str, Any] = {"abandoned": False, "engine": None}
-
-        def work() -> None:
-            engine = self.engine_factory()
-            with lock:
-                abandoned = state["abandoned"]
-                if not abandoned:
-                    state["engine"] = engine
-            if abandoned:
-                self._delete_engine(engine, from_thread=True)
-
+        fut = self._inflight
+        if fut is None:
+            self._trace("wake.own_stream.engine_build_started", "Construction du moteur de mot d'éveil démarrée",
+                        keyword=self.keyword)
+            fut = asyncio.ensure_future(asyncio.to_thread(self.engine_factory))
+            fut.add_done_callback(self._on_build_done)
+            self._inflight = fut
+            self._build_t0 = self.clock()
+        self._build_waiters += 1
+        abandon = asyncio.ensure_future(self._abandon.wait())
         try:
-            await asyncio.to_thread(work)
+            await asyncio.wait({fut, abandon}, return_when=asyncio.FIRST_COMPLETED)
         except asyncio.CancelledError:
-            with lock:
-                state["abandoned"] = True
-                orphan, state["engine"] = state["engine"], None
-            if orphan is not None:
-                self._delete_engine(orphan)
+            self._release_build(fut)
             raise
-        with lock:
-            engine, state["engine"] = state["engine"], None
+        finally:
+            abandon.cancel()
+            self._build_waiters -= 1
+        if not fut.done():
+            self._trace(
+                "wake.own_stream.engine_build_abandoned",
+                "Construction du moteur laissée en arrière-plan : une séance vocale a besoin du micro",
+                keyword=self.keyword, waited_s=round(self.clock() - self._build_t0, 3),
+            )
+            raise _BuildAbandoned
+        self._inflight = None
+        engine = fut.result()
+        self._trace("wake.own_stream.engine_build_finished", "Moteur de mot d'éveil construit",
+                    keyword=self.keyword, build_s=round(self.clock() - self._build_t0, 3))
         return engine
+
+    def _on_build_done(self, fut: Any) -> None:
+        """Un moteur rendu alors que plus personne ne l'attend (annulation, fermeture) est supprimé."""
+
+        if fut.cancelled():
+            return
+        if fut.exception() is not None:
+            if self._inflight is fut:
+                self._inflight = None
+            return
+        if self._build_waiters == 0 and (self._closed or self._build_orphaned):
+            if self._inflight is fut:
+                self._inflight = None
+            self._delete_engine(fut.result())
+
+    def _release_build(self, fut: Any) -> None:
+        """Le seul demandeur a été annulé : la construction n'a plus de destinataire."""
+
+        self._build_orphaned = True
+        if fut.done() and not fut.cancelled() and fut.exception() is None:
+            if self._inflight is fut:
+                self._inflight = None
+            self._delete_engine(fut.result())
 
     def _open_with_fallback(self, sd: Any, engine: Any, run: _Run) -> Any:
         engine_rate = int(engine.sample_rate)
@@ -587,6 +634,10 @@ class OwnStreamWakeWordBackend:
     # -- WakeWordBackend ---------------------------------------------------
 
     async def suspend(self) -> None:
+        # Sans prendre le verrou : un `start()` qui attend la construction du moteur
+        # le rend aussitôt (la séance vocale n'attend jamais le détecteur).
+        if self._build_waiters:
+            self._abandon.set()
         async with self._lock:
             await self._stop_locked()
 

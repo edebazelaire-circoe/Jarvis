@@ -121,6 +121,39 @@ LIVE_REFLEX_FRAME = ("Accusé de réception (sans aucun contenu) : en UNE très 
                      "personne d'autre. Sens : ")
 
 
+# ---------------------------------------------------------------------- l'ouverture dite par la voix (Slice 11)
+#
+# Speech lié : la voix accueille d'elle-même, tout de suite, à partir du « Contexte d'ouverture » que Symphonia a remis à
+# l'enregistrement (`voice_context`) et que la séance reçoit en briefing au démarrage. Aucun tour d'accueil n'est confié
+# au PA. Le tour d'accueil de Core ne sert plus qu'à porter cette unique parole (même garde « un accueil par lancement »).
+
+#: Texte du tour système d'un accueil dit par la voix : le seul signe, pour le backend, de ne pas confier l'accueil au PA
+#: (la décision est prise une fois, par la garde d'accueil de Core). Jamais montré au Chat ni transmis.
+OPENING_BY_VOICE_TURN_TEXT = "[Maestro ouvert : accueil de lancement dit par la voix, à partir du contexte d'ouverture]"
+OPENING_WORK_PREFIX = "speech_opening:"
+#: Le texte de la parole d'ouverture : sur GPT-Live il est l'idée de départ (cadre ci-dessous), sur Realtime il est dit tel
+#: quel : une phrase d'accueil complète, à la première personne, en vouvoyant.
+OPENING_TEXT = "Bonjour, comment allez-vous ?"
+#: Cadre d'une parole d'ouverture sur GPT-Live : accueillir tout de suite, court, depuis le « Contexte d'ouverture » reçu
+#: au début de la séance ; rien d'inventé. Consigne à l'infinitif : elle ne s'adresse à personne en « tu ».
+LIVE_OPENING_FRAME = ("Ouverture de la session : accueillir la personne MAINTENANT, en une ou deux phrases courtes, à la "
+                      "première personne et en la vouvoyant. Si le « Contexte d'ouverture » reçu au début de la séance "
+                      "contient un point « à évoquer », le dire ensuite, brièvement. N'inventer aucun fait ni aucun "
+                      "résultat, ne nommer personne d'autre. Idée de départ : ")
+
+
+def opening_work_id(launch_id: str) -> str:
+    """Le `work_id` de la parole d'ouverture d'un lancement : `speech_opening:<launch_id>` (une par lancement)."""
+
+    if not isinstance(launch_id, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,100}", launch_id):
+        raise ValueError("an opening work id needs a launch id")
+    return f"{OPENING_WORK_PREFIX}{launch_id}"
+
+
+def is_opening_work_id(work_id: object) -> bool:
+    return isinstance(work_id, str) and work_id.startswith(OPENING_WORK_PREFIX) and len(work_id) > len(OPENING_WORK_PREFIX)
+
+
 def _reflex_digest(correlation_id: str) -> str:
     return hashlib.sha256(correlation_id.encode("utf-8")).hexdigest()[:16]
 
@@ -214,6 +247,8 @@ def live_commentary(work_id: object, text: str) -> str:
 
     if is_reflex_work_id(work_id):
         return LIVE_REFLEX_FRAME + text
+    if is_opening_work_id(work_id):
+        return LIVE_OPENING_FRAME + text
     parsed = parse_publication_work_id(work_id)
     if parsed is None:
         return text
@@ -393,9 +428,9 @@ class PublicationInbox:
 
 
 __all__ = [
-    "BRAIN_CONTEXT_REQUESTED", "CONTEXT_BRIEFING_KEY", "LIVE_REFLEX_FRAME", "LIVE_SPEAK_FRAME", "LIVE_VERBATIM_FRAME",
+    "BRAIN_CONTEXT_REQUESTED", "CONTEXT_BRIEFING_KEY", "LIVE_OPENING_FRAME", "LIVE_REFLEX_FRAME", "LIVE_SPEAK_FRAME", "LIVE_VERBATIM_FRAME",
     "MAX_BRIEFING_CHARS", "NEUTRAL_ACK_TEXT", "NOTICE_CHANNEL_KEY", "NOTICE_CHANNEL_QUIET", "QUIET_HEADER",
-    "REFLEX_TEXTS", "REFLEX_WORK_PREFIX", "STANDING_HEADER", "BridgeItem", "Delivery",
-    "PublicationInbox", "Receipt", "briefing_line", "is_reflex_work_id", "live_commentary", "parse_publication_work_id",
+    "OPENING_BY_VOICE_TURN_TEXT", "OPENING_TEXT", "OPENING_WORK_PREFIX", "REFLEX_TEXTS", "REFLEX_WORK_PREFIX", "STANDING_HEADER", "BridgeItem", "Delivery",
+    "PublicationInbox", "Receipt", "briefing_line", "is_opening_work_id", "is_reflex_work_id", "live_commentary", "opening_work_id", "parse_publication_work_id",
     "publication_work_id", "reflex_slot", "reflex_work_id", "quiet_context_text", "quiet_context_texts", "spoken_text",
 ]

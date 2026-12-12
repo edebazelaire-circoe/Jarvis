@@ -32,6 +32,9 @@ from jarvis.v2_config import DEFAULT_LIVE_MODEL
 
 
 MAX_REQUEST_UTF8 = 8192
+# Évènements du fournisseur lus d'affilée sans rien rendre au consommateur
+# avant de céder la boucle (voir `LiveFrontendSession.events`).
+READER_YIELD_EVERY = 16
 MAX_REQUEST_DELTAS = 256
 #: Silence de l'utilisateur (entre deux mots transcrits) au-delà duquel, si le
 #: modèle a parlé entretemps, la frontière est tracée `kept_after_gap` au lieu
@@ -695,11 +698,24 @@ class LiveFrontendSession:
     async def events(self):
         self._reading = True
         self._reader_ended.clear()
+        quiet = 0
         try:
             async for event in self.frontend.events():
                 self._observe(event)
+                converted_any = False
                 for converted in self._legacy_events(event):
+                    converted_any = True
                     yield converted
+                # Un arriéré du fournisseur (séance liée pendant que la Voix se
+                # connecte encore) se vide d'un trait : le silence et l'usage ne
+                # rendent rien au consommateur, donc rien ne suspend la boucle.
+                # On cède la main de temps en temps pour que le transport des
+                # preuves, le battement du bail et le reste tournent pendant ce
+                # vidage (2026-12-12, rafale à l'ouverture de l'accueil).
+                quiet = 0 if converted_any else quiet + 1
+                if quiet >= READER_YIELD_EVERY:
+                    quiet = 0
+                    await asyncio.sleep(0)
         finally:
             self._reading = False
             self._reader_ended.set()
@@ -747,8 +763,34 @@ class LiveFrontendSession:
                 self._observe(event)
         self.exchanges.close("session_closed")
         if self._dispatcher is not None:
-            await self._dispatcher.close()
+            await self._close_evidence()
         if self._lifecycle_owner is not None:
             await self._lifecycle_owner.close()
         self._closed = True
         return self.stop_result
+
+    async def _close_evidence(self) -> None:
+        """Clore le transport des preuves sans jamais faire échouer la fermeture.
+
+        Le fournisseur est déjà fermé ici. Une preuve qui n'a pas pu partir
+        (transport tombé, Core lent) ne doit pas remonter par `stop()` : elle
+        tuait le processus Voix (code 2, 2026-12-10 et 2026-12-12), et la Voix
+        relancée butait ensuite sur la séance restée ouverte. Même recours que
+        la façade Realtime : la réconciliation de contrôle solde la séance dans
+        le registre de Core ; si elle échoue aussi, Core la soldera à la
+        liaison suivante, puisque son cycle de vie Live la sait arrêtée.
+        """
+
+        try:
+            await self._dispatcher.close()
+            return
+        except Exception as exc:  # noqa: BLE001 - argued: evidence never fails a provider close
+            close_error = exc
+        try:
+            await self._dispatcher.reconcile_closed()
+            outcome = "reconciled"
+        except Exception as exc:  # noqa: BLE001 - argued: Core settles the ledger at the next bind
+            outcome = f"pending:{type(exc).__name__}"
+        self._trace_playback("voice.live.evidence_close", "Voice evidence closed after a transport failure", {
+            "code": "voice_evidence_close_degraded", "exception_type": type(close_error).__name__,
+            "outcome": outcome, "dropped": self._dispatcher.dropped})

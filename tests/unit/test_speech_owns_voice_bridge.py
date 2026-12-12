@@ -290,7 +290,7 @@ def test_what_voice_said_as_a_reflex_goes_back_to_speech_like_any_output() -> No
 def test_the_live_rules_state_the_briefing_rule_and_the_prompt_id_moved() -> None:
     from jarvis.domain.live_prompt import MAESTRO_LIVE_OPERATING_RULES, MAESTRO_LIVE_PROMPT_ID
 
-    assert MAESTRO_LIVE_PROMPT_ID == "maestro.live.assistant.v2"
+    assert MAESTRO_LIVE_PROMPT_ID == "maestro.live.assistant.v2.1"
     for phrase in ("ONLY as a Speech briefing", "NO result", "Accusé de réception", "never invent, guess or pre-announce"):
         assert phrase in MAESTRO_LIVE_OPERATING_RULES
     assert MAESTRO_LIVE_OPERATING_RULES.count("ONE very short phrase") == 1  # one place, said once
@@ -305,7 +305,11 @@ def test_no_second_path_carries_task_text_to_voice() -> None:
     déclaré (Speech non liée) et l'attente sans contenu."""
 
     source = (Path(__file__).resolve().parents[2] / "jarvis" / "adapters" / "symphonia_brain.py").read_text("utf-8")
-    assert len(re.findall(r"kind=BrainEventKind\.SPEECH", source)) == 2
+    # Deux règlements de tour (réponse, échec), gardés par `_speech_owns`, et la parole d'ouverture d'un lancement
+    # (`_open_by_voice`, Slice 11) : une phrase fixe de Core, jamais un mot de Task (`OPENING_TEXT`).
+    assert len(re.findall(r"kind=BrainEventKind\.SPEECH", source)) == 3
+    opening = source[source.index("async def _open_by_voice"):source.index("async def _greeting_unsent")]
+    assert "text=OPENING_TEXT" in opening and "answer" not in opening
     settle_success = source[source.index("async def _settle_success"):source.index("async def _settle_failure")]
     settle_failure = source[source.index("async def _settle_failure"):source.index("# -- l'attente de Voice")]
     assert "_speech_owns(" in settle_success and "_speech_owns(" in settle_failure

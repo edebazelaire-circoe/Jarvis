@@ -39,7 +39,8 @@ FALLBACKS = {"speech": "legacy_announcements", "ui": "no_ui_brain", "task": "pa_
 HOLDER_REASONS = frozenset({"agent_not_found", "agent_disabled", "agent_identity_changed", "role_unreadable",
                             "subscriptions_unmaterialized"})
 READINESS_REASONS = frozenset({"events_module_missing", "speech_module_missing", "task_reports_not_subscribed",
-                               "ui_failures_not_subscribed", "ui_requests_not_subscribed", "maestro_session_absent",
+                               "ui_failures_not_subscribed", "session_openings_not_subscribed", "ui_requests_not_subscribed",
+                               "maestro_session_absent",
                                "maestro_ui_capabilities_missing"})
 DEGRADED_REASONS = HOLDER_REASONS | READINESS_REASONS
 #: Clés des réglages propres à un rôle (contrat § 3.3) : Speech (Slice 02), UI (Slice 05). Symphonia les valide ;

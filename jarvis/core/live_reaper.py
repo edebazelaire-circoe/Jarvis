@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+from collections import OrderedDict
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import timedelta
 import math
@@ -9,7 +11,7 @@ import uuid
 
 from jarvis.domain.live_lifecycle import (
     LiveCloseEvidence, LiveLifecycleConflict, LiveLifecycleState, LiveOwnerKind,
-    LiveSessionRecord, live_id,
+    LiveSessionRecord, incarnation_process_ref, live_id,
 )
 from jarvis.ports.live_sideband import LiveSidebandCloser, LiveTerminalReceipt
 
@@ -31,7 +33,8 @@ class LiveLifecycleWatchdog:
                  retry_min_seconds: float = 1.0, retry_max_seconds: float = 15.0,
                  attempt_timeout_seconds: float = 5.0,
                  shutdown_timeout_seconds: float = 0.25,
-                 provider_max_session_seconds: float | None = None) -> None:
+                 provider_max_session_seconds: float | None = None,
+                 process_ref_alive: Callable[[str], bool] | None = None) -> None:
         values = (
             (poll_seconds, "poll"), (retry_min_seconds, "retry minimum"),
             (retry_max_seconds, "retry maximum"), (attempt_timeout_seconds, "attempt"),
@@ -73,6 +76,14 @@ class LiveLifecycleWatchdog:
         self.attempt_timeout_seconds = float(attempt_timeout_seconds)
         self.shutdown_timeout_seconds = float(shutdown_timeout_seconds)
         self.provider_max_session_seconds = provider_max_session_seconds
+        # Vivacité d'un processus précis (`pid:heure de création`). Injectée :
+        # sans elle, la règle « propriétaire mort » reste éteinte.
+        self.process_ref_alive = process_ref_alive
+        # Identité du propriétaire primaire de chaque session vue avant que le
+        # reaper ne la reprenne : la prise efface `owner_incarnation_id` du
+        # record. En mémoire seulement ; un Core relancé retombe sur les
+        # autres sorties (reçu, expiration, constat).
+        self._primaries: OrderedDict[str, str] = OrderedDict()
         self._task: asyncio.Task[None] | None = None
         self._lingering_task: asyncio.Task[None] | None = None
         self._wake = asyncio.Event()
@@ -171,7 +182,34 @@ class LiveLifecycleWatchdog:
     def _retry_ready(self) -> bool:
         return asyncio.get_running_loop().time() >= self._next_attempt_at
 
+    def _remember_primary(self, record: LiveSessionRecord) -> None:
+        if record.owner_kind is not LiveOwnerKind.PRIMARY:
+            return
+        self._primaries[record.session_id] = record.owner_incarnation_id
+        self._primaries.move_to_end(record.session_id)
+        while len(self._primaries) > 16:
+            self._primaries.popitem(last=False)
+
+    def _primary_exited(self, record: LiveSessionRecord) -> bool:
+        """Vrai seulement si le processus primaire précis de cette session n'existe plus.
+
+        Ce processus tenait l'unique websocket de la session : mort, sa
+        connexion est fermée par le système, et le fournisseur clôt une session
+        dont la connexion est perdue. Une identité sans référence de processus,
+        ou une lecture impossible, ne prouve rien.
+        """
+        if self.process_ref_alive is None:
+            return False
+        ref = incarnation_process_ref(self._primaries.get(record.session_id))
+        if ref is None:
+            return False
+        try:
+            return not self.process_ref_alive(ref)
+        except Exception:
+            return False
+
     async def _claim_or_owned(self, record: LiveSessionRecord) -> LiveSessionRecord | None:
+        self._remember_primary(record)
         if (record.owner_kind is LiveOwnerKind.REAPER
                 and record.owner_incarnation_id == self.incarnation_id):
             return record
@@ -278,6 +316,28 @@ class LiveLifecycleWatchdog:
                 None, 0, None, "start_not_sent", LiveCloseEvidence.START_NOT_SENT,
             )
             self._emit("live.reaper.finalized", stopped)
+            return
+
+        # Le processus Voix qui tenait la session est mort : sa connexion est
+        # fermée, la session aussi. Pas d'attente du rattachement (qui répond
+        # 503) ni de l'expiration d'une heure : la Voix relancée doit pouvoir
+        # rouvrir tout de suite (2026-12-12, `live_lease_held` en boucle).
+        if self._primary_exited(record):
+            if record.state is not LiveLifecycleState.STOPPING:
+                record = await self.lifecycle.transition(
+                    record.session_id, self.incarnation_id, record.owner_epoch, record.revision,
+                    LiveLifecycleState.STOPPING, "owner_process_exited",
+                )
+            stopped = await self.lifecycle.finalize(
+                record.session_id, self.incarnation_id, record.owner_epoch, record.revision,
+                record.provider_session_id, record.active_seconds, None,
+                "owner_process_exited", LiveCloseEvidence.OWNER_PROCESS_EXITED,
+            )
+            self._primaries.pop(record.session_id, None)
+            self._pending = None
+            self._backoff = self.retry_min_seconds
+            self._next_attempt_at = 0.0
+            self._emit("live.reaper.owner_exited", stopped)
             return
 
         # Avant de réattaquer le fournisseur : une session périmée ne facture

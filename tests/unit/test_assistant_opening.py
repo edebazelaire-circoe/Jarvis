@@ -55,6 +55,7 @@ from jarvis.testlab.virtual.harness import (
 from jarvis.v2_config import VoiceArchitecture
 from tests.fakes.conversation_events import wait_emitter_settled
 from tests.fakes.fake_symphonia import FakeSymphonia
+from tests.unit.test_speech_bridge import _brains_with_speech_bound
 from tests.unit.test_symphonia_brain_backend import backend_for
 
 TOKEN = "w" * 48
@@ -87,7 +88,8 @@ async def opening_stack(tmp_path, monkeypatch, symphonia: FakeSymphonia, *, voic
     await core.start()
     await backend.start_connection()
     welcome = AssistantWelcome(brain=core.brain, sessions=core.sessions, assistant_status=backend.assistant_status,
-                               launch_id=LAUNCH, launch_id_source="env", diagnostics=core_journal)
+                               launch_id=LAUNCH, launch_id_source="env", diagnostics=core_journal,
+                               opens_by_voice=backend.opens_by_voice)
     port = free_port()
     server = LocalProtocolServer(core, host="127.0.0.1", port=port, token=TOKEN,
                                  assistant_status=backend.assistant_status, assistant_welcome=welcome)
@@ -184,6 +186,43 @@ async def test_maestro_opens_active_without_a_key_and_the_pa_welcome_is_spoken_a
     assert [row["requested_by"] for row in submitted] == ["voice"]
     assert logged(stack.journal, "voice.launch_opening.welcome_requested")[0]["spoken"] is True
     assert logged(restarted.journal, "voice.launch_opening.skipped")[0]["reason"] == "already_opened"
+
+
+async def test_speech_bound_with_a_recap_the_voice_greets_by_itself_and_no_greeting_goes_to_the_pa(
+        symphonia, tmp_path, monkeypatch):
+    """Slice 11 de `maestro-speech-owns-voice` (D2) : Symphonia a remis un `voice_context` à l'enregistrement, Speech est
+    lié : la séance reçoit le contexte d'ouverture en briefing, la Voix accueille d'elle-même (parole
+    `speech_opening:<launch_id>`), AUCUN tour `greeting` ne part au PA, et la garde reste « un accueil par lancement »."""
+
+    from jarvis.domain.speech_bridge import OPENING_TEXT
+
+    symphonia.voice_context = {
+        "schema": "maestro.voice_context.v1", "generated_at": "2026-12-12T14:00:00Z",
+        "text": "Contexte d'ouverture (notes de la dernière session).\nÀ évoquer dès l'ouverture : le dentiste est avancé à 16 h.",
+        "note_ids": ["dentiste"], "raised_note_ids": ["dentiste"]}
+    symphonia.brains_payload = _brains_with_speech_bound()
+    async with opening_stack(tmp_path, monkeypatch, symphonia) as stack:
+        await wait_until(lambda: stack.backend.connection.speech_brain_bound is True)
+        outcome = await open_on_launch(stack.voice, stack.client, stack.journal, ready_timeout_s=10, poll_s=0.05,
+                                       subscribe_timeout_s=5)
+        assert outcome == "opened_by_voice"
+        session = stack.sessions[-1]
+        await wait_until(lambda: any(request.text == OPENING_TEXT for request in session.spoken),
+                         message="the voice greeted by itself")
+        again = await stack.client.request_assistant_welcome(requested_by="page")
+        status = await stack.client.assistant_welcome_status()
+        briefing = stack.backend.speech_briefing()
+
+    assert greetings_sent(symphonia) == []  # aucun accueil au PA
+    spoken = [request for request in session.spoken]
+    assert [request.text for request in spoken] == [OPENING_TEXT]
+    assert spoken[0].work_id == f"speech_opening:{LAUNCH}"
+    assert briefing is not None and briefing.startswith("Contexte d'ouverture")
+    assert again["outcome"] == "already_submitted" and status["opened_by"] == "voice"
+    [greeted] = logged(stack.journal, "voice.launch_opening.greeted")
+    assert greeted["work_id"] == f"speech_opening:{LAUNCH}" and greeted["bind_to_request_ms"] >= 0
+    assert logged(stack.core_journal, "core.assistant.welcome.opened_by_voice")[0]["opened_by"] == "voice"
+    assert not logged(stack.core_journal, "core.assistant.welcome.submitted")
 
 
 async def test_page_welcomes_first_then_the_voice_still_opens_without_a_second_welcome(

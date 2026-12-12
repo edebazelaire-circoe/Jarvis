@@ -673,7 +673,7 @@ async def test_an_inference_failure_stops_the_detector_says_so_and_frees_the_mic
 ALLOWED_DATA_KEYS = {
     "code", "cause_code", "keyword", "provider", "score", "threshold", "engine_sample_rate",
     "stream_sample_rate", "resampled", "dropped", "discarded", "pcm_blocks_dropped", "frames",
-    "detections", "device", "suppressed",
+    "detections", "device", "suppressed", "build_s", "waited_s",
 }
 
 
@@ -1261,6 +1261,60 @@ async def test_close_during_the_engine_build_deletes_the_built_engine_once(sd):
     gate.set()
     await asyncio.wait_for(closing, 3)
     await task
-
-    assert len(SlowEngine.instances) == 1 and SlowEngine.instances[0].deleted == 1
+    # La fermeture n'attend plus la construction (Slice 12) : le moteur est supprimé dès qu'il arrive.
+    await until(lambda: len(SlowEngine.instances) == 1 and SlowEngine.instances[0].deleted == 1)
     assert sd.attempts == [] and input_ownership.open_input_stream_count() == 0 and wake_threads() == []
+
+
+# --------------------------------------------------------------------------
+# 11. Slice 12 : la séance vocale n'attend jamais la construction du moteur
+# --------------------------------------------------------------------------
+
+
+async def test_a_voice_session_never_waits_for_the_engine_build(sd):
+    """2026-12-12 : `suspend_for_active_session` a attendu 75 s derrière `start()`."""
+
+    entered, gate = threading.Event(), threading.Event()
+    journal = RecordingJournalForWake()
+    backend = OwnStreamWakeWordBackend(engine_factory=slow_factory(entered, gate), keyword="jarvis", journal=journal)
+    starting = asyncio.create_task(backend.start())
+    await until(entered.is_set)
+
+    await asyncio.wait_for(backend.suspend_for_active_session(), 1.0)  # rend la main alors que le moteur se construit
+    await asyncio.wait_for(starting, 1.0)
+    assert sd.attempts == [] and backend._stream is None
+    kinds = [k for k, _ in journal.events]
+    assert "wake.own_stream.engine_build_started" in kinds and "wake.own_stream.engine_build_abandoned" in kinds
+
+    gate.set()  # la construction finit pendant la séance : le moteur attend, il n'ouvre pas le micro
+    await asyncio.sleep(0.2)
+    assert sd.attempts == [] and input_ownership.open_input_stream_count() == 0
+
+    await backend.resume()  # fin de séance : reprend LA construction déjà faite, n'en lance pas une seconde
+    assert len(SlowEngine.instances) == 1 and len(sd.streams) == 1
+    await backend.close()
+    assert SlowEngine.instances[0].deleted == 1
+
+
+async def test_resume_during_a_still_running_build_shares_it(sd):
+    entered, gate = threading.Event(), threading.Event()
+    backend = OwnStreamWakeWordBackend(engine_factory=slow_factory(entered, gate), keyword="jarvis")
+    first = asyncio.create_task(backend.start())
+    await until(entered.is_set)
+    await backend.suspend_for_active_session()
+    await first
+    second = asyncio.create_task(backend.resume())
+    await asyncio.sleep(0.05)
+    gate.set()
+    await asyncio.wait_for(second, 3)
+    assert len(SlowEngine.instances) == 1 and len(sd.streams) == 1
+    await backend.close()
+    assert SlowEngine.instances[0].deleted == 1
+
+
+class RecordingJournalForWake:
+    def __init__(self) -> None:
+        self.events: list[tuple[str, dict]] = []
+
+    def emit(self, kind, message, *, level="info", data=None):  # noqa: ANN001
+        self.events.append((kind, dict(data or {})))

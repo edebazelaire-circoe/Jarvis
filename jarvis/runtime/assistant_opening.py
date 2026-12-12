@@ -16,6 +16,12 @@ processus Voice, en mode assistant seulement, jamais après une bascule de pile 
    même si la séance ne s'est pas ouverte : la réponse du PA est alors écrite au Chat, pas dite. Si la page l'a déjà
    envoyé, Core répond `already_submitted` : pas de second accueil, la Voix reste ouverte.
 
+Speech lié (Slice 11, `maestro-speech-owns-voice`) : l'étape 5 ne confie rien au PA. Core répond `opened_by_voice` : la Voix
+accueille d'elle-même, à partir du contexte d'ouverture de son briefing ; la fonction n'attend JAMAIS le PA, et journalise
+`voice.launch_opening.greeted` avec la durée du rattachement (`bind`, fin de l'ouverture de la séance) à la demande de parole
+(`bind_to_request_ms`) ; le premier son se lit au journal de la voix (`voice.latency.output_first_write`, `work_id`
+`speech_opening:<launch_id>`), jamais attendu ici. Speech non lié : l'accueil du PA d'aujourd'hui (`welcomed`).
+
 Ne lève jamais (sauf annulation) : chaque issue est une ligne `voice.launch_opening.*` du journal, et la fonction rend
 son code (`welcomed`, `welcome_already_sent`, `already_opened`, `not_ready`, …) pour les tests.
 """
@@ -72,6 +78,7 @@ async def open_on_launch(voice: Any, core: Any, journal: Any, *, ready_timeout_s
     except TimeoutError:
         state, code = getattr(getattr(voice, "runtime", None), "state", None), "launch_opening_open_timeout"
     opened = state is VoiceLifecycleState.ACTIVE
+    bound_at = loop.time()
     trace("opened" if opened else "not_opened",
           "Voix active sans geste" if opened else "La Voix ne s'est pas ouverte : l'accueil sera écrit, pas dit",
           level="info" if opened else "warning", state=getattr(state, "value", str(state)), waited_s=waited_s,
@@ -92,7 +99,12 @@ async def open_on_launch(voice: Any, core: Any, journal: Any, *, ready_timeout_s
     trace("welcome_requested", "Accueil du PA demandé à Core", outcome=outcome, launch_id=answer.get("launch_id"),
           spoken=subscribed and outcome == "submitted", requested_by=answer.get("requested_by"),
           turn_id=answer.get("turn_id"))
-    codes = {"submitted": "welcomed", "already_submitted": "welcome_already_sent"}
+    if outcome == "opened_by_voice":
+        trace("greeted", "La Voix accueille d'elle-même à partir du contexte d'ouverture : aucun tour au PA",
+              launch_id=answer.get("launch_id"), spoken=subscribed, opened_by=answer.get("opened_by"),
+              bind_waited_s=round(bound_at - started, 2), bind_to_request_ms=round((loop.time() - bound_at) * 1000),
+              work_id=f"speech_opening:{answer.get('launch_id')}", first_sound="voice.latency.output_first_write")
+    codes = {"submitted": "welcomed", "opened_by_voice": "opened_by_voice", "already_submitted": "welcome_already_sent"}
     return codes.get(outcome, outcome or "welcome_unknown")
 
 

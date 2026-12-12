@@ -13,7 +13,7 @@
   - `SpeechAnnouncement` / `SpeechPublication` : une annonce du long-poll de genre `speech_publication`
     (`mode` `silent_context` ou `speak`, `verbatim` exceptionnel, `supersedes`) ;
   - lecture des raisons de disponibilité (Slices 02 et 05 : `events_module_missing`, `speech_module_missing`,
-    `task_reports_not_subscribed`, `ui_failures_not_subscribed`, `ui_requests_not_subscribed`, `maestro_session_absent`,
+    `task_reports_not_subscribed`, `ui_failures_not_subscribed`, `session_openings_not_subscribed`, `ui_requests_not_subscribed`, `maestro_session_absent`,
     `maestro_ui_capabilities_missing`) et des clés de réglages par rôle (`ROLE_SETTING_KEYS` : Speech
     `rebrief_max_items`, UI `max_mutations_per_run`, `preferred_forms` ; nommées, jamais revalidées ici) ;
   - `VoiceObservation` + `observations_request` : ce que Voice a réellement dit ou entendu (`confirmed` /
@@ -122,6 +122,21 @@ les autres, remise par la même voie (Core → Voice `commentary`). Seule la lec
 `maestro_brains.READINESS_REASONS` et dite par le graphe (`maestro_brain_graph.DEGRADED_WORDS`). Fixtures
 `brain_states.json` (cet état) et `ui_events.json` (l'échec porte `subject` et `origin`) : copies à l'octet de Symphonia.
 
+### La voix s'ouvre depuis le contexte injecté (tâche `maestro-speech-owns-voice`, Slice 11, design 06 § 5, D2)
+
+Quand Speech est lié, la réponse d'enregistrement porte un `voice_context` (`maestro.voice_context.v1`, ≤ 2000 octets, texte
+déjà rédigé par Speech : notes, « à évoquer dès l'ouverture », dernier échange). `VoiceRecap` (`symphonia_assistant.py`) en est le
+miroir validé (fixture `voice_recap.json`, copie à l'octet) ; un contexte hors contrat est écarté et tracé
+(`voice_recap_rejected`), jamais au prix de la connexion. `speech_briefing()` rend le contexte d'ouverture d'abord, une ligne
+vide, puis les éléments permanents ; `selected_voice_context` le sert en premier dans les 3000 octets du briefing (les tours
+récents gardent le reste du budget de 8192). Speech lié et contexte reçu (`opens_by_voice`) : la garde d'accueil de Core ouvre un
+tour système `OPENING_BY_VOICE_TURN_TEXT` (issue `opened_by_voice`) ; le backend n'envoie RIEN au PA et émet la seule parole
+`speech_opening:<launch_id>` (`OPENING_TEXT`, cadre `LIVE_OPENING_FRAME` sur GPT-Live) : la voix accueille aussitôt, puis évoque le
+point « à évoquer » s'il y en a un (règle du prompt `maestro.live.assistant.v2.1`). Journal : `voice.launch_opening.greeted`
+(`bind_to_request_ms` ; le premier son se lit à `voice.latency.output_first_write` du même `work_id`). Speech non lié, séance
+non ouverte ou demande de la page : l'accueil du PA d'aujourd'hui (L7). Raison de disponibilité ajoutée :
+`session_openings_not_subscribed` (Speech sans réveil actif sur `maestro.session.opened.v1`).
+
 ### Speech pour tout : aucun contenu de Brain sans briefing (tâche `maestro-speech-owns-voice`, Slices 05 et 07) — [construit] [éprouvé sur un vrai Core et un vrai Symphonia, GPT-Live simulé]
 
 **Règle.** Speech lié ET tour rendu avec `speech_owned: true` (drapeau de la réponse du tour, `TurnOutcome.speech_owned`) :
@@ -154,7 +169,7 @@ Un Symphonia qui ne reçoit pas l'en-tête n'envoie pas le drapeau.
    (`fallback: speech_deadline`) est faite par l'hôte Symphonia (Q4 = C), arrive comme n'importe quelle publication :
    Jarvis n'invente jamais un contenu.
 
-**Règles de Live** (`live_prompt.py`, `maestro.live.assistant.v2`, un seul endroit) : le contenu d'une réponse n'arrive
+**Règles de Live** (`live_prompt.py`, `maestro.live.assistant.v2.1`, un seul endroit) : le contenu d'une réponse n'arrive
 que par un briefing de Speech ; sans lui, aucun résultat, rien deviné, au plus « j'attends » ; un commentary « Accusé de
 réception » = UNE phrase très courte, sans fait.
 
