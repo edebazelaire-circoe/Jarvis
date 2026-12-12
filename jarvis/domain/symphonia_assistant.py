@@ -924,6 +924,10 @@ ANNOUNCEMENT_KIND_MISSION_REPORT = "delegated_mission_report"
 #: annoncée avec `interrupt: true` (Slice 13 agent-delegation-module-v1, contrat Symphonia § 6.5). `content` est un fait
 #: pour le modèle vocal, jamais une phrase à lire.
 ANNOUNCEMENT_KIND_ATTENTION_SETTLED = "attention_settled"
+#: Une question du grill du Board vient d'être posée à la personne (Slice 15 agent-delegation-module-v1, contrat Symphonia
+#: § 6.5.2) : jamais interruptive, jamais lue telle quelle ; `content` est la question en faits (choix, recommandation),
+#: que GPT-Live pose avec ses mots quand il a fini sa phrase (`docs/symphonia-assistant-mode.md` § 7 quater).
+ANNOUNCEMENT_KIND_QUESTION_OPENED = "question_opened"
 #: Ce qu'une annonce interruptive a réglé (`source.kind`) ; un genre inconnu est gardé tel quel (champ informatif).
 ANNOUNCEMENT_SOURCE_KINDS = frozenset({"question", "approval"})
 
@@ -1484,7 +1488,8 @@ class AssistantConnectionStatus:
 
 
 __all__ = [
-    "ANNOUNCEMENT_KIND_ATTENTION_SETTLED", "ANNOUNCEMENT_KIND_MISSION_REPORT", "ANNOUNCEMENT_SOURCE_KINDS",
+    "ANNOUNCEMENT_KIND_ATTENTION_SETTLED", "ANNOUNCEMENT_KIND_MISSION_REPORT", "ANNOUNCEMENT_KIND_QUESTION_OPENED",
+    "ANNOUNCEMENT_SOURCE_KINDS",
     "ASSISTANT_MODE_ENV", "AnnouncementSource", "ActionError", "ActionRequest", "ActionResult", "ActionStatus", "ActionsPoll",
     "Announcement", "AssistantConnectionStatus", "AssistantIdentity", "AssistantMode", "AssistantModeConfig", "AssistantModeError",
     "BACKOFF_STEPS_S", "CLIENT_NAME", "CLI_MODE_LOCAL", "CLI_MODE_SYMPHONIA", "CapabilityDescriptor", "ClientIdentity",

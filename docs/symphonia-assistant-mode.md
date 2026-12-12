@@ -606,6 +606,38 @@ absents = la forme d'avant à l'octet) : `interrupt: true` et `source: {kind: "q
 - **Tests** : `tests/unit/test_event_interrupt.py` (fil, Core réel jusqu'à `brain.speech.requested`, cadre GPT-Live,
   séance Live, bridge, bouche), `tests/unit/test_symphonia_assistant_contract.py` (aller-retour de la fixture).
 
+## 7 quater. Maestro pose à la voix les questions du grill — [construit] [éprouvé sur faux] (2026-12-12, Slice 15 agent-delegation-module-v1)
+
+**Voulu (Humain, 2026-12-12)** : ce qui se passe dans le grill du Board est synchronisé avec Maestro. Maestro pose les
+questions du grill à la voix ; la personne répond à Maestro ou en cliquant ; une réponse cliquée est sue de Maestro
+(§ 7 ter) ; Maestro valide une question en relayant la réponse dite. Une seule question, celle de la boîte de Symphonia
+(doctrine « une seule UI des questions ») : la voix ne crée aucune seconde UI.
+
+Côté Symphonia (contrat `docs/concepts/maestro-interface.md` § 6.5.2) : quand une question du grill est déposée pour une
+personne dont la session Maestro est vivante, le long-poll remet UNE annonce `kind: question_opened`, **sans**
+`interrupt`, `source: {kind: "question", id}`, dont `content` est la question en **faits** pour le modèle vocal : qui
+demande et la question, chaque choix par son libellé, la recommandation et sa raison, réponse libre ou non, le contexte
+en dernier. Fixture copiée à l'octet : `tests/fixtures/symphonia_assistant/actions_poll_response_question_opened.json`.
+
+| Maillon | Où | Règle |
+| --- | --- | --- |
+| Lecture | `Announcement` (genre connu `ANNOUNCEMENT_KIND_QUESTION_OPENED`) | même objet fermé que § 7 bis ; jamais `unknown_kind` |
+| Attente normale | `SymphoniaConnection._receive_announcements` → file des annonces ; `next_notices` | comme toute annonce : retenue tant qu'un tour de la personne est en vol (`announcement.held`), puis rendue juste après ; **jamais** la file des interruptions |
+| Parole | `SymphoniaPersonalAssistantBrainBackend._question_notice` | parole `result` de Core, `work_id` `question_opened:<announcement_id>`, **sans échéance** (la question reste ouverte jusqu'à sa réponse ; une réponse à l'écran arrive en `attention_settled`, § 7 ter, qui coupe Maestro) ; journal `announcement.relayed` avec `source_kind` / `source_id`, jamais le texte |
+| La bouche | `SpeechScheduler` | rien de particulier : le `work_id` n'est pas celui d'une interruption, la parole attend la fin de la phrase en cours de Maestro et ne parle jamais par-dessus la personne |
+| GPT-Live | `live_commentary` (`LIVE_QUESTION_FRAME`) → `LiveFrontendSession.speak` (commentary de séance, jamais une délégation) | les faits sont encadrés : « pose cette question à la personne quand tu as fini ta phrase, avec ses choix et la recommandation, avec tes mots et brièvement (ce n'est pas un texte à lire), puis attends sa réponse ; ne choisis jamais à sa place » |
+
+- **La réponse dite** : la personne répond à Maestro ; sa phrase part au PA comme un tour ordinaire (rien de neuf côté
+  Jarvis) ; le PA la relaie à la question avec `home.question.answer` (ses mots à elle, réglé « par Maestro » : jamais
+  annoncé en retour) et le grill continue ; sa question suivante arrive par la même voie. Le PA ne relaie que la phrase
+  qui NOMME le choix (« je prends la première option ») et redit le choix transmis ; un tour vocal de ≤ 3 mots ne règle
+  jamais une question (Slice 12) ; il ne choisit jamais la recommandation à la place de la personne.
+- **Limites** : sur Realtime (`continuous_brain`, sans GPT-Live), les faits seraient dits tels quels (pas de cadre), comme
+  au § 7 ter. **Non vérifié ici** : l'audio réel et un vrai GPT-Live (poste sans micro ni haut-parleur).
+- **Tests** : `tests/unit/test_grill_question_opened.py` (fil, attente du tour en vol puis parole `question_opened:`, aucun
+  tour envoyé, cadre GPT-Live, séance Live, la bouche ne coupe pas), `tests/unit/test_symphonia_assistant_contract.py`
+  (aller-retour de la fixture).
+
 ## 8. Où l'état se lit
 
 Un seul bloc, `AssistantConnectionStatus.to_payload()` (fixtures `assistant_status_local.json`,

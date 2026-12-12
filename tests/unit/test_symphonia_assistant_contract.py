@@ -44,6 +44,9 @@ CLOSED_ROUND_TRIPS = [
     # Slice 13 agent-delegation-module-v1 : `interrupt` et `source`, additifs (même forme que la fixture Symphonia
     # `tests/fixtures/maestro_interface/actions_poll_response_event.json`).
     ("actions_poll_response_event.json", sa.ActionsPoll),
+    # Slice 15 agent-delegation-module-v1 : `question_opened`, une question du grill (copie à l'octet de la fixture
+    # Symphonia `tests/fixtures/maestro_interface/actions_poll_response_question_opened.json`).
+    ("actions_poll_response_question_opened.json", sa.ActionsPoll),
     ("action_result_ok.json", sa.ActionResult),
     ("action_result_denied.json", sa.ActionResult),
     ("turn_dispatch_request.json", sa.TurnDispatch),

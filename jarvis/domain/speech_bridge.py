@@ -116,6 +116,40 @@ LIVE_EVENT_FRAME = ("Évènement de l'écran (la personne vient de le faire elle
                     "Fait : ")
 
 
+# ---------------------------------------------------------------------- question du grill que Maestro pose à la voix
+
+#: Préfixe du `work_id` d'une parole qui porte une question du grill du Board (annonce Symphonia `question_opened`,
+#: Slice 15 agent-delegation-module-v1). Il traverse Core et Voice sans être réécrit : GPT-Live y lit son cadre. Rien ne
+#: coupe Maestro pour elle : la bouche la garde comme toute parole `result` (après la phrase en cours, jamais par-dessus
+#: la personne).
+QUESTION_OPENED_WORK_PREFIX = "question_opened:"
+
+
+def question_opened_work_id(ref: str) -> str:
+    """Le `work_id` d'une question du grill à poser : `question_opened:<annonce Symphonia>`."""
+
+    if not isinstance(ref, str) or not _EVENT_REF.fullmatch(ref):
+        raise ValueError("a grill question needs a bounded reference")
+    return QUESTION_OPENED_WORK_PREFIX + ref
+
+
+def parse_question_opened_work_id(work_id: object) -> str | None:
+    """La référence d'un `work_id` de question du grill, ou `None` pour tout autre travail."""
+
+    if not isinstance(work_id, str) or not work_id.startswith(QUESTION_OPENED_WORK_PREFIX):
+        return None
+    ref = work_id[len(QUESTION_OPENED_WORK_PREFIX):]
+    return ref if _EVENT_REF.fullmatch(ref) else None
+
+
+#: Cadre GPT-Live d'une question du grill : les faits sont donnés (question, choix, recommandation), les mots sont les
+#: siens. Il la pose quand il a fini sa phrase et ne répond jamais à la place de la personne : c'est elle qui choisit, et
+#: le PA relaie sa réponse (contrat Symphonia § 6.5.2).
+LIVE_QUESTION_FRAME = ("Question du grill de Symphonia : pose cette question à la personne quand tu as fini ta phrase, "
+                       "avec ses choix et la recommandation, avec tes mots et brièvement (ce n'est pas un texte à lire), "
+                       "puis attends sa réponse ; ne choisis jamais à sa place. Faits : ")
+
+
 # ---------------------------------------------------------------------- rendu (jamais un script, sauf verbatim)
 
 #: En-tête d'un contexte discret : ce n'est ni une consigne de parler, ni les mots de la personne (sur Realtime, le
@@ -201,11 +235,13 @@ def spoken_text(publication: SpeechPublication, content: str) -> str:
 
 
 def live_commentary(work_id: object, text: str) -> str:
-    """Le commentary GPT-Live d'une parole : encadré si c'est une publication de Speech ou la prise d'acte d'un
-    évènement de l'écran, inchangé sinon."""
+    """Le commentary GPT-Live d'une parole : encadré si c'est une publication de Speech, la prise d'acte d'un
+    évènement de l'écran ou une question du grill à poser, inchangé sinon."""
 
     if parse_event_interrupt_work_id(work_id) is not None:
         return LIVE_EVENT_FRAME + text
+    if parse_question_opened_work_id(work_id) is not None:
+        return LIVE_QUESTION_FRAME + text
     parsed = parse_publication_work_id(work_id)
     if parsed is None:
         return text
@@ -382,8 +418,9 @@ class PublicationInbox:
 
 __all__ = [
     "BRAIN_CONTEXT_REQUESTED", "CONTEXT_BRIEFING_KEY", "EVENT_INTERRUPT_REASON", "EVENT_INTERRUPT_WORK_PREFIX",
-    "LIVE_EVENT_FRAME", "LIVE_SPEAK_FRAME", "LIVE_VERBATIM_FRAME", "MAX_BRIEFING_CHARS",
-    "event_interrupt_work_id", "parse_event_interrupt_work_id",
+    "LIVE_EVENT_FRAME", "LIVE_QUESTION_FRAME", "LIVE_SPEAK_FRAME", "LIVE_VERBATIM_FRAME", "MAX_BRIEFING_CHARS",
+    "QUESTION_OPENED_WORK_PREFIX", "event_interrupt_work_id", "parse_event_interrupt_work_id",
+    "parse_question_opened_work_id", "question_opened_work_id",
     "NOTICE_CHANNEL_KEY", "NOTICE_CHANNEL_QUIET", "QUIET_HEADER", "STANDING_HEADER", "BridgeItem", "Delivery",
     "PublicationInbox", "Receipt", "briefing_line", "live_commentary", "parse_publication_work_id",
     "publication_work_id", "quiet_context_text", "quiet_context_texts", "spoken_text",
