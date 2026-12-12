@@ -97,6 +97,8 @@ DEGRADED_WORDS: Mapping[str, str] = {
     "task_reports_not_subscribed": "L’agent n’est pas encore abonné aux comptes rendus de tâche du PA.",
     "ui_failures_not_subscribed": "L’agent n’est pas encore abonné aux affichages qui échouent : il ne pourrait pas "
                                   "les signaler.",
+    "session_openings_not_subscribed": "L’agent n’est pas encore abonné à l’ouverture de la session : il ne pourrait pas "
+                                       "préparer l’accueil.",
     "ui_requests_not_subscribed": "L’agent n’est pas encore abonné aux demandes d’affichage du PA.",
     "maestro_session_absent": "Aucun écran Maestro n’est connecté à Symphonia en ce moment.",
     "maestro_ui_capabilities_missing": "Ce Maestro n’a pas déclaré ses capacités d’écran à Symphonia.",
