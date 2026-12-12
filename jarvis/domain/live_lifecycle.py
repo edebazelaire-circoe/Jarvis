@@ -41,6 +41,15 @@ class LiveCloseEvidence(StrEnum):
     # cette sortie, la voix restait bloquée jusqu'à l'expiration d'une heure,
     # le rattachement du fournisseur répondant 503 à toutes les sessions.
     OPERATOR_ACKNOWLEDGED = "operator_acknowledged"
+    # Le processus Voix qui tenait l'unique transport (websocket) de la session
+    # est mort : le système d'exploitation a fermé sa connexion, et le
+    # fournisseur clôt une session dont la connexion est perdue (raison
+    # `connection_lost`). Constat de Core (pid + heure de création, jamais un
+    # pid réutilisé), pas un reçu : l'usage reste observé, jamais final. Sans
+    # lui, une Voix tombée en pleine séance laissait le bail au reaper, dont le
+    # rattachement échoue, et la Voix relancée butait sur `live_lease_held`
+    # (2026-12-12).
+    OWNER_PROCESS_EXITED = "owner_process_exited"
 
 
 class LiveLifecycleOperation(StrEnum):
@@ -103,6 +112,41 @@ def live_id(value: object, name: str) -> str:
     except UnicodeError as exc:
         raise ValueError(f"invalid {name}") from exc
     return value
+
+
+PRIMARY_PROCESS_SEPARATOR = "@"
+
+
+def primary_incarnation_id(process_ref: str | None, token: str) -> str:
+    """Identité d'un propriétaire primaire (processus Voix) qui porte sa référence de processus.
+
+    `voice-<jeton>@<pid>:<heure de création>` : Core peut ensuite prouver la mort
+    de ce processus précis (`incarnation_process_ref`). Sans référence, la forme
+    historique `voice-<jeton>`, qui ne prouve rien.
+    """
+
+    base = f"voice-{token}"
+    if process_ref and PRIMARY_PROCESS_SEPARATOR not in process_ref:
+        candidate = f"{base}{PRIMARY_PROCESS_SEPARATOR}{process_ref}"
+        try:
+            return live_id(candidate, "owner_incarnation_id")
+        except ValueError:
+            pass
+    return base
+
+
+def incarnation_process_ref(owner_incarnation_id: str | None) -> str | None:
+    """La référence `pid:début` d'une identité primaire, ou None quand elle n'en porte pas."""
+
+    if not isinstance(owner_incarnation_id, str) or not owner_incarnation_id.startswith("voice-"):
+        return None
+    _base, separator, ref = owner_incarnation_id.rpartition(PRIMARY_PROCESS_SEPARATOR)
+    if not separator or not ref:
+        return None
+    pid, colon, started = ref.partition(":")
+    if not colon or not pid.isdigit() or int(pid) <= 0 or not started:
+        return None
+    return ref
 
 
 def live_time(value: object, name: str) -> datetime:
@@ -246,8 +290,12 @@ class LiveSessionRecord:
                 self.close_evidence is LiveCloseEvidence.OPERATOR_ACKNOWLEDGED
                 and not self.provider_usage_final
             )
+            owner_exited = (
+                self.close_evidence is LiveCloseEvidence.OWNER_PROCESS_EXITED
+                and self.start_may_have_been_sent and not self.provider_usage_final
+            )
             if self.stopped_at is None or self.close_reason is None or not (
-                    provider_closed or never_started or expired or acknowledged):
+                    provider_closed or never_started or expired or acknowledged or owner_exited):
                 raise ValueError("STOPPED requires provider receipt or durable not-started proof")
         elif self.stopped_at is not None:
             raise ValueError("only STOPPED has stopped_at")

@@ -118,6 +118,20 @@ class VoiceConversationState:
         self._snapshot = replace(self.snapshot, lifecycle=FrontendState.STOPPED, revision=self.snapshot.revision + 1)
         return True
 
+    def settle_proven_stop(self, session_id: str) -> bool:
+        """Solder la séance courante que le cycle de vie Live de Core sait arrêtée, quel que soit son dernier état.
+
+        Un processus Voix tombé (2026-12-10) n'envoie jamais `STOPPING`/`STOPPED` : le registre reste ACTIVE et
+        refuse la séance suivante pour toujours. La preuve vient ici de Core lui-même (même identifiant de
+        séance, enregistrement Live `STOPPED`), jamais d'une affirmation du client.
+        """
+
+        if (self.snapshot.current_session_id != session_id
+                or self.snapshot.lifecycle in (FrontendState.NEW, FrontendState.STOPPED)):
+            return False
+        self._snapshot = replace(self.snapshot, lifecycle=FrontendState.STOPPED, revision=self.snapshot.revision + 1)
+        return True
+
     def bind_session(self, session_id: str) -> VoiceStateResult:
         state_id(session_id, "session_id")
         if self.snapshot.current_session_id == session_id:

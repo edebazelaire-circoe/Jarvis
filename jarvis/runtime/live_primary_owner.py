@@ -13,9 +13,20 @@ import time
 import uuid
 
 from jarvis.domain.live_lifecycle import (
-    LiveCloseEvidence, LiveLifecycleState, LiveSessionRecord,
+    LiveCloseEvidence, LiveLifecycleState, LiveSessionRecord, primary_incarnation_id,
 )
 from jarvis.ports.live_sideband import LiveTerminalReceipt
+
+
+def _own_process_ref() -> str | None:
+    """`pid:heure de création` de ce processus Voix : Core prouvera sa mort, pas seulement son silence."""
+
+    try:
+        import os
+        from jarvis.adapters.process_tree import make_process_ref
+        return make_process_ref(os.getpid()) or None
+    except Exception:  # noqa: BLE001 - argued: no reference only disables the owner-exited proof
+        return None
 
 
 class DurableLiveSessionOwner:
@@ -25,7 +36,7 @@ class DurableLiveSessionOwner:
                  on_fenced: Callable[[], Awaitable[None]] | None = None) -> None:
         self.core = core
         self.session_id = session_id
-        self.owner_incarnation_id = owner_incarnation_id or f"voice-{uuid.uuid4()}"
+        self.owner_incarnation_id = owner_incarnation_id or primary_incarnation_id(_own_process_ref(), str(uuid.uuid4()))
         self._on_fenced = on_fenced
         self._lock = asyncio.Lock()
         self._record: LiveSessionRecord | None = None
