@@ -93,3 +93,113 @@ def test_config_default_is_local_and_validates():
     assert DuplexVoiceConfig(ref, barge_in_decider="provider").barge_in_decider == "provider"
     with pytest.raises(VoiceConfigError):
         DuplexVoiceConfig(ref, barge_in_decider="nobody")
+
+
+# -- Fil GPT-Live : la transcription confirme, et la preuve tenue tranche (12/12/2026) --------------------
+
+
+async def _talk_over_with_transcript(decider, *, voice: bool, said_by_jarvis: str = "", heard: str = "",
+                                     candidate: bool = True):
+    """JARVIS parle, un candidat acoustique s'ouvre, puis GPT-Live transcrit `heard`.
+
+    C'est la trace du 12/12/2026 09:20:52 : « C'est bon, c'est ok ça » transcrit
+    1,47 s après le candidat, et la réponse jouée jusqu'au bout.
+    """
+
+    bridge, audio, capture, session, journal, *_ = _bridge(barge_in_decider=decider)
+    queue, running = await _consume(bridge)
+    microphone = Microphone(capture)
+    try:
+        await _jarvis_speaks(queue, bridge)
+        if said_by_jarvis:
+            await queue.put(event("realtime.assistant_transcript_delta", output_id="out-1", text=said_by_jarvis))
+        reference = tone(3.0, amplitude=0.3)
+        if voice:
+            mic = mix(tone(3.0, amplitude=0.02), silence(1.5) + tone(1.5, amplitude=0.4, freq=180.0),
+                      noise(3.0, amplitude=0.001))
+        else:
+            # L'annulation d'écho du poste a étouffé la voix : la capture ne voit que l'écho.
+            mic = mix(tone(3.0, amplitude=0.02), noise(3.0, amplitude=0.001))
+        microphone.play(mic, reference)
+        await asyncio.sleep(0.05)
+        if candidate:
+            bridge._on_capture_signal(NEAR_END_SIGNAL)
+        await asyncio.sleep(0.1)
+        if heard:
+            await queue.put(event("realtime.transcript_delta", text=heard, item_id=None))
+        await asyncio.sleep(0.6)
+        return journal, audio, bridge
+    finally:
+        await _finish(queue, running, microphone)
+
+
+@pytest.mark.parametrize("decider", ["provider", "local"])
+async def test_live_transcript_of_the_person_confirms_the_candidate_and_cuts(decider):
+    journal, audio, _ = await _talk_over_with_transcript(decider, voice=False, heard="C'est bon, c'est ok ça")
+    assert journal.count("voice.barge_in") == 1, journal.of("voice.barge_in_rejected")
+    assert journal.count("voice.barge_in_transcript_confirmed") == 1
+    assert audio.stop_output_calls >= 1
+
+
+async def test_live_transcript_of_jarvis_own_words_never_cuts():
+    journal, audio, _ = await _talk_over_with_transcript(
+        "local", voice=False, said_by_jarvis="Je vous affiche la fiche du client tout de suite.",
+        heard="la fiche du client")
+    assert journal.count("voice.barge_in_transcript_confirmed") == 0
+    assert journal.count("voice.barge_in") == 0
+    assert audio.stop_output_calls == 0
+
+
+async def test_live_transcript_without_an_acoustic_candidate_never_cuts():
+    journal, audio, _ = await _talk_over_with_transcript("local", voice=False, heard="Attendez", candidate=False)
+    assert journal.count("voice.barge_in") == 0
+    assert audio.stop_output_calls == 0
+
+
+async def test_live_transcript_too_short_to_be_words_never_cuts():
+    journal, audio, _ = await _talk_over_with_transcript("local", voice=False, heard="Hm")
+    assert journal.count("voice.barge_in") == 0
+
+
+async def _voice_then_quiet(bridge_tweak=None):
+    """Une vraie voix, assez longue pour la preuve, puis le silence avant la fin de la fenêtre.
+
+    10/12/2026 09:36:06 : 550 ms de voix, 30 dB de marge, rejetée `barge_in_local_voice_gone`
+    à 896 ms d'une fenêtre de 900 ms.
+    """
+
+    bridge, audio, capture, session, journal, *_ = _bridge(barge_in_decider="local")
+    bridge.barge_in_sustain_s = 2.0  # la fenêtre ne se referme pas d'elle-même pendant le test
+    if bridge_tweak is not None:
+        bridge_tweak(bridge)
+    queue, running = await _consume(bridge)
+    microphone = Microphone(capture)
+    try:
+        await _jarvis_speaks(queue, bridge)
+        seconds = 14.0
+        voice = silence(1.5) + tone(1.0, amplitude=0.4, freq=180.0) + silence(seconds - 2.5)
+        microphone.play(mix(tone(seconds, amplitude=0.02), voice, noise(seconds, amplitude=0.001)),
+                        tone(seconds, amplitude=0.3))
+        await until(lambda: microphone.signals >= 1, timeout=5.0)
+        bridge._on_capture_signal(NEAR_END_SIGNAL)
+        await until(lambda: journal.count("voice.barge_in") or journal.count("voice.barge_in_rejected"),
+                    timeout=5.0)
+        return journal, audio
+    finally:
+        await _finish(queue, running, microphone)
+
+
+async def test_local_voice_that_stops_after_enough_evidence_still_cuts():
+    journal, audio = await _voice_then_quiet()
+    assert journal.count("voice.barge_in") == 1, journal.of("voice.barge_in_rejected")
+    assert audio.stop_output_calls >= 1
+
+
+async def test_local_voice_that_stops_without_enough_evidence_is_rejected():
+    # Même scène, preuve jugée insuffisante : c'est le rejet d'avant, `voice_gone`.
+    def insufficient(bridge):
+        bridge._barge_evidence_sufficient = lambda: False
+
+    journal, audio = await _voice_then_quiet(insufficient)
+    assert journal.count("voice.barge_in") == 0
+    assert journal.of("voice.barge_in_rejected")[-1]["data"]["code"] == "barge_in_local_voice_gone"
