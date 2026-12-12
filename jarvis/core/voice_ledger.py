@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass, field
 import hashlib
 
@@ -36,10 +36,14 @@ class VoiceLedgerService:
     jobs/brain execution, which have separate ownership.
     """
 
-    def __init__(self, conversations: ConversationService, *, diagnostics: DiagnosticSink | None = None, max_conversations: int = 128) -> None:
+    def __init__(self, conversations: ConversationService, *, diagnostics: DiagnosticSink | None = None, max_conversations: int = 128,
+                 live_session_stopped: Callable[[str], Awaitable[bool]] | None = None) -> None:
         if type(max_conversations) is not int or not 1 <= max_conversations <= 128:
             raise ValueError("invalid voice ledger conversation limit")
         self._conversations = conversations
+        #: Preuve, par le cycle de vie Live de Core, qu'une séance est arrêtée (même identifiant que la séance
+        #: vocale). Sans elle, une séance laissée ouverte par une Voix tombée bloque toute liaison suivante.
+        self._live_session_stopped = live_session_stopped
         self._diagnostics = diagnostics
         self._max_conversations = max_conversations
         self._ledgers: dict[str, _ConversationLedger] = {}
@@ -117,7 +121,29 @@ class VoiceLedgerService:
         async with self._lock:
             ledger = await self._ledger(conversation_id, create=True)
             result = ledger.state.bind_session(session_id)
+            if result.code == "voice_state_close_required" and await self._settle_if_live_stopped(conversation_id, ledger):
+                result = ledger.state.bind_session(session_id)
             return self._response(conversation_id, ledger, result=asdict(result))
+
+    async def _settle_if_live_stopped(self, conversation_id: str, ledger: _ConversationLedger) -> bool:
+        previous = ledger.state.snapshot.current_session_id
+        if self._live_session_stopped is None or previous is None:
+            return False
+        lifecycle = ledger.state.snapshot.lifecycle
+        try:
+            stopped = await self._live_session_stopped(previous)
+        except Exception as exc:  # noqa: BLE001 - argued: no proof read means no settlement, the bind stays refused
+            self._diagnose("voice.ledger.previous_session_unproven", "warning",
+                           {"conversation_id": conversation_id, "session_id": previous,
+                            "code": "voice_previous_session_status_unavailable", "exception_type": type(exc).__name__})
+            return False
+        if not stopped or not ledger.state.settle_proven_stop(previous):
+            return False
+        await self._conversations.state.save_voice_snapshot(ledger.state.snapshot)
+        self._diagnose("voice.ledger.previous_session_settled", "warning",
+                       {"conversation_id": conversation_id, "session_id": previous, "previous_lifecycle": lifecycle.value,
+                        "code": "voice_previous_session_settled_by_live_lifecycle"})
+        return True
 
     async def settle_unconfirmed_close(self, conversation_id: str) -> dict:
         """Voice a constaté, par Core, que la séance Live restée incertaine est soldée : le registre la solde aussi."""

@@ -377,6 +377,12 @@ class LiveLifecycleService:
         acknowledged = close_evidence is LiveCloseEvidence.OPERATOR_ACKNOWLEDGED
         if acknowledged and (usage is not None or provider_id != record.provider_session_id):
             raise LiveLifecycleConflict("live_identity_conflict")
+        # Mort du processus primaire constatée par Core : ni reçu, ni usage final,
+        # et seulement pour une session dont le départ a pu être envoyé.
+        owner_exited = close_evidence is LiveCloseEvidence.OWNER_PROCESS_EXITED
+        if owner_exited and (usage is not None or provider_id != record.provider_session_id
+                             or not record.start_may_have_been_sent):
+            raise LiveLifecycleConflict("live_identity_conflict")
         if provider_closed and (not record.start_may_have_been_sent
                                 or record.provider_session_id is None or provider_id is None
                                 or record.provider_session_id != provider_id):

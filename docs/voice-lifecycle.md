@@ -206,6 +206,30 @@ the voice ledger (`POST /v1/conversations/{id}/voice/session/settle`, only for a
 bind is refused (`voice_ledger_bind_rejected`). Automatic openings (speech, end of task) never crash Voice: a failure is
 traced `voice.unattended_activation_failed` and the voice rests.
 
+### Evidence never kills the voice, and a crashed voice gives its session back
+
+Canonical evidence (`VoiceObservationDispatcher`, `jarvis/runtime/voice_observations.py`) is a side channel: it never
+fails the live session. A GPT-Live session bound while Voice is still connecting (75 s under disk load on 2026-12-12)
+keeps buffering provider events until the bridge reads them, then the reader drains that backlog in one burst. Cumulative
+facts are therefore coalesced while still unsent (received audio of one output, a usage snapshot, a partial playback
+cursor: the newest value replaces its pending predecessor; the ledger accepts the sequence gap), the reader yields to the
+loop every `READER_YIELD_EVERY` silent events, evidence past `MAX_PENDING` is dropped and journaled once
+(`voice.observation_backlog`) while terminal control evidence always passes, `observe()` never raises into the provider
+reader, and `LiveFrontendSession.stop()` never raises an evidence failure (`voice.live.evidence_close`, then the
+control-only reconciliation). Before, a fixed 256 queue overflowed and the voice process exited with code 2.
+
+A Voice that dies anyway must not lock its successor out:
+
+- the primary owner identity names its process (`voice-<token>@<pid>:<creation time>`,
+  `primary_incarnation_id`). Core's reaper remembers it before taking the session over and, once that precise process no
+  longer exists (pid **and** creation time, `process_tree.ref_alive`), closes the session with evidence
+  `owner_process_exited`: its only websocket died with it, and the provider closes a session whose connection is lost.
+  Usage stays observed, never final; clients cannot post this evidence. Without it the relaunched Voice looped on
+  `live_lease_held` while the sideband attach kept failing. A hard kill waits at most the 30 s lease.
+- binding the next voice session settles a ledger session the dead Voice left open (`voice_state_close_required`) when
+  Core's own Live lifecycle holds that session `STOPPED` (`voice.ledger.previous_session_settled`); without that proof
+  the bind stays refused.
+
 ### Notifications: whole tasks only
 
 Voice and Control Center report **only the end of a whole task**, never a sub-task nor an intermediate step, and
