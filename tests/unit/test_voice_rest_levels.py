@@ -665,3 +665,20 @@ async def test_a_close_nobody_confirms_is_acknowledged_after_the_bound_and_the_v
         assert journal.count("voice.live_close_auto_acknowledged") == 1
     finally:
         await _stop(run_task)
+
+
+async def test_opening_a_session_journals_the_wake_word_suspension_steps(monkeypatch):
+    """Slice 12 : « suspend begin / end » (avec l'attente) sont au journal, un silence de 75 s se verrait."""
+
+    journal, clock = RecordingJournal(), FakeClock()
+    runtime, wakeword, core, session = _runtime(monkeypatch, journal=journal, clock=clock)
+    run_task = asyncio.create_task(runtime.run())
+    try:
+        await _wake(runtime, wakeword, journal)
+        assert journal.count("voice.wake_suspend.begin") == 1
+        assert journal.count("voice.wake_suspend.end") == 1
+        kinds = [e["kind"] if isinstance(e, dict) else e[0] for e in getattr(journal, "entries", [])]
+        if kinds:
+            assert kinds.index("voice.wake_suspend.begin") < kinds.index("voice.wake_suspend.end") < kinds.index("voice.active")
+    finally:
+        await _stop(run_task)
