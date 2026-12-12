@@ -204,15 +204,30 @@ Voice / Speech (Slice 03, `jarvis/domain/speech_bridge.py`) ne sont projetées q
 (`maestro_brain_graph.speech_bridge_built`, sonde du module) — sans lui Maestro refuse les publications et n'envoie
 aucune observation :
 
-| Liaison | But | Mutabilité, `binding` | Allumée quand |
+| Liaison | But | Mutabilité, `binding` | Dessinée quand |
 | --- | --- | --- | --- |
-| `core.reports->luna.reports` | comptes rendus de tâche du PA (`assistant.task.reported.v1`) | gouvernée, `symphonia:maestro_speech` | Speech `bound` |
-| `luna.publications->core.publications` (pont) | publications de Speech (`silent_context`, `speak`) sur le long-poll que Core tient | gouvernée, `symphonia:maestro_speech` | Speech `bound` |
-| `core.context->voice.context` (pont) | contexte discret de Speech, à savoir, jamais dit (`brain.context.requested` → `thinking` de GPT-Live) | `required_locked`, `fixed:brain.context.requested`, `live` | toujours (chemin du code) |
-| `voice.observations->luna.observations` (pont) | ce que Voice a dit et entendu (`POST …/observations`) | gouvernée, `fixed:maestro.observations` | Speech `bound` (la Slice 03 n'envoie que dans ce cas) |
-| `core.ui_requests->tool_brain.requests` | demandes d'affichage du PA (`maestro.ui.requested.v1`) | gouvernée, `symphonia:maestro_ui` | UI `bound` |
+| `core.reports->luna.reports` | « comptes rendus » : fin de tour, avancement, tour direct du PA (`assistant.task.reported.v1`) | gouvernée, `symphonia:maestro_speech` | Speech `bound` |
+| `luna.queries->core.queries` | « interrogation · réponse » : Speech interroge le PA (`speech.ask_task`), la réponse revient par la même arête | gouvernée, `symphonia:maestro_speech` | Speech `bound` |
+| `luna.speech->voice.speech_in` (pont) | « briefing · parole » : le contexte discret ET la parole de Speech, vers Voice. C'est UNE arête de Speech ; le relais par Core (long-poll, `brain.context.requested`, `brain.speech.requested`) est un détail d'implémentation, jamais une arête de Task | gouvernée, `symphonia:maestro_speech` | Speech `bound` |
+| `voice.observations->luna.observations` (pont) | « observations » : ce que Voice a dit et entendu (`POST …/observations`) | gouvernée, `fixed:maestro.observations` | Speech `bound` |
+| `core.ui_requests->tool_brain.requests` | « affichage » : demandes d'affichage du PA (`maestro.ui.requested.v1`) | gouvernée, `symphonia:maestro_ui` | toujours (allumée si UI `bound`) |
+| `core.speech->voice.speech_in` | « repli · parole directe » : la parole historique du PA, annonces dites telles quelles (`legacy_announcements`) | gouvernée (par Speech), `fixed:brain.speech.requested`, drapeau `fallback` | Speech **non** `bound` (ou sans pont) seulement |
 
-Un `speak` de Speech prend la liaison de parole existante `core.speech->voice.speech_in` (inchangée).
+**Une arête existe ssi son chemin existe dans l'état.** Speech `bound` : les quatre arêtes de Speech sont dessinées et
+**aucune arête Task → Voice** ne l'est (`core.speech->voice.speech_in` est retirée par `overlay_brains`). Speech
+`unbound`, `disabled` ou `unavailable` : aucune arête de Speech ; la parole historique de Task vers Voice est dessinée,
+seule, **en repli** (tirets longs, italique, libellé « repli · parole directe »), allumée seulement si l'état est lu
+(rôles illisibles : coupée). Mêmes états que la fixture partagée `maestro_graph_states.json` (`validate_graph_state`),
+vérifiée par `test_the_drawn_edges_are_the_ones_of_the_shared_graph_state_fixture`. Sans le pont, Speech ne joint pas
+Voice : le repli reste dessiné. Le mode local garde son arête verrouillée `core.speech->voice.speech_in` inchangée.
+
+`overlay_brains` pose aussi sur chaque arête de rôle son mot court (`label`, `LINK_LABELS`) ; la page l'affiche à la
+place du nom du canal.
+
+Le nœud Speech montre sa **dernière décision** et la durée de son **dernier saut** (T3 → T5 des marques de sa dernière
+activité, sinon la durée de l'étape ; `speech_activity_words`), et le nombre de **replis de délai** vus par la page
+(`reason_code: speech_deadline`) ; le nœud Task dit « Rend compte à Speech. » (jamais « parle »), ou « Parle
+directement à la voix (repli) » quand Speech ne tourne pas.
 
 Le pool `subagents` y est **inactif** et sa liaison `core.agents->subagents.spawn` coupée
 (`SUBAGENTS_ASSISTANT_REASON`) : le cerveau CLI local n'est pas démarré en mode assistant, rien ne lance ces
@@ -255,12 +270,13 @@ Center → Core), `maestro_brain_activity_unsupported` 501 (Symphonia sans le fi
 
 La page sonde `GET /api/maestro/brains/activity?after=` (3 s ; 15 s après un échec, 60 s si Symphonia ne sert pas le
 fil ; en pause quand la page est cachée), relais du fil de Symphonia (`maestro-brains.md` § 6.1). Chaque étape arrive
-avec `targets = {node, connections, tone}` calculé côté serveur (`activity_targets`) : un réveil de Speech par un
-événement traverse `core.reports->luna.reports`, un réveil de
-l'UI Brain `core.ui_requests->tool_brain.requests` ; avec le pont, un réveil par observation traverse
-`voice.observations->luna.observations`, `published_silent_context` `luna.publications->core.publications` puis
-`core.context->voice.context`, `published_speak` la publication puis `core.speech->voice.speech_in` ; `failed` → ton
-`bad`, `noop` → ton calme. La page fait pulser ce
+avec `targets = {node, connections, tone}` calculé côté serveur (`activity_targets`) : un compte rendu du PA (`reported_*`)
+traverse `core.reports->luna.reports`, un réveil de Speech par un événement la même ; une interrogation (`ask_task`)
+`luna.queries->core.queries` ; `published_silent_context` et `published_speak` traversent `luna.speech->voice.speech_in`
+(jamais le relais par Core) ; le repli du délai du chemin chaud (`noop`, `reason_code: speech_deadline`) pulse cette même
+arête d'un ton distinct, `warn` ; l'accusé de réflexe de Voice ne pulse rien (il est à Voice) ; un réveil de l'UI Brain
+`core.ui_requests->tool_brain.requests` ; un réveil par observation `voice.observations->luna.observations` ;
+`failed` → ton `bad`, `noop` → ton calme. La page fait pulser ce
 nœud et ces liaisons (1,8 s ; contour fixe sous `prefers-reduced-motion`), annonce la dernière étape (`aria-live`), la
 liste dans le panneau État (« Activité des cerveaux »), puis relit le graphe sans indicateur (l'état a pu changer). La
 première lecture (et un fil remis à zéro, `reset`) s'affiche sans pulser : ce n'est pas « maintenant ». Aucune

@@ -1,0 +1,96 @@
+{
+  "candidate": {
+    "candidate_id": "fallback:turn_9a41",
+    "subject": "Reponse a la demande en cours",
+    "facts": [
+      "Compte rendu de la tache : terminee.",
+      "Votre prochain rendez-vous est chez le dentiste aujourd'hui a 14 h 30."
+    ],
+    "source_refs": [
+      {
+        "kind": "home_turn",
+        "ref": "turn_9a41",
+        "observed_at": "2026-12-10T09:30:12Z"
+      }
+    ],
+    "currentness": {
+      "as_of": "2026-12-10T09:30:12Z",
+      "freshness": "reported"
+    },
+    "importance": 0.7,
+    "urgency": 0.8,
+    "confidence": 0.6,
+    "open_loop": false,
+    "already_known_by_user": false,
+    "expires_at": null,
+    "supersedes": [],
+    "publication": "SPEAK",
+    "verbatim": false,
+    "fallback": "speech_deadline"
+  },
+  "announcement": {
+    "announcement_id": "mann_0123456789abcdef0123456789abcdef",
+    "kind": "speech_publication",
+    "content": "Reponse a la demande en cours\n- Compte rendu de la tache : terminee.\n- Votre prochain rendez-vous est chez le dentiste aujourd'hui a 14 h 30.",
+    "created_at": "2026-12-10T09:30:24Z",
+    "publication": {
+      "mode": "speak",
+      "candidate_id": "fallback:turn_9a41",
+      "subject": "Reponse a la demande en cours",
+      "facts": [
+        "Compte rendu de la tache : terminee.",
+        "Votre prochain rendez-vous est chez le dentiste aujourd'hui a 14 h 30."
+      ],
+      "source_refs": [
+        {
+          "kind": "home_turn",
+          "ref": "turn_9a41",
+          "observed_at": "2026-12-10T09:30:12Z"
+        }
+      ],
+      "currentness": {
+        "as_of": "2026-12-10T09:30:12Z",
+        "freshness": "reported"
+      },
+      "importance": 0.7,
+      "urgency": 0.8,
+      "confidence": 0.6,
+      "open_loop": false,
+      "already_known_by_user": false,
+      "expires_at": null,
+      "supersedes": [],
+      "verbatim": false,
+      "fallback": "speech_deadline"
+    }
+  },
+  "late_correction": {
+    "candidate_id": "cand-turn_9a41-real",
+    "subject": "Prochain rendez-vous",
+    "facts": [
+      "Compte rendu de la tache : terminee.",
+      "Votre prochain rendez-vous est chez le dentiste aujourd'hui a 14 h 30."
+    ],
+    "source_refs": [
+      {
+        "kind": "home_turn",
+        "ref": "turn_9a41",
+        "observed_at": "2026-12-10T09:30:12Z"
+      }
+    ],
+    "currentness": {
+      "as_of": "2026-12-10T09:30:12Z",
+      "freshness": "verified"
+    },
+    "importance": 0.7,
+    "urgency": 0.8,
+    "confidence": 0.6,
+    "open_loop": false,
+    "already_known_by_user": false,
+    "expires_at": null,
+    "supersedes": [
+      "fallback:turn_9a41"
+    ],
+    "publication": "SPEAK",
+    "verbatim": false
+  }
+}

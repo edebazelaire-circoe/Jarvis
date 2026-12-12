@@ -1,0 +1,318 @@
+{
+  "delegated_mission_wake": {
+    "occurred_at": "2026-12-10T09:30:12Z",
+    "payload": {
+      "schema": 1,
+      "audience": {
+        "user_id": "usr_alice",
+        "organization_id": "org_demo"
+      },
+      "status": "completed",
+      "trigger": "delegated_mission_wake",
+      "voice_delivery": "speech_brain",
+      "turn_id": "turn_9a41",
+      "agent_run_id": "run_pa_7731",
+      "conversation_id": "conv_home_1",
+      "agent_key": "alfred_2",
+      "summary": {
+        "missions_total": 1,
+        "missions_completed": 1,
+        "missions_failed": 0,
+        "missions_cancelled": 0,
+        "missions_live": 0,
+        "approvals_pending": 0,
+        "questions_open": 0
+      },
+      "missions": [
+        {
+          "mission_id": "dm_7c1e5a90b2f4",
+          "state": "completed"
+        }
+      ],
+      "source_refs": [
+        {
+          "kind": "home_turn",
+          "ref": "turn_9a41",
+          "observed_at": "2026-12-10T09:30:12Z"
+        },
+        {
+          "kind": "delegated_mission_root",
+          "ref": "root_3f9a",
+          "observed_at": "2026-12-10T09:30:12Z"
+        },
+        {
+          "kind": "delegated_mission",
+          "ref": "dm_7c1e5a90b2f4",
+          "observed_at": "2026-12-10T09:30:12Z"
+        }
+      ],
+      "maestro_session_id": "mae_0123456789abcdef0123456789abcdef",
+      "result_excerpt": "Lecture de NOTES.md terminee : trois points demandent une decision.",
+      "result_chars": 67,
+      "root_id": "root_3f9a"
+    }
+  },
+  "direct_turn": {
+    "occurred_at": "2026-12-10T09:30:12Z",
+    "payload": {
+      "schema": 1,
+      "audience": {
+        "user_id": "usr_alice",
+        "organization_id": "org_demo"
+      },
+      "status": "completed",
+      "trigger": "direct_turn",
+      "voice_delivery": "speech_brain",
+      "turn_id": "turn_9a41",
+      "agent_run_id": "run_pa_7731",
+      "conversation_id": "conv_home_1",
+      "agent_key": "alfred_2",
+      "summary": {
+        "missions_total": 0,
+        "missions_completed": 0,
+        "missions_failed": 0,
+        "missions_cancelled": 0,
+        "missions_live": 0,
+        "approvals_pending": 0,
+        "questions_open": 0
+      },
+      "missions": [],
+      "source_refs": [
+        {
+          "kind": "home_turn",
+          "ref": "turn_9a41",
+          "observed_at": "2026-12-10T09:30:12Z"
+        },
+        {
+          "kind": "agent_run",
+          "ref": "run_pa_7731",
+          "observed_at": "2026-12-10T09:30:12Z"
+        },
+        {
+          "kind": "home_conversation",
+          "ref": "conv_home_1",
+          "observed_at": "2026-12-10T09:30:12Z"
+        }
+      ],
+      "maestro_session_id": "mae_0123456789abcdef0123456789abcdef",
+      "request": {
+        "turn_id": "vturn_55c2",
+        "label": "Quel est mon prochain rendez-vous ?"
+      },
+      "result_excerpt": "Votre prochain rendez-vous est chez le dentiste aujourd'hui a 14 h 30.",
+      "result_chars": 70
+    }
+  },
+  "direct_turn_legacy_announcement": {
+    "occurred_at": "2026-12-10T09:30:12Z",
+    "payload": {
+      "schema": 1,
+      "audience": {
+        "user_id": "usr_alice",
+        "organization_id": "org_demo"
+      },
+      "status": "completed",
+      "trigger": "direct_turn",
+      "voice_delivery": "legacy_announcement",
+      "turn_id": "turn_9a41",
+      "agent_run_id": "run_pa_7731",
+      "conversation_id": "conv_home_1",
+      "agent_key": "alfred_2",
+      "summary": {
+        "missions_total": 0,
+        "missions_completed": 0,
+        "missions_failed": 0,
+        "missions_cancelled": 0,
+        "missions_live": 0,
+        "approvals_pending": 0,
+        "questions_open": 0
+      },
+      "missions": [],
+      "source_refs": [
+        {
+          "kind": "home_turn",
+          "ref": "turn_9a41",
+          "observed_at": "2026-12-10T09:30:12Z"
+        },
+        {
+          "kind": "agent_run",
+          "ref": "run_pa_7731",
+          "observed_at": "2026-12-10T09:30:12Z"
+        },
+        {
+          "kind": "home_conversation",
+          "ref": "conv_home_1",
+          "observed_at": "2026-12-10T09:30:12Z"
+        }
+      ],
+      "maestro_session_id": "mae_0123456789abcdef0123456789abcdef",
+      "request": {
+        "turn_id": "vturn_55c2",
+        "label": "Quel est mon prochain rendez-vous ?"
+      },
+      "result_excerpt": "Votre prochain rendez-vous est chez le dentiste aujourd'hui a 14 h 30.",
+      "result_chars": 70
+    }
+  },
+  "progress": {
+    "occurred_at": "2026-12-10T09:30:05Z",
+    "payload": {
+      "schema": 1,
+      "audience": {
+        "user_id": "usr_alice",
+        "organization_id": "org_demo"
+      },
+      "status": "progress",
+      "trigger": "direct_turn",
+      "voice_delivery": "speech_brain",
+      "turn_id": "turn_9a41",
+      "agent_run_id": "run_pa_7731",
+      "conversation_id": "conv_home_1",
+      "agent_key": "alfred_2",
+      "summary": {
+        "missions_total": 2,
+        "missions_completed": 1,
+        "missions_failed": 0,
+        "missions_cancelled": 0,
+        "missions_live": 1,
+        "approvals_pending": 0,
+        "questions_open": 0
+      },
+      "missions": [
+        {
+          "mission_id": "dm_9911aa22bb33",
+          "state": "completed"
+        },
+        {
+          "mission_id": "dm_aa11bb22cc33",
+          "state": "running"
+        }
+      ],
+      "source_refs": [
+        {
+          "kind": "home_turn",
+          "ref": "turn_9a41",
+          "observed_at": "2026-12-10T09:30:12Z"
+        },
+        {
+          "kind": "agent_run",
+          "ref": "run_pa_7731",
+          "observed_at": "2026-12-10T09:30:12Z"
+        },
+        {
+          "kind": "home_conversation",
+          "ref": "conv_home_1",
+          "observed_at": "2026-12-10T09:30:12Z"
+        }
+      ],
+      "maestro_session_id": "mae_0123456789abcdef0123456789abcdef",
+      "request": {
+        "turn_id": "vturn_55c2",
+        "label": "Prepare le compte rendu de la semaine"
+      },
+      "progress_seq": 1
+    }
+  },
+  "needs_user": {
+    "occurred_at": "2026-12-10T09:30:12Z",
+    "payload": {
+      "schema": 1,
+      "audience": {
+        "user_id": "usr_alice",
+        "organization_id": "org_demo"
+      },
+      "status": "needs_user",
+      "trigger": "direct_turn",
+      "voice_delivery": "speech_brain",
+      "turn_id": "turn_9a41",
+      "agent_run_id": "run_pa_7731",
+      "conversation_id": "conv_home_1",
+      "agent_key": "alfred_2",
+      "summary": {
+        "missions_total": 0,
+        "missions_completed": 0,
+        "missions_failed": 0,
+        "missions_cancelled": 0,
+        "missions_live": 0,
+        "approvals_pending": 1,
+        "questions_open": 0
+      },
+      "missions": [],
+      "source_refs": [
+        {
+          "kind": "home_turn",
+          "ref": "turn_9a41",
+          "observed_at": "2026-12-10T09:30:12Z"
+        },
+        {
+          "kind": "agent_run",
+          "ref": "run_pa_7731",
+          "observed_at": "2026-12-10T09:30:12Z"
+        },
+        {
+          "kind": "home_conversation",
+          "ref": "conv_home_1",
+          "observed_at": "2026-12-10T09:30:12Z"
+        }
+      ],
+      "maestro_session_id": "mae_0123456789abcdef0123456789abcdef",
+      "request": {
+        "turn_id": "vturn_55c2",
+        "label": "Reserve le restaurant de samedi"
+      },
+      "result_excerpt": "Je peux reserver pour 20 h, il faut votre accord pour le depot.",
+      "result_chars": 63
+    }
+  },
+  "failed": {
+    "occurred_at": "2026-12-10T09:30:12Z",
+    "payload": {
+      "schema": 1,
+      "audience": {
+        "user_id": "usr_alice",
+        "organization_id": "org_demo"
+      },
+      "status": "failed",
+      "trigger": "direct_turn",
+      "voice_delivery": "speech_brain",
+      "turn_id": "turn_9a41",
+      "agent_run_id": "run_pa_7731",
+      "conversation_id": "conv_home_1",
+      "agent_key": "alfred_2",
+      "summary": {
+        "missions_total": 0,
+        "missions_completed": 0,
+        "missions_failed": 0,
+        "missions_cancelled": 0,
+        "missions_live": 0,
+        "approvals_pending": 0,
+        "questions_open": 0
+      },
+      "missions": [],
+      "source_refs": [
+        {
+          "kind": "home_turn",
+          "ref": "turn_9a41",
+          "observed_at": "2026-12-10T09:30:12Z"
+        },
+        {
+          "kind": "agent_run",
+          "ref": "run_pa_7731",
+          "observed_at": "2026-12-10T09:30:12Z"
+        },
+        {
+          "kind": "home_conversation",
+          "ref": "conv_home_1",
+          "observed_at": "2026-12-10T09:30:12Z"
+        }
+      ],
+      "maestro_session_id": "mae_0123456789abcdef0123456789abcdef",
+      "request": {
+        "turn_id": "vturn_55c2",
+        "label": "Quel est mon prochain rendez-vous ?"
+      },
+      "error_code": "assistant_turn_failed",
+      "error_class": "internal"
+    }
+  }
+}

@@ -65,6 +65,8 @@ class TurnScript:
     delay_s: float = 0.0
     fail_code: str | None = None
     fail_message: str = "the PA run failed"
+    #: Speech pour tout : la réponse (ou l'échec) du tour porte `speech_owned: true`.
+    speech_owned: bool = False
 
 
 @dataclass
@@ -267,6 +269,7 @@ class FakeSymphonia:
             "cookie": request.headers.get("Cookie"), "origin": request.headers.get("Origin"),
             "sec_fetch_site": request.headers.get("Sec-Fetch-Site"),
             "protocol": request.headers.get(PROTOCOL_HEADER), "host": request.headers.get("Host"),
+            "features": request.headers.get("X-Maestro-Features"),
         })
         return await handler(request)
 
@@ -499,9 +502,10 @@ class FakeSymphonia:
             outcome = TurnOutcome(turn.turn_id, TurnStatus.PENDING)
         elif turn.script.fail_code is not None:
             outcome = TurnOutcome(turn.turn_id, TurnStatus.FAILED, error_code=turn.script.fail_code,
-                                  error_message=turn.script.fail_message)
+                                  error_message=turn.script.fail_message, speech_owned=turn.script.speech_owned)
         else:
-            outcome = TurnOutcome(turn.turn_id, TurnStatus.DONE, answer=turn.script.answer)
+            outcome = TurnOutcome(turn.turn_id, TurnStatus.DONE, answer=turn.script.answer,
+                                  speech_owned=turn.script.speech_owned)
         payload = outcome.to_payload()
         if outcome.status is TurnStatus.DONE:
             payload["message"]["at"] = format_instant(_now())

@@ -20,8 +20,12 @@ Symphonia ne produit cette prose que quand le rôle Speech n'est **pas** lié (r
 elle, une personne sans Speech Brain n'entendrait plus jamais la fin d'une mission. Quand Speech est lié, Symphonia
 n'en produit plus (Slice 04) et seules les publications arrivent.
 
-## Condition de retrait
+## Condition de retrait (révisée par la Slice 07 de `maestro-speech-owns-voice`)
 
-Quand la Slice 07 aura prouvé la voie de Speech de bout en bout et que le repli `legacy_announcements` aura été retiré
-côté Symphonia (plus aucune annonce sans `publication` produite) : supprimer `_legacy_report_notices`, la file
+Cette voie **n'est plus provisoire** : c'est le repli décidé par le Human (L7, « Speech pour tout », 2026-12-10) quand
+Speech n'est pas `bound` (`unbound`, `disabled`, `unavailable`). La Slice 07 a prouvé la voie de Speech (banc réel, voir
+`docs/maestro-brains.md` § Speech pour tout) **et** que la prose n'est plus produite Speech liée (preuve Symphonia :
+`routes/assistant.py::_announce_wake_turn` n'est appelée que Speech non liée ; Jarvis : `_settle_success` n'émet plus
+de `SPEECH` avec `speech_owned`). Elle ne se retire donc **qu'avec** le repli : le jour où le Human décide qu'une
+personne sans Speech Brain n'entend plus rien d'une mission, supprimer `_legacy_report_notices`, la file
 `SymphoniaConnection._announcements` et ce document.

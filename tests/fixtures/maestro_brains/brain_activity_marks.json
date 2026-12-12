@@ -1,0 +1,81 @@
+[
+  {
+    "activity_id": "bact_00000000000000000000000000000a01",
+    "event": "maestro_brain.completed",
+    "role": "speech",
+    "phase": "completed",
+    "at": "2026-12-10T09:30:16Z",
+    "agent_key": "speech_brain",
+    "run_id": "run_speech_9",
+    "trigger": "event",
+    "outcome": "published_speak",
+    "duration_ms": 3900,
+    "marks": {
+      "T3": "2026-12-10T09:30:12Z",
+      "T4": "2026-12-10T09:30:12.350000Z",
+      "T5": "2026-12-10T09:30:16Z"
+    }
+  },
+  {
+    "activity_id": "bact_00000000000000000000000000000a02",
+    "event": "maestro_brain.completed",
+    "role": "task",
+    "phase": "completed",
+    "at": "2026-12-10T09:30:12Z",
+    "agent_key": "alfred_2",
+    "run_id": "run_pa_7731",
+    "trigger": "direct_turn",
+    "outcome": "reported_completed",
+    "duration_ms": 9800,
+    "marks": {
+      "T3": "2026-12-10T09:30:12Z"
+    }
+  },
+  {
+    "activity_id": "bact_00000000000000000000000000000a03",
+    "event": "maestro_brain.completed",
+    "role": "task",
+    "phase": "completed",
+    "at": "2026-12-10T09:30:05Z",
+    "agent_key": "alfred_2",
+    "run_id": "run_pa_7731",
+    "trigger": "direct_turn",
+    "outcome": "reported_progress",
+    "duration_ms": 2100,
+    "marks": {
+      "T3p": "2026-12-10T09:30:05Z"
+    }
+  },
+  {
+    "activity_id": "bact_00000000000000000000000000000a04",
+    "event": "maestro_brain.noop",
+    "role": "speech",
+    "phase": "noop",
+    "at": "2026-12-10T09:30:24Z",
+    "agent_key": "speech_brain",
+    "run_id": "run_speech_10",
+    "trigger": "event",
+    "reason_code": "speech_deadline",
+    "duration_ms": 12000,
+    "marks": {
+      "T3": "2026-12-10T09:30:12Z",
+      "T4": "2026-12-10T09:30:12.400000Z"
+    }
+  },
+  {
+    "activity_id": "bact_00000000000000000000000000000a05",
+    "event": "maestro_brain.failed",
+    "role": "speech",
+    "phase": "failed",
+    "at": "2026-12-10T09:30:27Z",
+    "agent_key": "speech_brain",
+    "run_id": "run_speech_10",
+    "trigger": "event",
+    "error_code": "speech_deadline",
+    "duration_ms": 15000,
+    "marks": {
+      "T3": "2026-12-10T09:30:12Z",
+      "T4": "2026-12-10T09:30:12.400000Z"
+    }
+  }
+]

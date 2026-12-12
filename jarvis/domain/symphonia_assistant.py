@@ -1266,9 +1266,14 @@ class TurnOutcome:
     answer: str | None = None
     error_code: str | None = None
     error_message: str | None = None
+    #: Speech pour tout (Slice 02 côté Symphonia) : la voix de ce tour appartient à Speech ; le texte n'est que pour
+    #: l'écran et l'historique, jamais une parole. Absent = `False` (un Symphonia d'avant, ou Speech non lié).
+    speech_owned: bool = False
 
     def __post_init__(self) -> None:
         _text(self.turn_id, "turn_id", 128)
+        if not isinstance(self.speech_owned, bool):
+            raise WireError("speech_owned must be a boolean")
         if not isinstance(self.status, TurnStatus):
             raise WireError("status must be a TurnStatus")
         if self.status is TurnStatus.DONE and not isinstance(self.answer, str):
@@ -1286,6 +1291,8 @@ class TurnOutcome:
 
     def to_payload(self) -> dict[str, Any]:
         payload: dict[str, Any] = {"ok": True, "status": self.status.value, "turn_id": self.turn_id}
+        if self.speech_owned:
+            payload["speech_owned"] = True
         if self.status is TurnStatus.DONE:
             payload["message"] = {"role": "assistant", "content": self.answer}
         if self.status is TurnStatus.FAILED:
@@ -1301,14 +1308,17 @@ class TurnOutcome:
             status = TurnStatus(data["status"])
         except ValueError as exc:
             raise WireError("status must be pending, done or failed") from exc
+        owned = data.get("speech_owned", False)
+        if not isinstance(owned, bool):
+            raise WireError("speech_owned must be a boolean")
         if status is TurnStatus.DONE:
             message = _object(data.get("message"), "message", required=frozenset({"content"}))
-            return cls(data["turn_id"], status, answer=message["content"])
+            return cls(data["turn_id"], status, answer=message["content"], speech_owned=owned)
         if status is TurnStatus.FAILED:
             error = _object(data.get("error"), "error", required=frozenset({"code"}))
             message = error.get("message")
             return cls(data["turn_id"], status, error_code=error["code"],
-                       error_message=message if isinstance(message, str) else None)
+                       error_message=message if isinstance(message, str) else None, speech_owned=owned)
         return cls(data["turn_id"], status)
 
 
