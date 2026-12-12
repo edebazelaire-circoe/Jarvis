@@ -1,0 +1,16 @@
+{
+  "voice_context_with_raised_note": {
+    "schema": "maestro.voice_context.v1",
+    "generated_at": "2026-12-12T14:00:00Z",
+    "text": "Contexte d'ouverture (notes de la dernière session).\nÀ évoquer dès l'ouverture : le rendez-vous chez le dentiste est avancé à 16 h.\nNotes : vous préparez le déménagement du 20 décembre ; le projet Atelier est en revue.\nSujet en cours : le déménagement.\nDernier échange : il y a 3 h.",
+    "note_ids": ["dentiste", "demenagement", "last-session"],
+    "raised_note_ids": ["dentiste"]
+  },
+  "voice_context_minimal": {
+    "schema": "maestro.voice_context.v1",
+    "generated_at": "2026-12-12T14:00:00.000Z",
+    "text": "Contexte d'ouverture : aucune note pour l'instant.",
+    "note_ids": [],
+    "raised_note_ids": []
+  }
+}

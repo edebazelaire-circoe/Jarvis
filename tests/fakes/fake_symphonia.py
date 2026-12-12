@@ -135,6 +135,8 @@ class FakeSymphonia:
         self.results: list[dict[str, Any]] = []
         self.registrations: list[dict[str, Any]] = []
         self.conversation_id = "home.chat-20261127184415-2d1b02e0"
+        #: Le `voice_context` que l'enregistrement rend (Speech lié, Slice 11 maestro-speech-owns-voice) ; `None` : réponse ancienne.
+        self.voice_context: dict[str, Any] | None = None
         #: Faux : le serveur oublie l'écho `maestro_session_id` (serveur trop ancien).
         self.echo = True
         #: Délai maximal d'un long-poll, quel que soit `wait` (les tests le raccourcissent).
@@ -364,7 +366,10 @@ class FakeSymphonia:
         record = MaestroSession(f"mae_{secrets.token_hex(16)}", "live", registration.lease_seconds,
                                 now + timedelta(seconds=registration.lease_seconds), now, accepted, refused, replaced)
         self.sessions[record.session_id] = _Session(record, registration.client.instance_id)
-        return web.json_response(RegistrationResponse(record, self.assistant).to_payload(), status=201)
+        body = RegistrationResponse(record, self.assistant).to_payload()
+        if self.voice_context is not None:
+            body["voice_context"] = self.voice_context
+        return web.json_response(body, status=201)
 
     async def poll(self, request: web.Request) -> web.Response:
         refused = self._authenticate(request) or self._protocol(request)
