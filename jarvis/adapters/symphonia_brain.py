@@ -66,8 +66,8 @@ from jarvis.adapters.symphonia_capabilities import BarehandsControl, CoreTools, 
 from jarvis.core.speech_observations import SpeechObservationFeed
 from jarvis.domain.maestro_brains import BRAINS_PATH, BrainsSnapshot, SpeechAnnouncement, observations_request
 from jarvis.domain.speech_bridge import (
-    NEUTRAL_ACK_TEXT, NOTICE_CHANNEL_KEY, NOTICE_CHANNEL_QUIET, REFLEX_TEXTS, BridgeItem, PublicationInbox,
-    quiet_context_texts, reflex_slot, reflex_work_id,
+    NEUTRAL_ACK_TEXT, NOTICE_CHANNEL_KEY, NOTICE_CHANNEL_QUIET, OPENING_BY_VOICE_TURN_TEXT, OPENING_TEXT, REFLEX_TEXTS,
+    BridgeItem, PublicationInbox, opening_work_id, quiet_context_texts, reflex_slot, reflex_work_id,
 )
 from jarvis.domain.brain_notice import MAX_NOTICE_TTL_S, MIN_NOTICE_TTL_S
 from jarvis.runtime.tool_brain_ownership import UiBrainView, write_ui_brain
@@ -119,6 +119,7 @@ from jarvis.domain.symphonia_assistant import (
     TurnOutcome,
     TurnStatus,
     TurnStop,
+    VoiceRecap,
     WireError,
     backoff_delay,
     classify_refusal,
@@ -399,6 +400,9 @@ class SymphoniaConnection:
         self._cookie: SessionCookie | None = None
         self._session: MaestroSession | None = None
         self._assistant: AssistantIdentity | None = None
+        #: Le contexte d'ouverture de la dernière réponse d'enregistrement qui en portait un (Speech lié, Slice 11) :
+        #: il ouvre le briefing de chaque séance vocale, avant les éléments permanents de Speech.
+        self.voice_recap: VoiceRecap | None = None
         #: Raison d'attente d'un lien : `auth_required` au départ, `session_expired` si la session a expiré.
         self._credential_reason = DegradedReason.AUTH_REQUIRED
         #: Empreintes des liens déjà présentés : un lien n'est jamais racheté deux fois (contrat Symphonia § 3.2).
@@ -836,6 +840,7 @@ class SymphoniaConnection:
         except WireError as exc:
             raise SymphoniaCallError.from_wire("register", exc, 201) from None
         self._session, self._assistant = response.session, response.assistant
+        self._note_voice_recap(response)
         self._manifest_dirty = manifest != self._manifest  # changé pendant l'enregistrement : encore une fois
         self._identity_dirty = False
         self._brains_read_at = None  # une session neuve change la disponibilité du rôle UI : relire aussitôt
@@ -851,6 +856,39 @@ class SymphoniaConnection:
             self._emit("action.capabilities_refused", "capacités locales refusées par Symphonia", level="warning",
                        data={"refused": [{"name": item.name, "code": item.code} for item in refused]})
         self._set_state(ConnectionState.READY)
+
+    def _note_voice_recap(self, response: RegistrationResponse) -> None:
+        """Garder le `voice_context` d'un enregistrement (jamais rien d'autre qu'un texte déjà rédigé par Speech)."""
+
+        if response.voice_context_rejected is not None:
+            self._emit("voice_recap_rejected", "contexte d'ouverture de Symphonia refusé : accueil sans lui",
+                       level="warning", data={"session_id": response.session.session_id,
+                                              "reason": response.voice_context_rejected})
+        recap = response.voice_context
+        if recap is None:
+            return
+        self.voice_recap = recap
+        self._emit("voice_recap_received", "contexte d'ouverture reçu de Symphonia (Speech lié)",
+                   data={"session_id": response.session.session_id, "bytes": len(recap.text.encode("utf-8")),
+                         "note_ids": list(recap.note_ids), "raised_note_ids": list(recap.raised_note_ids),
+                         "generated_at": recap.generated_at})
+
+    def opening_briefing(self, now: datetime) -> str | None:
+        """Le briefing d'une séance vocale : le contexte d'ouverture d'abord (bloc séparé par une ligne vide), puis les
+        éléments permanents de Speech. Sans Speech lié (`False`), le contexte d'ouverture n'est pas remis."""
+
+        recap = self.voice_recap if self._speech_bound is not False else None
+        standing = self.speech_inbox.standing(now)
+        if recap is None:
+            return standing
+        head = "\n".join(line.strip() for line in recap.text.splitlines() if line.strip())
+        return head if standing is None else f"{head}\n\n{standing}"
+
+    def opens_by_voice(self) -> bool:
+        """Speech tient la voix et a remis un contexte d'ouverture : la voix accueille d'elle-même (décision D2). Sans
+        Speech lié, ou sans contexte reçu, l'accueil reste celui du PA (L7)."""
+
+        return self._speech_bound is not False and self.voice_recap is not None
 
     async def _poll(self) -> None:
         """Le long-poll, dans une tâche fille qu'un tour peut interrompre (`report`) sans arrêter la supervision."""
@@ -1417,7 +1455,12 @@ class SymphoniaPersonalAssistantBrainBackend:
     def speech_briefing(self) -> str | None:
         """Le briefing permanent de Speech, pour une séance vocale neuve (capacité optionnelle lue par Core)."""
 
-        return self.connection.speech_inbox.standing(self.connection.now())
+        return self.connection.opening_briefing(self.connection.now())
+
+    def opens_by_voice(self) -> bool:
+        """Capacité optionnelle lue par la garde d'accueil de Core : la voix accueille-t-elle sans le PA ?"""
+
+        return self.connection.opens_by_voice()
 
     async def start_connection(self) -> None:
         """Établir la connexion au démarrage de Core, avant le premier tour (§ 4). Rend la main aussitôt."""
@@ -1574,6 +1617,8 @@ class SymphoniaPersonalAssistantBrainBackend:
         """
 
         ids = {"conversation_id": turn.conversation_id, "correlation_id": turn.correlation_id, "launch_id": launch_id}
+        if turn.text == OPENING_BY_VOICE_TURN_TEXT:
+            return await self._open_by_voice(turn, launch_id, work_id, emit)
         self.connection.start()
         usable = await self.connection.wait_usable(self._timings.connect_grace_s)
         if isinstance(usable, DegradedReason):
@@ -1600,6 +1645,30 @@ class SymphoniaPersonalAssistantBrainBackend:
         result = await self._settle_success(turn, work_id, answer, emit, speech_owned=owned)
         self.connection.refresh_assistant(dispatched.agent_id)
         return result
+
+    async def _open_by_voice(self, turn: BrainTurnInput, launch_id: str, work_id: str,
+                             emit: BrainEventSink) -> BrainTurnResult:
+        """Speech tient la voix : la voix accueille tout de suite, d'elle-même, à partir du contexte d'ouverture qu'elle a
+        reçu en briefing. Aucun tour n'est confié au PA ; la seule parole est `speech_opening:<launch_id>` (cadre
+        `LIVE_OPENING_FRAME` sur GPT-Live). Rien n'est écrit au Chat par ce tour : ce que la voix dit y arrive par son registre."""
+
+        await emit.emit(BrainEvent(kind=BrainEventKind.ACCEPTED, conversation_id=turn.conversation_id,
+                                   correlation_id=turn.correlation_id, work_id=work_id,
+                                   public_summary="Ouverture par la voix."))
+        opening_id = opening_work_id(launch_id)
+        await emit.emit(BrainEvent(
+            kind=BrainEventKind.SPEECH, conversation_id=turn.conversation_id, correlation_id=turn.correlation_id,
+            work_id=work_id,
+            speech=SpeechRequest(conversation_id=turn.conversation_id, text=OPENING_TEXT, kind=SpeechKind.RESULT,
+                                 priority=SpeechPriority.HIGH, correlation_id=turn.correlation_id,
+                                 work_id=opening_id, supersedes_key=opening_id)))
+        recap = self.connection.voice_recap
+        self._emit("greeting_opened_by_voice", "accueil de lancement dit par la voix : aucun tour confié au PA",
+                   data={"conversation_id": turn.conversation_id, "correlation_id": turn.correlation_id,
+                         "launch_id": launch_id, "work_id": opening_id,
+                         "recap_bytes": 0 if recap is None else len(recap.text.encode("utf-8")),
+                         "raised_note_ids": [] if recap is None else list(recap.raised_note_ids)})
+        return BrainTurnResult(correlation_id=turn.correlation_id, status=BrainRunStatus.COMPLETED)
 
     async def _greeting_unsent(self, turn: BrainTurnInput, work_id: str, failure: TurnFailure, code: str,
                                emit: BrainEventSink, *, turn_id: str | None = None) -> BrainTurnResult:

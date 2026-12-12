@@ -835,11 +835,65 @@ class AssistantIdentity:
         return cls(data["agent_id"], data["display_name"], data["maestro_module"])
 
 
+#: Le contexte d'ouverture que Symphonia remet à l'enregistrement quand Speech est lié (`docs/concepts/maestro-brains.md`
+#: § 14 côté Symphonia ; tâche `maestro-speech-owns-voice`, Slice 11). Miroir de `app/AgentFactory/maestro/voice_recap.py`.
+VOICE_CONTEXT_SCHEMA = "maestro.voice_context.v1"
+#: Le texte est borné en OCTETS UTF-8 (le briefing de la voix l'est aussi : les accents comptent double).
+MAX_VOICE_CONTEXT_BYTES = 2000
+MAX_VOICE_CONTEXT_NOTES = 8
+_NOTE_ID = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
+_RECAP_INSTANT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z")
+
+
+@dataclass(frozen=True, slots=True)
+class VoiceRecap:
+    """Le `voice_context` d'une réponse d'enregistrement : ce que la voix doit savoir pour accueillir, déjà rédigé."""
+
+    generated_at: str
+    text: str
+    note_ids: tuple[str, ...] = ()
+    raised_note_ids: tuple[str, ...] = ()
+    schema: str = VOICE_CONTEXT_SCHEMA
+
+    def __post_init__(self) -> None:
+        if self.schema != VOICE_CONTEXT_SCHEMA:
+            raise WireError(f"voice_context.schema must be {VOICE_CONTEXT_SCHEMA}")
+        if not isinstance(self.generated_at, str) or not _RECAP_INSTANT.fullmatch(self.generated_at):
+            raise WireError("voice_context.generated_at must be a UTC ISO 8601 instant ending in Z")
+        if not isinstance(self.text, str) or not self.text.strip() or len(self.text.encode("utf-8")) > MAX_VOICE_CONTEXT_BYTES:
+            raise WireError(f"voice_context.text must be 1 to {MAX_VOICE_CONTEXT_BYTES} bytes")
+        for name in ("note_ids", "raised_note_ids"):
+            ids = getattr(self, name)
+            if (not isinstance(ids, tuple) or len(ids) > MAX_VOICE_CONTEXT_NOTES or len(set(ids)) != len(ids)
+                    or any(not isinstance(i, str) or not _NOTE_ID.fullmatch(i) for i in ids)):
+                raise WireError(f"voice_context.{name} must be up to {MAX_VOICE_CONTEXT_NOTES} distinct note ids")
+        if not set(self.raised_note_ids) <= set(self.note_ids):
+            raise WireError("voice_context.raised_note_ids must be a subset of note_ids")
+
+    def to_payload(self) -> dict[str, Any]:
+        return {"schema": self.schema, "generated_at": self.generated_at, "text": self.text,
+                "note_ids": list(self.note_ids), "raised_note_ids": list(self.raised_note_ids)}
+
+    @classmethod
+    def from_payload(cls, payload: object) -> VoiceRecap:
+        keys = frozenset({"schema", "generated_at", "text", "note_ids", "raised_note_ids"})
+        data = _object(payload, "voice_context", allowed=keys, required=keys)
+        for name in ("note_ids", "raised_note_ids"):
+            if not isinstance(data[name], list):
+                raise WireError(f"voice_context.{name} must be a list")
+        return cls(data["generated_at"], data["text"], tuple(data["note_ids"]), tuple(data["raised_note_ids"]),
+                   data["schema"])
+
+
 @dataclass(frozen=True, slots=True)
 class RegistrationResponse:
     session: MaestroSession
     assistant: AssistantIdentity
     protocol_version: int = PROTOCOL_VERSION
+    #: Seulement quand Speech est lié ; `None` sinon (réponse identique à l'ancienne) ou si le contexte est refusé.
+    voice_context: VoiceRecap | None = None
+    #: Pourquoi un `voice_context` reçu a été écarté (un recap illisible coûte l'accueil informé, jamais la connexion).
+    voice_context_rejected: str | None = None
 
     def __post_init__(self) -> None:
         if self.protocol_version != PROTOCOL_VERSION or type(self.protocol_version) is not int:
@@ -847,8 +901,11 @@ class RegistrationResponse:
                             "maestro_protocol_unsupported")
 
     def to_payload(self) -> dict[str, Any]:
-        return {"ok": True, "protocol_version": self.protocol_version, "session": self.session.to_payload(),
-                "assistant": self.assistant.to_payload()}
+        payload = {"ok": True, "protocol_version": self.protocol_version, "session": self.session.to_payload(),
+                   "assistant": self.assistant.to_payload()}
+        if self.voice_context is not None:
+            payload["voice_context"] = self.voice_context.to_payload()
+        return payload
 
     @classmethod
     def from_payload(cls, payload: object) -> RegistrationResponse:
@@ -856,8 +913,14 @@ class RegistrationResponse:
                        required=frozenset({"ok", "protocol_version", "session", "assistant"}))
         if data["ok"] is not True:
             raise WireError("registration response is not ok")
+        recap, rejected = None, None
+        if data.get("voice_context") is not None:
+            try:
+                recap = VoiceRecap.from_payload(data["voice_context"])
+            except WireError as exc:
+                rejected = str(exc)[:200]
         return cls(MaestroSession.from_payload(data["session"]), AssistantIdentity.from_payload(data["assistant"]),
-                   data["protocol_version"])
+                   data["protocol_version"], recap, rejected)
 
 
 # ---------------------------------------------------------------------- canal d'actions (Slice 04)
@@ -1456,7 +1519,7 @@ __all__ = [
     "ConnectionState", "DEGRADED_MESSAGES", "DegradedReason", "GREETING_CORRELATION_PREFIX", "INTERFACE",
     "LAUNCH_ID_ENV", "LAUNCH_ID_PREFIX", "LOGIN_LINK_ENV", "LOGIN_LINK_FILE_ENV",
     "LOCAL_BRAIN_REFUSED", "LOGIN_LINK_INBOX", "MaestroSession", "NOT_READY_FAILURE", "PROTOCOL_HEADER", "PROTOCOL_VERSION", "Platform",
-    "RETRY_POLICY", "Refusal", "RefusalReaction", "RefusedCapability", "RegistrationResponse", "RetryPolicy",
+    "RETRY_POLICY", "Refusal", "RefusalReaction", "RefusedCapability", "RegistrationResponse", "RetryPolicy", "VoiceRecap",
     "SYMPHONIA_URL_ENV", "SessionCookie", "SessionRegistration", "SideEffect", "TURN_FAILURE_SPEECH",
     "TURN_KINDS", "TURN_KIND_GREETING", "TURN_KIND_MESSAGE",
     "TurnDispatch", "TurnDispatched", "TurnFailure", "TurnOutcome", "TurnStatus", "TurnStop", "UI_CAPABILITIES", "WireError",

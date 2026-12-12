@@ -16,7 +16,7 @@ TUTOIEMENT = re.compile(r"\b(tu|te|toi|ton|ta|tes|t')\b|t'écoute", re.IGNORECAS
 
 def test_the_rules_are_versioned_past_the_third_party_v1():
     # v2 (maestro-speech-owns-voice) = v1.1 + la règle du briefing de Speech.
-    assert MAESTRO_LIVE_PROMPT_ID == "maestro.live.assistant.v2"
+    assert MAESTRO_LIVE_PROMPT_ID == "maestro.live.assistant.v2.1"
 
 
 def test_the_speech_texts_given_to_voice_keep_one_entity_and_vous():

@@ -972,7 +972,8 @@ def _assistant_welcome(core, assistant_status, journal):
     journal.emit("core.assistant.launch", "Lancement de Maestro : accueil du PA attendu une fois",
                  data={"launch_id": launch_id, "launch_id_source": source})
     return AssistantWelcome(brain=core.brain, sessions=core.sessions, assistant_status=assistant_status,
-                            launch_id=launch_id, launch_id_source=source, diagnostics=journal)
+                            launch_id=launch_id, launch_id_source=source, diagnostics=journal,
+                            opens_by_voice=getattr(getattr(core.brain, 'backend', None), 'opens_by_voice', None))
 
 
 async def _run_core_v2() -> int:
