@@ -12,6 +12,7 @@ from pathlib import Path
 import jarvis
 from jarvis.adapters.fake_calendar import InMemoryCalendarBackend
 from jarvis.adapters.jsonl_history import JsonlHistoryStore
+from jarvis.adapters.process_tree import ref_alive
 from jarvis.adapters.sqlite_conversation_events import SQLiteConversationEventStore
 from jarvis.adapters.sqlite_mcp_plugins import SQLiteMcpPluginRepository
 from jarvis.adapters.sqlite_scene import SQLiteSceneRepository
@@ -163,7 +164,7 @@ class JarvisCoreApplication:
     or Windows UI dependency.
     """
 
-    def __init__(self, *, data_root: Path, timezone: str = "Europe/Paris", calendar_backend=None, drive_backend=None, brain_backend=None, notification_delivery=None, workers=None, diagnostics: DiagnosticSink | None = None, supersede_stale_replies: bool = False, brain_turn_budget_s: float = DEFAULT_TURN_BUDGET_S, live_sideband_closer=None, live_provider_max_session_s: float | None = None, work_attention_wake_interval_s: float = DEFAULT_WAKE_INTERVAL_S, scene_repository: SceneRepository | None = None, scene_restart_grace_s: float = RESTART_GRACE_S, scene_capture_store: SceneCaptureStore | None = None, sealer: Sealer | None = None, connector: RemoteMcpConnector | None = None, mcp_allow_loopback_http: bool = False, capture_sources: CaptureSourceRegistry | None = None, capture_repairs: Mapping[CaptureChannel, CaptureRepair] | None = None, recording_transcription: Callable[[], TranscriptionBackend | None] | None = None, context_enrichment: Callable[[], ContextEnrichmentModel | None] | None = None, context_enrichment_enabled: bool = True, file_change_notifier_factory=None, agenda_settings: Callable[[], AgendaSettings] | None = None, agenda_tick_s: float = DEFAULT_AGENDA_TICK_S, agenda_clock: Callable[[], datetime] | None = None, memory: MemoryWiring | None = None, local_capability_runner: CapabilityRunner | None = None, local_capability_store: LocalCapabilityStore | None = None, remotion: RemotionFactory | None = None, engine_gate: bool | None = None, remotion_studio_runner: StudioRunner | None = None, remotion_studio_idle_s: float | None = None, upstream_fetcher=None, upstream_engine=None, remotion_import_owners=None, remotion_render_runner: RenderRunner | None = None, authoring_compiler=None, authoring_engine_pin=None, product_edition: ProductEditionPolicy = FULL_EDITION, export_destination: ExportDestination | None = None, connectors_needing_authorization: frozenset[str] = frozenset()) -> None:
+    def __init__(self, *, data_root: Path, timezone: str = "Europe/Paris", calendar_backend=None, drive_backend=None, brain_backend=None, notification_delivery=None, workers=None, diagnostics: DiagnosticSink | None = None, supersede_stale_replies: bool = False, brain_turn_budget_s: float = DEFAULT_TURN_BUDGET_S, live_sideband_closer=None, live_provider_max_session_s: float | None = None, live_owner_process_alive: Callable[[str], bool] | None = ref_alive, work_attention_wake_interval_s: float = DEFAULT_WAKE_INTERVAL_S, scene_repository: SceneRepository | None = None, scene_restart_grace_s: float = RESTART_GRACE_S, scene_capture_store: SceneCaptureStore | None = None, sealer: Sealer | None = None, connector: RemoteMcpConnector | None = None, mcp_allow_loopback_http: bool = False, capture_sources: CaptureSourceRegistry | None = None, capture_repairs: Mapping[CaptureChannel, CaptureRepair] | None = None, recording_transcription: Callable[[], TranscriptionBackend | None] | None = None, context_enrichment: Callable[[], ContextEnrichmentModel | None] | None = None, context_enrichment_enabled: bool = True, file_change_notifier_factory=None, agenda_settings: Callable[[], AgendaSettings] | None = None, agenda_tick_s: float = DEFAULT_AGENDA_TICK_S, agenda_clock: Callable[[], datetime] | None = None, memory: MemoryWiring | None = None, local_capability_runner: CapabilityRunner | None = None, local_capability_store: LocalCapabilityStore | None = None, remotion: RemotionFactory | None = None, engine_gate: bool | None = None, remotion_studio_runner: StudioRunner | None = None, remotion_studio_idle_s: float | None = None, upstream_fetcher=None, upstream_engine=None, remotion_import_owners=None, remotion_render_runner: RenderRunner | None = None, authoring_compiler=None, authoring_engine_pin=None, product_edition: ProductEditionPolicy = FULL_EDITION, export_destination: ExportDestination | None = None, connectors_needing_authorization: frozenset[str] = frozenset()) -> None:
         root = Path(data_root).resolve()
         # Slice 07 (board-session) : tout diagnostic qui nomme une conversation
         # liée porte son `board_id` (alertes d'arrière-plan attribuées). Le
@@ -351,13 +352,15 @@ class JarvisCoreApplication:
             attributing.resolve = self.sessions.cached_board_of
         self.boards.configure_transitions(sessions=self.sessions, authority=self.speech_authority,
                                           host=self.board_host, events=self.events)
-        self.voice_ledger = VoiceLedgerService(self.conversations, diagnostics=diagnostics)
+        self.voice_ledger = VoiceLedgerService(self.conversations, diagnostics=diagnostics,
+                                               live_session_stopped=self._live_session_stopped)
         self.live_lifecycle = LiveLifecycleService(
             self.state, diagnostics=diagnostics, accepting_new=lambda: self.health.ready,
         )
         self.live_reaper = LiveLifecycleWatchdog(
             self.live_lifecycle, closer=live_sideband_closer, diagnostics=diagnostics,
             provider_max_session_seconds=live_provider_max_session_s,
+            process_ref_alive=live_owner_process_alive,
         )
         self.scheduler = SchedulerService(self.state, self.events)
         # État de travail détaillé, possédé par Core (handoff work-state, tâche
@@ -1011,6 +1014,13 @@ class JarvisCoreApplication:
         return dataclasses.replace(block, activity=catchup.activity, latest_seq=catchup.latest_seq,
                                    transcript_tail=catchup.transcript_tail, transcript_ref=catchup.transcript_ref,
                                    artifact_refs=catchup.artifact_refs)
+
+    async def _live_session_stopped(self, session_id: str) -> bool:
+        """Le cycle de vie Live de Core tient-il cette séance pour arrêtée ? Preuve du registre vocal à la liaison."""
+
+        from jarvis.domain.live_lifecycle import LiveLifecycleState
+        record = await self.live_lifecycle.status(session_id)
+        return record is not None and record.state is LiveLifecycleState.STOPPED
 
     def _live_capture_ids(self) -> frozenset[str]:
         """Ids des captures **en cours** et de leurs Artifacts : seule leur parole entre au rattrapage."""
