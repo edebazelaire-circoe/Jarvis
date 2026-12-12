@@ -45,7 +45,7 @@
   const STYLE_ID='jarvisArchitectureSettingsStyle';
   const DEFAULT_TIMEOUT_MS=15000;
   /* ROW laisse ~100 px entre deux rangs : deux libellés de liaisons opposées et leurs pointes y tiennent. */
-  const NODE_W=208,NODE_H=136,COL=340,ROW=236,PAD=28,LAYOUT_STEP=16,BEND_STEP=60,LABEL_H=26;
+  const NODE_W=208,NODE_H=170,COL=340,ROW=236,PAD=28,LAYOUT_STEP=16,BEND_STEP=60,LABEL_H=26;
   /* Au plus trois colonnes de modules : au-delà, les rangs se replient (lecture de gauche à droite conservée). */
   const MAX_COLS=3;
   /* Zoom de la vue : bornes, pas des boutons, seuil (px) au-delà duquel un clic droit devient un déplacement de vue. */
@@ -150,7 +150,9 @@
       channel:str(c.channel),purpose:str(c.purpose),enabled:c.enabled===true,mutability:str(c.mutability)||'required_locked',
       locked_reason:str(c.locked_reason),impact_when_disabled:str(c.impact_when_disabled),applies:str(c.applies),
       pending:c.pending&&typeof c.pending==='object'?{enabled:c.pending.enabled===true,applies:str(c.pending.applies)}:null,
-      governed_by:c.governed_by&&typeof c.governed_by==='object'?c.governed_by:null,binding:str(c.binding)}));
+      governed_by:c.governed_by&&typeof c.governed_by==='object'?c.governed_by:null,binding:str(c.binding),
+      /* Mode assistant : mots de l'arête (serveur) et repli (L7 : la parole historique, seulement Speech non lié). */
+      label:str(c.label),fallback:c.fallback===true}));
     const connections=all.filter(c=>ids.has(c.source.node)&&ids.has(c.target.node)&&c.source.node!==c.target.node);
     const creatable=Array.isArray(data.creatable)?data.creatable.filter(o=>o&&o.source&&o.target&&ids.has(str(o.source.node))&&ids.has(str(o.target.node))):[];
     const va=data.voice_architecture&&typeof data.voice_architecture==='object'?data.voice_architecture:null;
@@ -278,7 +280,7 @@
       pop:null,                 // panneau ouvert depuis la barre d'outils : 'manage' | 'state' | 'legend'
       toast:null,               // retour court d'une action de la barre (relecture, sauvegarde, chargement)
       importing:false,          // chargement d'un fichier d'architecture en cours
-      activity:{cursor:null,primed:false,items:[],problem:null}, // fil d'activité des cerveaux (mode assistant)
+      activity:{cursor:null,primed:false,items:[],problem:null,deadlines:0}, // fil d'activité des cerveaux (mode assistant)
       pulses:{},                // id de nœud ou de liaison -> {at, tone} : pulsation en cours
       quiet:false,              // relecture silencieuse en cours (après une activité)
     };
@@ -298,6 +300,7 @@
     function posOf(id){return st.moved[id]||st.layout.positions[id]||auto[id]||{x:PAD,y:PAD}}
     const nodeLabel=id=>(nodeById(id)||{label:id}).label;
     const channelLabel=c=>CHANNEL[c]||c||'canal inconnu';
+    const edgeLabel=c=>c.label||channelLabel(c.channel);
     const effectiveEnabled=c=>c.pending?c.pending.enabled:c.enabled;
     function accentOf(n){
       const v=n.visual&&n.visual.accent;
@@ -323,6 +326,8 @@
       const p=st.pulses[id];if(!p)return '';
       return now()-p.at<PULSE_MS?` pulse tone-${esc(p.tone||'ok')}`:'';
     }
+    /* Repli du délai du chemin chaud (`reason_code: speech_deadline`) : compté sur ce que la page a vu. */
+    const isDeadline=a=>!!a&&a.reason_code==='speech_deadline';
     function activityText(a){
       if(!a)return '';
       /* Le nœud vient du serveur (`targets`) ; sans lui, le rôle du fil (vocabulaire du contrat, pas un nœud). */
@@ -431,6 +436,7 @@
         ${item('m-toggleable off','off','Modifiable, désactivée','','Pointillé atténué, interrupteur éteint')}
         ${item('m-creatable_removable on','plug','Supprimable','','Tirets mixtes, prise')}
         ${item('m-governed on','governed','Gouvernée','par la fenêtre du cerveau','Points')}
+        ${connections().some(c=>c.fallback)?item('m-governed fb on','','Repli','chemin d’avant Speech, affiché seulement sans lui','Tirets longs'):''}
         <li class="arch-legend-wide">${glyph('clock','arch-g arch-g-sm')}<span><strong>En attente</strong> <span class="arch-legend-hint">enregistrée, effective au prochain démarrage de Core ou de la voix</span></span></li>
       </ul><p class="arch-hint">Flèche = sens du flux ; le libellé donne le canal.</p>
       <h4>Commandes</h4><p class="arch-hint arch-keys">Molette : zoom autour du pointeur ; clic droit maintenu : déplacer la vue ; clic droit ou « … » sur un cerveau : ses actions. Clavier : Tab parcourt les modules puis les liaisons, Entrée inspecte, Maj+F10 ouvre les actions d’un cerveau, Maj+flèches déplace un module (disposition seulement).</p></div>`;
@@ -509,9 +515,9 @@
       const place=(g,text,pending)=>{
         const lw=42+text.length*6.8+(pending?18:0);let best=null;
         const [nx,ny]=(()=>{const [dx,dy]=unit(g.x2-g.x1,g.y2-g.y1);return [-dy,dx]})();
-        search:for(const t of [.5,.42,.58,.34,.66,.26,.74])for(const o of [0,18,-18,36,-36,54,-54]){
+        search:for(const t of [.5,.42,.58,.34,.66,.26,.74,.18,.82,.1,.9])for(const o of [0,18,-18,36,-36,54,-54,72,-72,90,-90,108,-108]){
           const [qx,qy]=quad(g,t),x=qx+nx*o,y=qy+ny*o;
-          const box={l:x-lw/2-3,t:y-LABEL_H/2-3,r:x+lw/2+3,b:y+LABEL_H/2+3};
+          const box={l:x-lw/2-8,t:y-LABEL_H/2-8,r:x+lw/2+8,b:y+LABEL_H/2+8};
           const out=Math.max(0,4-box.l)+Math.max(0,4-box.t);
           const cost=out*1e4+[...placed,...nodeRects,...tips].reduce((sum,r)=>sum+area(box,r),0);
           if(!best||cost<best.cost)best={x,y,box,cost};
@@ -524,7 +530,7 @@
       for(const c of connections()){
         const g=geo.get(c.id),ch=CHANNEL[c.channel]?c.channel:'other';
         const sel=st.selected&&st.selected.type==='connection'&&st.selected.id===c.id;
-        const cls=`arch-edge m-${esc(c.mutability)} ch-${ch} ${c.enabled?'on':'off'}${sel?' sel':''}${c.pending?' pending':''}`;
+        const cls=`arch-edge m-${esc(c.mutability)} ch-${ch} ${c.enabled?'on':'off'}${sel?' sel':''}${c.pending?' pending':''}${c.fallback?' fb':''}`;
         const f=v=>v.toFixed(1);
         const d=`M${f(g.x1)} ${f(g.y1)}Q${f(g.cx)} ${f(g.cy)} ${f(g.x2)} ${f(g.y2)}`;
         w=Math.max(w,g.cx+PAD,g.x2+PAD);h=Math.max(h,g.cy+PAD,g.y2+PAD);
@@ -532,10 +538,10 @@
         const mg=c.mutability==='toggleable'?(c.enabled?'on':'off'):(MUT_GLYPH[c.mutability]||'lock');
         const state=c.enabled?'active':'désactivée';
         const mut=(MUTABILITY[c.mutability]||[c.mutability])[0];
-        const lp=place(g,channelLabel(c.channel),!!c.pending);
+        const lp=place(g,edgeLabel(c),!!c.pending);
         st.labelPos[c.id]=lp.x;
-        const aria=`Liaison ${nodeLabel(c.source.node)} vers ${nodeLabel(c.target.node)}, ${channelLabel(c.channel)}, ${state}, ${mut}${c.pending?', changement en attente '+(appliesText(c.pending.applies)):''}. Entrée pour inspecter.`;
-        labels.push(`<button type="button" class="arch-label m-${esc(c.mutability)} ch-${ch} ${c.enabled?'on':'off'}${sel?' sel':''}" style="left:${lp.x.toFixed(1)}px;top:${lp.y.toFixed(1)}px" data-arch-conn="${esc(c.id)}" aria-label="${esc(aria)}" aria-pressed="${sel?'true':'false'}">${glyph(mg,'arch-g arch-g-sm')}<span>${esc(channelLabel(c.channel))}</span>${c.pending?glyph('clock','arch-g arch-g-sm arch-pending-g'):''}</button>`);
+        const aria=`Liaison ${nodeLabel(c.source.node)} vers ${nodeLabel(c.target.node)}, ${edgeLabel(c)}${c.fallback?' (repli)':''}, ${state}, ${mut}${c.pending?', changement en attente '+(appliesText(c.pending.applies)):''}. Entrée pour inspecter.`;
+        labels.push(`<button type="button" class="arch-label m-${esc(c.mutability)} ch-${ch} ${c.enabled?'on':'off'}${sel?' sel':''}${c.fallback?' fb':''}" style="left:${lp.x.toFixed(1)}px;top:${lp.y.toFixed(1)}px" data-arch-conn="${esc(c.id)}" aria-label="${esc(aria)}" aria-pressed="${sel?'true':'false'}">${glyph(mg,'arch-g arch-g-sm')}<span>${esc(edgeLabel(c))}</span>${c.pending?glyph('clock','arch-g arch-g-sm arch-pending-g'):''}</button>`);
       }
       w=Math.ceil(w);h=Math.ceil(h);
       return {w,h,svg:`<svg class="arch-edges" width="${w}" height="${h}" aria-hidden="true"><defs>${markers}</defs>${paths.join('')}</svg>`,labels:labels.join('')};
@@ -609,6 +615,7 @@
     }
     /* Rôle de Symphonia dans l'inspecteur : agent, état et ce qui se passe à la place, dernière activité, lien vers
        l'éditeur canonique de l'agent (jamais un second éditeur ici). */
+    const hopText=ms=>ms>=1000?(ms/1000).toFixed(1).replace('.',',')+' s':ms+' ms';
     function brainFacts(n){
       const b=brainOf(n);if(!b||b.role==='voice')return '';
       const last=b.last_activity?activityText(b.last_activity):'';
@@ -618,6 +625,10 @@
           ['État',esc(b.state_words||b.state)],
           b.reason_words?['Pourquoi',esc(b.reason_words)]:null,
           b.fallback_words?['À la place',esc(b.fallback_words)]:null,
+          b.flow_words?['Parole',esc(b.flow_words)]:null,
+          b.role==='speech'&&b.decision_words?['Dernière décision',esc(b.decision_words)]:null,
+          b.role==='speech'&&Number.isFinite(b.hop_ms)?['Dernier saut',esc(hopText(b.hop_ms))]:null,
+          b.role==='speech'&&b.state==='bound'?['Repli de délai',`<span data-arch-deadlines>${st.activity.deadlines}</span> vu${st.activity.deadlines>1?'s':''}`]:null,
           last?['Dernière activité',esc(last)]:null])}${open?`<div class="arch-actions">${open}</div>`:''}</div>`;
     }
     /* Inspecteur flottant, au bord du canevas opposé à l'élément choisi : il ne couvre jamais ce qu'il décrit
@@ -726,6 +737,8 @@
         if(recovered){logInfo('architecture_settings.activity_recovered',{previous:st.activity.problem.code});st.activity.problem=null}
         /* Première lecture (ou fil remis à zéro) : l'historique s'affiche, rien ne pulse — ce n'est pas « maintenant ». */
         st.activity.items=[...items.slice().reverse(),...(first?[]:st.activity.items)].slice(0,ACTIVITY_KEEP);
+        if(first)st.activity.deadlines=0;
+        st.activity.deadlines+=items.filter(isDeadline).length;
         st.activity.primed=true;
         if(!first&&items.length){
           for(const a of items)pulse(a);
@@ -1561,6 +1574,7 @@
 .arch-edge.m-creatable_removable{stroke-dasharray:12 4 2 4}
 .arch-edge.m-creatable_removable.off{stroke-dasharray:12 4 2 4;opacity:.45}
 .arch-edge.m-governed{stroke-dasharray:.5 6;stroke-width:2.6}
+.arch-edge.fb{stroke-dasharray:10 6;stroke-width:2.2;opacity:.8}
 .arch-edge.sel{stroke-width:4.2}
 .arch-hit{fill:none;stroke:transparent;stroke-width:16;pointer-events:stroke;cursor:pointer}
 
@@ -1587,12 +1601,12 @@
 @keyframes arch-node-pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--arch-pulse) 75%,transparent),0 0 34px -4px var(--arch-pulse)}100%{box-shadow:0 0 0 22px transparent,0 0 24px -8px color-mix(in srgb,var(--arch-accent) 70%,transparent)}}
 @keyframes arch-edge-flow{from{stroke-dashoffset:42}to{stroke-dashoffset:0}}
 .arch-node.pulse{--arch-pulse:var(--set-ok);animation:arch-node-pulse ${PULSE_MS}ms ease-out}
-.pulse.tone-bad{--arch-pulse:var(--set-bad)}.pulse.tone-quiet{--arch-pulse:var(--arch-ink-2)}
+.pulse.tone-warn{--arch-pulse:var(--set-warn)}.pulse.tone-bad{--arch-pulse:var(--set-bad)}.pulse.tone-quiet{--arch-pulse:var(--arch-ink-2)}
 g.pulse .arch-edge{stroke-dasharray:9 5;stroke-width:3.6;opacity:1;animation:arch-edge-flow 450ms linear 4;filter:drop-shadow(0 0 6px var(--ch))}
 .arch-activity-box h4{margin:0 0 4px;font-size:12px;color:var(--arch-ink-2);font-weight:600}
 .arch-activity{list-style:none;margin:0;padding:0;display:grid;gap:3px;font-size:12px}
 .arch-activity li{padding-left:10px;border-left:2px solid var(--set-ok);overflow-wrap:anywhere}
-.arch-activity li.tone-bad{border-color:var(--set-bad)}.arch-activity li.tone-quiet{border-color:var(--arch-ink-3)}
+.arch-activity li.tone-warn{border-color:var(--set-warn)}.arch-activity li.tone-bad{border-color:var(--set-bad)}.arch-activity li.tone-quiet{border-color:var(--arch-ink-3)}
 .arch-node-head{display:flex;align-items:center;gap:10px;min-width:0}
 .arch-tile{display:grid;place-items:center;width:38px;height:38px;flex:none;border-radius:50%;color:var(--arch-accent);
   border:1px solid color-mix(in srgb,var(--arch-accent) 60%,transparent);
@@ -1611,7 +1625,7 @@ g.pulse .arch-edge{stroke-dasharray:9 5;stroke-width:3.6;opacity:1;animation:arc
 .arch-state.off{color:var(--arch-ink-2)}.arch-state.off .arch-dot{border:1.5px solid var(--arch-ink-2)}
 .arch-state.shadow .arch-dot{background:linear-gradient(90deg,var(--set-warn) 50%,transparent 50%);border:1.5px solid var(--set-warn)}
 .arch-state.bad{color:var(--set-bad)}.arch-state.bad .arch-dot{background:var(--set-bad);border-radius:1px;transform:rotate(45deg)}
-.arch-ports{display:flex;flex-wrap:wrap;gap:4px;align-content:end;overflow:hidden;max-height:44px}
+.arch-ports{display:flex;flex-wrap:wrap;gap:4px;align-content:end;min-width:0}
 .arch-port{display:inline-flex;align-items:center;gap:3px;padding:0 6px;height:20px;border-radius:5px;border:1px solid color-mix(in srgb,var(--ch,var(--arch-hair)) 32%,var(--set-hair));
   font-size:10.5px;color:var(--arch-ink-2);white-space:nowrap;background:rgba(3,8,12,.45);font-family:inherit}
 .arch-port-dir{width:0;height:0;border:4px solid transparent}
@@ -1628,6 +1642,7 @@ g.pulse .arch-edge{stroke-dasharray:9 5;stroke-width:3.6;opacity:1;animation:arc
 .arch-label>.arch-g{color:var(--ch,currentColor)}
 .arch-label.off{color:var(--arch-ink-2);border-style:dashed;box-shadow:none}
 .arch-label.m-governed{border-style:dotted}
+.arch-label.fb{border-style:dashed;font-style:italic}
 .arch-label.sel{box-shadow:0 0 0 2px var(--ch,var(--set-cyan))}
 .arch-pending-g{color:var(--set-warn)}
 .arch-label>.arch-pending-g{color:var(--set-warn)}

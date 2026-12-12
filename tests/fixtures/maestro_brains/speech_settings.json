@@ -1,0 +1,27 @@
+{
+  "defaults": {},
+  "explicit": {
+    "rebrief_max_items": 6,
+    "hot_path_max_tool_calls": 2,
+    "task_query_max_per_wake": 0,
+    "briefing_deadline_ms": 12000
+  },
+  "bounds": {
+    "hot_path_max_tool_calls": [
+      1,
+      6
+    ],
+    "task_query_max_per_wake": [
+      0,
+      4
+    ],
+    "briefing_deadline_ms": [
+      2000,
+      30000
+    ],
+    "rebrief_max_items": [
+      0,
+      12
+    ]
+  }
+}

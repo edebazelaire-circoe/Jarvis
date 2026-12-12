@@ -122,6 +122,66 @@ les autres, remise par la même voie (Core → Voice `commentary`). Seule la lec
 `maestro_brains.READINESS_REASONS` et dite par le graphe (`maestro_brain_graph.DEGRADED_WORDS`). Fixtures
 `brain_states.json` (cet état) et `ui_events.json` (l'échec porte `subject` et `origin`) : copies à l'octet de Symphonia.
 
+### Speech pour tout : aucun contenu de Brain sans briefing (tâche `maestro-speech-owns-voice`, Slices 05 et 07) — [construit] [éprouvé sur un vrai Core et un vrai Symphonia, GPT-Live simulé]
+
+**Règle.** Speech lié ET tour rendu avec `speech_owned: true` (drapeau de la réponse du tour, `TurnOutcome.speech_owned`) :
+le texte du PA n'est plus jamais une parole. `SymphoniaPersonalAssistantBrainBackend._settle_success` rend `COMPLETED`
+(`public_summary` : l'écran et l'historique) et **aucun** `SPEECH` ; la voix de ce tour est le briefing de Speech
+(publication `speak`). Un échec rendu avec le même drapeau est dit de même par Speech (`FAILED` sans `SPEECH`). Sinon
+le chemin d'aujourd'hui, octet pour octet : Speech non liée (L7), drapeau absent (Symphonia d'avant), ou panne qui
+empêche tout compte rendu (Symphonia injoignable, refusée) : la phrase d'erreur de Core reste, la personne doit
+entendre que rien n'a marché. Un drapeau reçu alors que Speech n'est plus liée n'ôte pas la parole à Core
+(`turn.speech_owned_unbound`, avertissement).
+
+**Annonce de capacité.** Chaque appel à Symphonia porte `X-Maestro-Features: speech_owned` (protocole 1 inchangé, aucune
+version de fil neuve, aucun descripteur de capacité : un descripteur serait vu par le PA comme un outil `maestro.*`).
+Un Symphonia qui ne reçoit pas l'en-tête n'envoie pas le drapeau.
+
+**L'attente de Voice (L6).** Pendant que Speech prépare, Voice ne reçoit que du contenu vide, par les notices du backend
+(`next_notices`, rendues aussitôt, même pendant le tour) :
+1. un **acquittement neutre** (`NEUTRAL_ACK_TEXT`, `speech_bridge.py`) : contexte discret (`thinking`, jamais une
+   parole) : la demande est partie, un briefing suivra, n'invente rien. Texte fixe, aucun mot de Task ;
+2. UN **accusé réflexe** après `reflex_ack_delay_s` (1,2 s) sans publication de Speech depuis le début du tour : relais
+   `ack` (`work_id` `speech_reflex:<n>:<hash>`, emplacement `speech_reflex:slot:<hash>`, TTL 8 s) que la séance Live
+   encadre (`LIVE_REFLEX_FRAME` : « avec tes propres mots, sans aucun fait ») ; Realtime le dit tel quel (« Je m'en
+   occupe. ») ; au plus UN « Je suis toujours dessus. » après `still_on_it_delay_s` (10 s), qui remplace le premier s'il
+   n'a pas démarré. Une publication de Speech reçue entre-temps (le `progress` compris) les supprime
+   (`PublicationInbox.received`). La fenêtre s'éteint à `briefing_deadline_s` + 3 s ; `briefing_deadline_s` vaut 12 s
+   (Q2) ou le réglage `briefing_deadline_ms` de Speech lu avec les rôles. Jamais pour un tour tapé, jamais Speech non liée.
+   La personne qui parle retient l'accusé dans l'ordonnanceur (TTL) ; une parole `speak` qui arrive pendant l'accusé
+   attend sa fin (une seule sortie à la fois).
+3. le **briefing** de Speech (publication `speak`) ; à l'échéance dure, la publication de repli
+   (`fallback: speech_deadline`) est faite par l'hôte Symphonia (Q4 = C), arrive comme n'importe quelle publication :
+   Jarvis n'invente jamais un contenu.
+
+**Règles de Live** (`live_prompt.py`, `maestro.live.assistant.v2`, un seul endroit) : le contenu d'une réponse n'arrive
+que par un briefing de Speech ; sans lui, aucun résultat, rien deviné, au plus « j'attends » ; un commentary « Accusé de
+réception » = UNE phrase très courte, sans fait.
+
+**Ce que la délégation reçoit (F9).** Elle n'attend aucun résultat d'outil : fire-and-forget, ouverte jusqu'à ce qu'un
+commentary porte son `delegation_id`. Avec Speech propriétaire, rien n'est ajouté sur ce `delegation_id` (ni réponse du
+PA, ni accusé : ils vont en contexte de séance) ; `pa_result` ne se déclenche donc pas. Le comportement du vrai
+GPT-Live face à une délégation jamais « répondue » est à confirmer en recette (Slice 07).
+
+**Journal (sans texte)** : `core.brain.symphonia.turn.speech_owned` / `turn.speech_owned_unbound`, `ack.neutral`,
+`ack.reflex_said` (`index`, `elapsed_ms` : remis à la parole de Core, la parole dite confirmée est l'observation),
+`ack.suppressed` (`reason` : `briefing_arrived`, `speech_unbound`, `not_configured`, `turn_ended`),
+`announcement.legacy_while_bound` (prose reçue alors que Speech semble liée : dite, Symphonia fait foi).
+
+**Preuves** : `tests/unit/test_speech_owns_voice_bridge.py` (fil, en-tête, aucun `SPEECH`, échec dit par Speech vs panne
+dite par Core, accusés et suppressions, Live, observation, ordonnanceur sans chevauchement, vrai Core, preuve par le
+code qu'aucun autre chemin ne porte du texte de Task).
+
+**Éprouvé en Slice 07** (vrai Symphonia + vrai Core `python -m jarvis core`, GPT-Live simulé, racine de données jetable ;
+preuves dans Symphonia `tasks/maestro-speech-owns-voice/slices/07-integration-e2e-latency/evidence/`) : tour direct
+avec Speech liée = un `assistant.task.reported.v1` `direct_turn`/`speech_brain`, **aucun texte de Task sur le fil de
+Live**, **rien sur le `delegation_id`** (la délégation ne reste pas suspendue côté Core : le tour se règle,
+`turn.speech_owned`), un accusé réflexe (≈ 1,2 s côté Core, ≈ 1,7 à 2,9 s jusqu'au fil), un « toujours dessus » à ≈ 10 s,
+puis un seul briefing ; Speech coupée = chemin d'aujourd'hui, la réponse dite une fois sur la délégation, ni accusé ni
+repli ; bascule en cours de tour dans les deux sens : dite exactement une fois ; deux directs de suite : deux briefings,
+dans l'ordre, une fois chacun ; bavardage : rien envoyé à Live. **Non éprouvé** : la tenue du vrai GPT-Live face à une
+délégation jamais « répondue » (F9), l'audio réel, la latence avec un vrai modèle de Speech (recette Windows).
+
 ### Migration (historique → Speech)
 
 - Speech **non lié** : Symphonia produit la prose `delegated_mission_report`, dite telle quelle par la voie de

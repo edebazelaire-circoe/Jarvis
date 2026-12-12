@@ -1,0 +1,1698 @@
+[
+  {
+    "case": "report_progress_with_excerpt",
+    "kind": "task_report",
+    "field": "result_excerpt",
+    "payload": {
+      "schema": 1,
+      "audience": {
+        "user_id": "usr_alice",
+        "organization_id": "org_demo"
+      },
+      "status": "progress",
+      "trigger": "direct_turn",
+      "voice_delivery": "speech_brain",
+      "turn_id": "turn_9a41",
+      "agent_run_id": "run_pa_7731",
+      "conversation_id": "conv_home_1",
+      "agent_key": "alfred_2",
+      "summary": {
+        "missions_total": 0,
+        "missions_completed": 0,
+        "missions_failed": 0,
+        "missions_cancelled": 0,
+        "missions_live": 0,
+        "approvals_pending": 0,
+        "questions_open": 0
+      },
+      "missions": [],
+      "source_refs": [
+        {
+          "kind": "home_turn",
+          "ref": "turn_9a41",
+          "observed_at": "2026-12-10T09:30:12Z"
+        },
+        {
+          "kind": "agent_run",
+          "ref": "run_pa_7731",
+          "observed_at": "2026-12-10T09:30:12Z"
+        },
+        {
+          "kind": "home_conversation",
+          "ref": "conv_home_1",
+          "observed_at": "2026-12-10T09:30:12Z"
+        }
+      ],
+      "maestro_session_id": "mae_0123456789abcdef0123456789abcdef",
+      "request": {
+        "turn_id": "vturn_55c2",
+        "label": "Quel est mon prochain rendez-vous ?"
+      },
+      "result_excerpt": "Votre prochain rendez-vous est chez le dentiste aujourd'hui a 14 h 30.",
+      "result_chars": 70,
+      "progress_seq": 1
+    },
+    "occurred_at": "2026-12-10T09:30:12Z"
+  },
+  {
+    "case": "report_progress_without_seq",
+    "kind": "task_report",
+    "field": "progress_seq",
+    "payload": {
+      "schema": 1,
+      "audience": {
+        "user_id": "usr_alice",
+        "organization_id": "org_demo"
+      },
+      "status": "progress",
+      "trigger": "direct_turn",
+      "voice_delivery": "speech_brain",
+      "turn_id": "turn_9a41",
+      "agent_run_id": "run_pa_7731",
+      "conversation_id": "conv_home_1",
+      "agent_key": "alfred_2",
+      "summary": {
+        "missions_total": 0,
+        "missions_completed": 0,
+        "missions_failed": 0,
+        "missions_cancelled": 0,
+        "missions_live": 0,
+        "approvals_pending": 0,
+        "questions_open": 0
+      },
+      "missions": [],
+      "source_refs": [
+        {
+          "kind": "home_turn",
+          "ref": "turn_9a41",
+          "observed_at": "2026-12-10T09:30:12Z"
+        },
+        {
+          "kind": "agent_run",
+          "ref": "run_pa_7731",
+          "observed_at": "2026-12-10T09:30:12Z"
+        },
+        {
+          "kind": "home_conversation",
+          "ref": "conv_home_1",
+          "observed_at": "2026-12-10T09:30:12Z"
+        }
+      ],
+      "maestro_session_id": "mae_0123456789abcdef0123456789abcdef",
+      "request": {
+        "turn_id": "vturn_55c2",
+        "label": "Quel est mon prochain rendez-vous ?"
+      }
+    },
+    "occurred_at": "2026-12-10T09:30:12Z"
+  },
+  {
+    "case": "report_completed_with_seq",
+    "kind": "task_report",
+    "field": "progress_seq",
+    "payload": {
+      "schema": 1,
+      "audience": {
+        "user_id": "usr_alice",
+        "organization_id": "org_demo"
+      },
+      "status": "completed",
+      "trigger": "direct_turn",
+      "voice_delivery": "speech_brain",
+      "turn_id": "turn_9a41",
+      "agent_run_id": "run_pa_7731",
+      "conversation_id": "conv_home_1",
+      "agent_key": "alfred_2",
+      "summary": {
+        "missions_total": 0,
+        "missions_completed": 0,
+        "missions_failed": 0,
+        "missions_cancelled": 0,
+        "missions_live": 0,
+        "approvals_pending": 0,
+        "questions_open": 0
+      },
+      "missions": [],
+      "source_refs": [
+        {
+          "kind": "home_turn",
+          "ref": "turn_9a41",
+          "observed_at": "2026-12-10T09:30:12Z"
+        },
+        {
+          "kind": "agent_run",
+          "ref": "run_pa_7731",
+          "observed_at": "2026-12-10T09:30:12Z"
+        },
+        {
+          "kind": "home_conversation",
+          "ref": "conv_home_1",
+          "observed_at": "2026-12-10T09:30:12Z"
+        }
+      ],
+      "maestro_session_id": "mae_0123456789abcdef0123456789abcdef",
+      "request": {
+        "turn_id": "vturn_55c2",
+        "label": "Quel est mon prochain rendez-vous ?"
+      },
+      "result_excerpt": "Votre prochain rendez-vous est chez le dentiste aujourd'hui a 14 h 30.",
+      "result_chars": 70,
+      "progress_seq": 2
+    },
+    "occurred_at": "2026-12-10T09:30:12Z"
+  },
+  {
+    "case": "report_progress_legacy_announcement",
+    "kind": "task_report",
+    "field": "voice_delivery",
+    "payload": {
+      "schema": 1,
+      "audience": {
+        "user_id": "usr_alice",
+        "organization_id": "org_demo"
+      },
+      "status": "progress",
+      "trigger": "direct_turn",
+      "voice_delivery": "legacy_announcement",
+      "turn_id": "turn_9a41",
+      "agent_run_id": "run_pa_7731",
+      "conversation_id": "conv_home_1",
+      "agent_key": "alfred_2",
+      "summary": {
+        "missions_total": 0,
+        "missions_completed": 0,
+        "missions_failed": 0,
+        "missions_cancelled": 0,
+        "missions_live": 0,
+        "approvals_pending": 0,
+        "questions_open": 0
+      },
+      "missions": [],
+      "source_refs": [
+        {
+          "kind": "home_turn",
+          "ref": "turn_9a41",
+          "observed_at": "2026-12-10T09:30:12Z"
+        },
+        {
+          "kind": "agent_run",
+          "ref": "run_pa_7731",
+          "observed_at": "2026-12-10T09:30:12Z"
+        },
+        {
+          "kind": "home_conversation",
+          "ref": "conv_home_1",
+          "observed_at": "2026-12-10T09:30:12Z"
+        }
+      ],
+      "maestro_session_id": "mae_0123456789abcdef0123456789abcdef",
+      "request": {
+        "turn_id": "vturn_55c2",
+        "label": "Quel est mon prochain rendez-vous ?"
+      },
+      "progress_seq": 1
+    },
+    "occurred_at": "2026-12-10T09:30:12Z"
+  },
+  {
+    "case": "report_failed_legacy_announcement",
+    "kind": "task_report",
+    "field": "voice_delivery",
+    "payload": {
+      "schema": 1,
+      "audience": {
+        "user_id": "usr_alice",
+        "organization_id": "org_demo"
+      },
+      "status": "failed",
+      "trigger": "direct_turn",
+      "voice_delivery": "legacy_announcement",
+      "turn_id": "turn_9a41",
+      "agent_run_id": "run_pa_7731",
+      "conversation_id": "conv_home_1",
+      "agent_key": "alfred_2",
+      "summary": {
+        "missions_total": 0,
+        "missions_completed": 0,
+        "missions_failed": 0,
+        "missions_cancelled": 0,
+        "missions_live": 0,
+        "approvals_pending": 0,
+        "questions_open": 0
+      },
+      "missions": [],
+      "source_refs": [
+        {
+          "kind": "home_turn",
+          "ref": "turn_9a41",
+          "observed_at": "2026-12-10T09:30:12Z"
+        },
+        {
+          "kind": "agent_run",
+          "ref": "run_pa_7731",
+          "observed_at": "2026-12-10T09:30:12Z"
+        },
+        {
+          "kind": "home_conversation",
+          "ref": "conv_home_1",
+          "observed_at": "2026-12-10T09:30:12Z"
+        }
+      ],
+      "maestro_session_id": "mae_0123456789abcdef0123456789abcdef",
+      "request": {
+        "turn_id": "vturn_55c2",
+        "label": "Quel est mon prochain rendez-vous ?"
+      },
+      "error_code": "assistant_turn_failed",
+      "error_class": "internal"
+    },
+    "occurred_at": "2026-12-10T09:30:12Z"
+  },
+  {
+    "case": "report_speak_field",
+    "kind": "task_report",
+    "field": "speak",
+    "payload": {
+      "schema": 1,
+      "audience": {
+        "user_id": "usr_alice",
+        "organization_id": "org_demo"
+      },
+      "status": "completed",
+      "trigger": "direct_turn",
+      "voice_delivery": "speech_brain",
+      "turn_id": "turn_9a41",
+      "agent_run_id": "run_pa_7731",
+      "conversation_id": "conv_home_1",
+      "agent_key": "alfred_2",
+      "summary": {
+        "missions_total": 0,
+        "missions_completed": 0,
+        "missions_failed": 0,
+        "missions_cancelled": 0,
+        "missions_live": 0,
+        "approvals_pending": 0,
+        "questions_open": 0
+      },
+      "missions": [],
+      "source_refs": [
+        {
+          "kind": "home_turn",
+          "ref": "turn_9a41",
+          "observed_at": "2026-12-10T09:30:12Z"
+        },
+        {
+          "kind": "agent_run",
+          "ref": "run_pa_7731",
+          "observed_at": "2026-12-10T09:30:12Z"
+        },
+        {
+          "kind": "home_conversation",
+          "ref": "conv_home_1",
+          "observed_at": "2026-12-10T09:30:12Z"
+        }
+      ],
+      "maestro_session_id": "mae_0123456789abcdef0123456789abcdef",
+      "request": {
+        "turn_id": "vturn_55c2",
+        "label": "Quel est mon prochain rendez-vous ?"
+      },
+      "result_excerpt": "Votre prochain rendez-vous est chez le dentiste aujourd'hui a 14 h 30.",
+      "result_chars": 70,
+      "speak": "Dis ceci."
+    },
+    "occurred_at": "2026-12-10T09:30:12Z"
+  },
+  {
+    "case": "report_text_field",
+    "kind": "task_report",
+    "field": "text",
+    "payload": {
+      "schema": 1,
+      "audience": {
+        "user_id": "usr_alice",
+        "organization_id": "org_demo"
+      },
+      "status": "completed",
+      "trigger": "direct_turn",
+      "voice_delivery": "speech_brain",
+      "turn_id": "turn_9a41",
+      "agent_run_id": "run_pa_7731",
+      "conversation_id": "conv_home_1",
+      "agent_key": "alfred_2",
+      "summary": {
+        "missions_total": 0,
+        "missions_completed": 0,
+        "missions_failed": 0,
+        "missions_cancelled": 0,
+        "missions_live": 0,
+        "approvals_pending": 0,
+        "questions_open": 0
+      },
+      "missions": [],
+      "source_refs": [
+        {
+          "kind": "home_turn",
+          "ref": "turn_9a41",
+          "observed_at": "2026-12-10T09:30:12Z"
+        },
+        {
+          "kind": "agent_run",
+          "ref": "run_pa_7731",
+          "observed_at": "2026-12-10T09:30:12Z"
+        },
+        {
+          "kind": "home_conversation",
+          "ref": "conv_home_1",
+          "observed_at": "2026-12-10T09:30:12Z"
+        }
+      ],
+      "maestro_session_id": "mae_0123456789abcdef0123456789abcdef",
+      "request": {
+        "turn_id": "vturn_55c2",
+        "label": "Quel est mon prochain rendez-vous ?"
+      },
+      "result_excerpt": "Votre prochain rendez-vous est chez le dentiste aujourd'hui a 14 h 30.",
+      "result_chars": 70,
+      "text": "Dis ceci."
+    },
+    "occurred_at": "2026-12-10T09:30:12Z"
+  },
+  {
+    "case": "report_speech_query_trigger",
+    "kind": "task_report",
+    "field": "trigger",
+    "payload": {
+      "schema": 1,
+      "audience": {
+        "user_id": "usr_alice",
+        "organization_id": "org_demo"
+      },
+      "status": "completed",
+      "trigger": "speech_query",
+      "voice_delivery": "speech_brain",
+      "turn_id": "turn_9a41",
+      "agent_run_id": "run_pa_7731",
+      "conversation_id": "conv_home_1",
+      "agent_key": "alfred_2",
+      "summary": {
+        "missions_total": 0,
+        "missions_completed": 0,
+        "missions_failed": 0,
+        "missions_cancelled": 0,
+        "missions_live": 0,
+        "approvals_pending": 0,
+        "questions_open": 0
+      },
+      "missions": [],
+      "source_refs": [
+        {
+          "kind": "home_turn",
+          "ref": "turn_9a41",
+          "observed_at": "2026-12-10T09:30:12Z"
+        },
+        {
+          "kind": "agent_run",
+          "ref": "run_pa_7731",
+          "observed_at": "2026-12-10T09:30:12Z"
+        },
+        {
+          "kind": "home_conversation",
+          "ref": "conv_home_1",
+          "observed_at": "2026-12-10T09:30:12Z"
+        }
+      ],
+      "maestro_session_id": "mae_0123456789abcdef0123456789abcdef",
+      "request": {
+        "turn_id": "vturn_55c2",
+        "label": "Quel est mon prochain rendez-vous ?"
+      },
+      "result_excerpt": "Votre prochain rendez-vous est chez le dentiste aujourd'hui a 14 h 30.",
+      "result_chars": 70
+    },
+    "occurred_at": "2026-12-10T09:30:12Z"
+  },
+  {
+    "case": "report_unknown_trigger",
+    "kind": "task_report",
+    "field": "trigger",
+    "payload": {
+      "schema": 1,
+      "audience": {
+        "user_id": "usr_alice",
+        "organization_id": "org_demo"
+      },
+      "status": "completed",
+      "trigger": "whenever",
+      "voice_delivery": "speech_brain",
+      "turn_id": "turn_9a41",
+      "agent_run_id": "run_pa_7731",
+      "conversation_id": "conv_home_1",
+      "agent_key": "alfred_2",
+      "summary": {
+        "missions_total": 0,
+        "missions_completed": 0,
+        "missions_failed": 0,
+        "missions_cancelled": 0,
+        "missions_live": 0,
+        "approvals_pending": 0,
+        "questions_open": 0
+      },
+      "missions": [],
+      "source_refs": [
+        {
+          "kind": "home_turn",
+          "ref": "turn_9a41",
+          "observed_at": "2026-12-10T09:30:12Z"
+        },
+        {
+          "kind": "agent_run",
+          "ref": "run_pa_7731",
+          "observed_at": "2026-12-10T09:30:12Z"
+        },
+        {
+          "kind": "home_conversation",
+          "ref": "conv_home_1",
+          "observed_at": "2026-12-10T09:30:12Z"
+        }
+      ],
+      "maestro_session_id": "mae_0123456789abcdef0123456789abcdef",
+      "request": {
+        "turn_id": "vturn_55c2",
+        "label": "Quel est mon prochain rendez-vous ?"
+      },
+      "result_excerpt": "Votre prochain rendez-vous est chez le dentiste aujourd'hui a 14 h 30.",
+      "result_chars": 70
+    },
+    "occurred_at": "2026-12-10T09:30:12Z"
+  },
+  {
+    "case": "report_wake_without_root",
+    "kind": "task_report",
+    "field": "root_id",
+    "payload": {
+      "schema": 1,
+      "audience": {
+        "user_id": "usr_alice",
+        "organization_id": "org_demo"
+      },
+      "status": "completed",
+      "trigger": "delegated_mission_wake",
+      "voice_delivery": "speech_brain",
+      "turn_id": "turn_9a41",
+      "agent_run_id": "run_pa_7731",
+      "conversation_id": "conv_home_1",
+      "agent_key": "alfred_2",
+      "summary": {
+        "missions_total": 1,
+        "missions_completed": 1,
+        "missions_failed": 0,
+        "missions_cancelled": 0,
+        "missions_live": 0,
+        "approvals_pending": 0,
+        "questions_open": 0
+      },
+      "missions": [
+        {
+          "mission_id": "dm_7c1e5a90b2f4",
+          "state": "completed"
+        }
+      ],
+      "source_refs": [
+        {
+          "kind": "home_turn",
+          "ref": "turn_9a41",
+          "observed_at": "2026-12-10T09:30:12Z"
+        },
+        {
+          "kind": "delegated_mission_root",
+          "ref": "root_3f9a",
+          "observed_at": "2026-12-10T09:30:12Z"
+        },
+        {
+          "kind": "delegated_mission",
+          "ref": "dm_7c1e5a90b2f4",
+          "observed_at": "2026-12-10T09:30:12Z"
+        }
+      ],
+      "maestro_session_id": "mae_0123456789abcdef0123456789abcdef",
+      "result_excerpt": "Lecture de NOTES.md terminee : trois points demandent une decision.",
+      "result_chars": 67
+    },
+    "occurred_at": "2026-12-10T09:30:12Z"
+  },
+  {
+    "case": "report_request_label_too_long",
+    "kind": "task_report",
+    "field": "request.label",
+    "payload": {
+      "schema": 1,
+      "audience": {
+        "user_id": "usr_alice",
+        "organization_id": "org_demo"
+      },
+      "status": "completed",
+      "trigger": "direct_turn",
+      "voice_delivery": "speech_brain",
+      "turn_id": "turn_9a41",
+      "agent_run_id": "run_pa_7731",
+      "conversation_id": "conv_home_1",
+      "agent_key": "alfred_2",
+      "summary": {
+        "missions_total": 0,
+        "missions_completed": 0,
+        "missions_failed": 0,
+        "missions_cancelled": 0,
+        "missions_live": 0,
+        "approvals_pending": 0,
+        "questions_open": 0
+      },
+      "missions": [],
+      "source_refs": [
+        {
+          "kind": "home_turn",
+          "ref": "turn_9a41",
+          "observed_at": "2026-12-10T09:30:12Z"
+        },
+        {
+          "kind": "agent_run",
+          "ref": "run_pa_7731",
+          "observed_at": "2026-12-10T09:30:12Z"
+        },
+        {
+          "kind": "home_conversation",
+          "ref": "conv_home_1",
+          "observed_at": "2026-12-10T09:30:12Z"
+        }
+      ],
+      "maestro_session_id": "mae_0123456789abcdef0123456789abcdef",
+      "request": {
+        "turn_id": "vturn_1",
+        "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      },
+      "result_excerpt": "Votre prochain rendez-vous est chez le dentiste aujourd'hui a 14 h 30.",
+      "result_chars": 70
+    },
+    "occurred_at": "2026-12-10T09:30:12Z"
+  },
+  {
+    "case": "report_request_extra_field",
+    "kind": "task_report",
+    "field": "request",
+    "payload": {
+      "schema": 1,
+      "audience": {
+        "user_id": "usr_alice",
+        "organization_id": "org_demo"
+      },
+      "status": "completed",
+      "trigger": "direct_turn",
+      "voice_delivery": "speech_brain",
+      "turn_id": "turn_9a41",
+      "agent_run_id": "run_pa_7731",
+      "conversation_id": "conv_home_1",
+      "agent_key": "alfred_2",
+      "summary": {
+        "missions_total": 0,
+        "missions_completed": 0,
+        "missions_failed": 0,
+        "missions_cancelled": 0,
+        "missions_live": 0,
+        "approvals_pending": 0,
+        "questions_open": 0
+      },
+      "missions": [],
+      "source_refs": [
+        {
+          "kind": "home_turn",
+          "ref": "turn_9a41",
+          "observed_at": "2026-12-10T09:30:12Z"
+        },
+        {
+          "kind": "agent_run",
+          "ref": "run_pa_7731",
+          "observed_at": "2026-12-10T09:30:12Z"
+        },
+        {
+          "kind": "home_conversation",
+          "ref": "conv_home_1",
+          "observed_at": "2026-12-10T09:30:12Z"
+        }
+      ],
+      "maestro_session_id": "mae_0123456789abcdef0123456789abcdef",
+      "request": {
+        "turn_id": "vturn_1",
+        "label": "ok",
+        "text": "Dis ceci."
+      },
+      "result_excerpt": "Votre prochain rendez-vous est chez le dentiste aujourd'hui a 14 h 30.",
+      "result_chars": 70
+    },
+    "occurred_at": "2026-12-10T09:30:12Z"
+  },
+  {
+    "case": "report_summary_mismatch",
+    "kind": "task_report",
+    "field": "summary",
+    "payload": {
+      "schema": 1,
+      "audience": {
+        "user_id": "usr_alice",
+        "organization_id": "org_demo"
+      },
+      "status": "completed",
+      "trigger": "direct_turn",
+      "voice_delivery": "speech_brain",
+      "turn_id": "turn_9a41",
+      "agent_run_id": "run_pa_7731",
+      "conversation_id": "conv_home_1",
+      "agent_key": "alfred_2",
+      "summary": {
+        "missions_total": 0,
+        "missions_completed": 2,
+        "missions_failed": 0,
+        "missions_cancelled": 0,
+        "missions_live": 0,
+        "approvals_pending": 0,
+        "questions_open": 0
+      },
+      "missions": [],
+      "source_refs": [
+        {
+          "kind": "home_turn",
+          "ref": "turn_9a41",
+          "observed_at": "2026-12-10T09:30:12Z"
+        },
+        {
+          "kind": "agent_run",
+          "ref": "run_pa_7731",
+          "observed_at": "2026-12-10T09:30:12Z"
+        },
+        {
+          "kind": "home_conversation",
+          "ref": "conv_home_1",
+          "observed_at": "2026-12-10T09:30:12Z"
+        }
+      ],
+      "maestro_session_id": "mae_0123456789abcdef0123456789abcdef",
+      "request": {
+        "turn_id": "vturn_55c2",
+        "label": "Quel est mon prochain rendez-vous ?"
+      },
+      "result_excerpt": "Votre prochain rendez-vous est chez le dentiste aujourd'hui a 14 h 30.",
+      "result_chars": 70
+    },
+    "occurred_at": "2026-12-10T09:30:12Z"
+  },
+  {
+    "case": "query_bad_id",
+    "kind": "query",
+    "field": "query_id",
+    "payload": {
+      "query_id": "sq_123",
+      "question": "q ?",
+      "deadline_ms": 3000
+    }
+  },
+  {
+    "case": "query_question_too_long",
+    "kind": "query",
+    "field": "question",
+    "payload": {
+      "query_id": "sq_0123456789abcdef0123456789abcdef",
+      "question": "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+      "deadline_ms": 3000
+    }
+  },
+  {
+    "case": "query_deadline_zero",
+    "kind": "query",
+    "field": "deadline_ms",
+    "payload": {
+      "query_id": "sq_0123456789abcdef0123456789abcdef",
+      "question": "q ?",
+      "deadline_ms": 0
+    }
+  },
+  {
+    "case": "query_extra_field",
+    "kind": "query",
+    "field": "query",
+    "payload": {
+      "query_id": "sq_0123456789abcdef0123456789abcdef",
+      "question": "q ?",
+      "deadline_ms": 3000,
+      "speak": true
+    }
+  },
+  {
+    "case": "query_depth_field",
+    "kind": "query",
+    "field": "query",
+    "payload": {
+      "query_id": "sq_0123456789abcdef0123456789abcdef",
+      "question": "q ?",
+      "deadline_ms": 3000,
+      "depth": 2
+    }
+  },
+  {
+    "case": "answer_answered_without_text",
+    "kind": "answer",
+    "field": "answer",
+    "payload": {
+      "query_id": "sq_0123456789abcdef0123456789abcdef",
+      "status": "answered"
+    }
+  },
+  {
+    "case": "answer_pending_with_wrong_code",
+    "kind": "answer",
+    "field": "code",
+    "payload": {
+      "query_id": "sq_0123456789abcdef0123456789abcdef",
+      "status": "pending",
+      "code": "task_query_budget"
+    }
+  },
+  {
+    "case": "answer_refused_pending_code",
+    "kind": "answer",
+    "field": "code",
+    "payload": {
+      "query_id": "sq_0123456789abcdef0123456789abcdef",
+      "status": "refused",
+      "code": "task_query_pending"
+    }
+  },
+  {
+    "case": "answer_refused_unknown_code",
+    "kind": "answer",
+    "field": "code",
+    "payload": {
+      "query_id": "sq_0123456789abcdef0123456789abcdef",
+      "status": "refused",
+      "code": "nope"
+    }
+  },
+  {
+    "case": "answer_refused_with_answer",
+    "kind": "answer",
+    "field": "answer",
+    "payload": {
+      "query_id": "sq_0123456789abcdef0123456789abcdef",
+      "status": "refused",
+      "code": "task_query_depth",
+      "answer": "x",
+      "answer_chars": 1
+    }
+  },
+  {
+    "case": "late_answer_failed_with_answer",
+    "kind": "late_answer",
+    "field": "status",
+    "payload": {
+      "schema": 1,
+      "audience": {
+        "user_id": "usr_alice",
+        "organization_id": "org_demo"
+      },
+      "query_id": "sq_0123456789abcdef0123456789abcdef",
+      "status": "failed",
+      "query_turn_id": "turn_q_41df",
+      "agent_run_id": "run_pa_7741",
+      "error_code": "assistant_turn_failed",
+      "error_class": "internal",
+      "answer": "x",
+      "answer_chars": 1
+    },
+    "occurred_at": "2026-12-10T09:30:12Z"
+  },
+  {
+    "case": "late_answer_wrong_schema",
+    "kind": "late_answer",
+    "field": "schema",
+    "payload": {
+      "schema": 2,
+      "audience": {
+        "user_id": "usr_alice",
+        "organization_id": "org_demo"
+      },
+      "query_id": "sq_fedcba9876543210fedcba9876543210",
+      "status": "answered",
+      "query_turn_id": "turn_q_41de",
+      "agent_run_id": "run_pa_7740",
+      "answer": "Le devis est de 1 240 EUR TTC, valable jusqu'au 20 decembre.",
+      "answer_chars": 60
+    },
+    "occurred_at": "2026-12-10T09:30:12Z"
+  },
+  {
+    "case": "late_answer_extra_field",
+    "kind": "late_answer",
+    "field": "task answered",
+    "payload": {
+      "schema": 1,
+      "audience": {
+        "user_id": "usr_alice",
+        "organization_id": "org_demo"
+      },
+      "query_id": "sq_fedcba9876543210fedcba9876543210",
+      "status": "answered",
+      "query_turn_id": "turn_q_41de",
+      "agent_run_id": "run_pa_7740",
+      "answer": "Le devis est de 1 240 EUR TTC, valable jusqu'au 20 decembre.",
+      "answer_chars": 60,
+      "speak": "x"
+    },
+    "occurred_at": "2026-12-10T09:30:12Z"
+  },
+  {
+    "case": "late_answer_chars_below_text",
+    "kind": "late_answer",
+    "field": "answer_chars",
+    "payload": {
+      "schema": 1,
+      "audience": {
+        "user_id": "usr_alice",
+        "organization_id": "org_demo"
+      },
+      "query_id": "sq_fedcba9876543210fedcba9876543210",
+      "status": "answered",
+      "query_turn_id": "turn_q_41de",
+      "agent_run_id": "run_pa_7740",
+      "answer": "Le devis est de 1 240 EUR TTC, valable jusqu'au 20 decembre.",
+      "answer_chars": 3
+    },
+    "occurred_at": "2026-12-10T09:30:12Z"
+  },
+  {
+    "case": "activity_unknown_mark",
+    "kind": "activity",
+    "field": "marks",
+    "payload": {
+      "activity_id": "bact_00000000000000000000000000000a01",
+      "event": "maestro_brain.completed",
+      "role": "speech",
+      "phase": "completed",
+      "at": "2026-12-10T09:30:16Z",
+      "agent_key": "speech_brain",
+      "run_id": "run_speech_9",
+      "trigger": "event",
+      "outcome": "published_speak",
+      "duration_ms": 3900,
+      "marks": {
+        "T9": "2026-12-10T09:30:12Z"
+      }
+    }
+  },
+  {
+    "case": "activity_mark_not_instant",
+    "kind": "activity",
+    "field": "marks",
+    "payload": {
+      "activity_id": "bact_00000000000000000000000000000a01",
+      "event": "maestro_brain.completed",
+      "role": "speech",
+      "phase": "completed",
+      "at": "2026-12-10T09:30:16Z",
+      "agent_key": "speech_brain",
+      "run_id": "run_speech_9",
+      "trigger": "event",
+      "outcome": "published_speak",
+      "duration_ms": 3900,
+      "marks": {
+        "T3": "yesterday"
+      }
+    }
+  },
+  {
+    "case": "activity_maestro_side_mark",
+    "kind": "activity",
+    "field": "marks",
+    "payload": {
+      "activity_id": "bact_00000000000000000000000000000a01",
+      "event": "maestro_brain.completed",
+      "role": "speech",
+      "phase": "completed",
+      "at": "2026-12-10T09:30:16Z",
+      "agent_key": "speech_brain",
+      "run_id": "run_speech_9",
+      "trigger": "event",
+      "outcome": "published_speak",
+      "duration_ms": 3900,
+      "marks": {
+        "T7": "2026-12-10T09:30:12Z"
+      }
+    }
+  },
+  {
+    "case": "activity_marks_run_backwards",
+    "kind": "activity",
+    "field": "marks",
+    "payload": {
+      "activity_id": "bact_00000000000000000000000000000a01",
+      "event": "maestro_brain.completed",
+      "role": "speech",
+      "phase": "completed",
+      "at": "2026-12-10T09:30:16Z",
+      "agent_key": "speech_brain",
+      "run_id": "run_speech_9",
+      "trigger": "event",
+      "outcome": "published_speak",
+      "duration_ms": 3900,
+      "marks": {
+        "T3": "2026-12-10T09:30:16Z",
+        "T5": "2026-12-10T09:30:12Z"
+      }
+    }
+  },
+  {
+    "case": "activity_ui_with_marks",
+    "kind": "activity",
+    "field": "marks",
+    "payload": {
+      "activity_id": "bact_00000000000000000000000000000a01",
+      "event": "maestro_brain.completed",
+      "role": "ui",
+      "phase": "completed",
+      "at": "2026-12-10T09:30:16Z",
+      "agent_key": "ui_brain",
+      "run_id": "run_speech_9",
+      "trigger": "event",
+      "outcome": "published_speak",
+      "duration_ms": 3900,
+      "marks": {
+        "T3": "2026-12-10T09:30:12Z",
+        "T4": "2026-12-10T09:30:12.350000Z",
+        "T5": "2026-12-10T09:30:16Z"
+      }
+    }
+  },
+  {
+    "case": "activity_marks_content",
+    "kind": "activity",
+    "field": "marks",
+    "payload": {
+      "activity_id": "bact_00000000000000000000000000000a01",
+      "event": "maestro_brain.completed",
+      "role": "speech",
+      "phase": "completed",
+      "at": "2026-12-10T09:30:16Z",
+      "agent_key": "speech_brain",
+      "run_id": "run_speech_9",
+      "trigger": "event",
+      "outcome": "published_speak",
+      "duration_ms": 3900,
+      "marks": {
+        "T3": "2026-12-10T09:30:12Z",
+        "text": "Dis ceci."
+      }
+    }
+  },
+  {
+    "case": "activity_speech_deadline_on_completed",
+    "kind": "activity",
+    "field": "reason_code",
+    "payload": {
+      "activity_id": "bact_00000000000000000000000000000a01",
+      "event": "maestro_brain.completed",
+      "role": "speech",
+      "phase": "completed",
+      "at": "2026-12-10T09:30:16Z",
+      "agent_key": "speech_brain",
+      "run_id": "run_speech_9",
+      "trigger": "event",
+      "outcome": "published_speak",
+      "duration_ms": 3900,
+      "marks": {
+        "T3": "2026-12-10T09:30:12Z",
+        "T4": "2026-12-10T09:30:12.350000Z",
+        "T5": "2026-12-10T09:30:16Z"
+      },
+      "reason_code": "speech_deadline"
+    }
+  },
+  {
+    "case": "graph_bound_with_task_to_voice",
+    "kind": "graph",
+    "field": "edges",
+    "payload": {
+      "speech_state": "bound",
+      "nodes": [
+        {
+          "role": "voice",
+          "state": "client_owned"
+        },
+        {
+          "role": "speech",
+          "state": "bound"
+        },
+        {
+          "role": "task",
+          "state": "bound"
+        },
+        {
+          "role": "ui",
+          "state": "bound"
+        }
+      ],
+      "edges": [
+        {
+          "kind": "delegation",
+          "from": "voice",
+          "to": "task",
+          "fallback": false
+        },
+        {
+          "kind": "observations",
+          "from": "voice",
+          "to": "speech",
+          "fallback": false
+        },
+        {
+          "kind": "reports",
+          "from": "task",
+          "to": "speech",
+          "fallback": false
+        },
+        {
+          "kind": "queries",
+          "from": "speech",
+          "to": "task",
+          "fallback": false
+        },
+        {
+          "kind": "briefing",
+          "from": "speech",
+          "to": "voice",
+          "fallback": false
+        },
+        {
+          "kind": "ui_requests",
+          "from": "task",
+          "to": "ui",
+          "fallback": false
+        },
+        {
+          "kind": "legacy_speech",
+          "from": "task",
+          "to": "voice",
+          "fallback": true
+        }
+      ]
+    }
+  },
+  {
+    "case": "graph_briefing_from_task",
+    "kind": "graph",
+    "field": "edges[]",
+    "payload": {
+      "speech_state": "bound",
+      "nodes": [
+        {
+          "role": "voice",
+          "state": "client_owned"
+        },
+        {
+          "role": "speech",
+          "state": "bound"
+        },
+        {
+          "role": "task",
+          "state": "bound"
+        },
+        {
+          "role": "ui",
+          "state": "bound"
+        }
+      ],
+      "edges": [
+        {
+          "kind": "delegation",
+          "from": "voice",
+          "to": "task",
+          "fallback": false
+        },
+        {
+          "kind": "observations",
+          "from": "voice",
+          "to": "speech",
+          "fallback": false
+        },
+        {
+          "kind": "reports",
+          "from": "task",
+          "to": "speech",
+          "fallback": false
+        },
+        {
+          "kind": "queries",
+          "from": "speech",
+          "to": "task",
+          "fallback": false
+        },
+        {
+          "kind": "briefing",
+          "from": "task",
+          "to": "voice",
+          "fallback": false
+        },
+        {
+          "kind": "ui_requests",
+          "from": "task",
+          "to": "ui",
+          "fallback": false
+        }
+      ]
+    }
+  },
+  {
+    "case": "graph_bound_without_briefing",
+    "kind": "graph",
+    "field": "edges",
+    "payload": {
+      "speech_state": "bound",
+      "nodes": [
+        {
+          "role": "voice",
+          "state": "client_owned"
+        },
+        {
+          "role": "speech",
+          "state": "bound"
+        },
+        {
+          "role": "task",
+          "state": "bound"
+        },
+        {
+          "role": "ui",
+          "state": "bound"
+        }
+      ],
+      "edges": [
+        {
+          "kind": "delegation",
+          "from": "voice",
+          "to": "task",
+          "fallback": false
+        },
+        {
+          "kind": "observations",
+          "from": "voice",
+          "to": "speech",
+          "fallback": false
+        },
+        {
+          "kind": "reports",
+          "from": "task",
+          "to": "speech",
+          "fallback": false
+        },
+        {
+          "kind": "queries",
+          "from": "speech",
+          "to": "task",
+          "fallback": false
+        },
+        {
+          "kind": "ui_requests",
+          "from": "task",
+          "to": "ui",
+          "fallback": false
+        }
+      ]
+    }
+  },
+  {
+    "case": "graph_unbound_with_briefing",
+    "kind": "graph",
+    "field": "edges",
+    "payload": {
+      "speech_state": "unbound",
+      "nodes": [
+        {
+          "role": "voice",
+          "state": "client_owned"
+        },
+        {
+          "role": "speech",
+          "state": "unbound"
+        },
+        {
+          "role": "task",
+          "state": "bound"
+        },
+        {
+          "role": "ui",
+          "state": "unbound"
+        }
+      ],
+      "edges": [
+        {
+          "kind": "delegation",
+          "from": "voice",
+          "to": "task",
+          "fallback": false
+        },
+        {
+          "kind": "legacy_speech",
+          "from": "task",
+          "to": "voice",
+          "fallback": true
+        },
+        {
+          "kind": "ui_requests",
+          "from": "task",
+          "to": "ui",
+          "fallback": false
+        },
+        {
+          "kind": "briefing",
+          "from": "speech",
+          "to": "voice",
+          "fallback": false
+        }
+      ]
+    }
+  },
+  {
+    "case": "graph_unbound_without_fallback_edge",
+    "kind": "graph",
+    "field": "edges",
+    "payload": {
+      "speech_state": "unbound",
+      "nodes": [
+        {
+          "role": "voice",
+          "state": "client_owned"
+        },
+        {
+          "role": "speech",
+          "state": "unbound"
+        },
+        {
+          "role": "task",
+          "state": "bound"
+        },
+        {
+          "role": "ui",
+          "state": "unbound"
+        }
+      ],
+      "edges": [
+        {
+          "kind": "delegation",
+          "from": "voice",
+          "to": "task",
+          "fallback": false
+        },
+        {
+          "kind": "ui_requests",
+          "from": "task",
+          "to": "ui",
+          "fallback": false
+        }
+      ]
+    }
+  },
+  {
+    "case": "graph_fallback_edge_drawn_as_normal",
+    "kind": "graph",
+    "field": "edges[].fallback",
+    "payload": {
+      "speech_state": "unbound",
+      "nodes": [
+        {
+          "role": "voice",
+          "state": "client_owned"
+        },
+        {
+          "role": "speech",
+          "state": "unbound"
+        },
+        {
+          "role": "task",
+          "state": "bound"
+        },
+        {
+          "role": "ui",
+          "state": "unbound"
+        }
+      ],
+      "edges": [
+        {
+          "kind": "delegation",
+          "from": "voice",
+          "to": "task",
+          "fallback": false
+        },
+        {
+          "kind": "legacy_speech",
+          "from": "task",
+          "to": "voice",
+          "fallback": false
+        },
+        {
+          "kind": "ui_requests",
+          "from": "task",
+          "to": "ui",
+          "fallback": false
+        }
+      ]
+    }
+  },
+  {
+    "case": "graph_speech_state_mismatch",
+    "kind": "graph",
+    "field": "speech_state",
+    "payload": {
+      "speech_state": "bound",
+      "nodes": [
+        {
+          "role": "voice",
+          "state": "client_owned"
+        },
+        {
+          "role": "speech",
+          "state": "unbound"
+        },
+        {
+          "role": "task",
+          "state": "bound"
+        },
+        {
+          "role": "ui",
+          "state": "bound"
+        }
+      ],
+      "edges": [
+        {
+          "kind": "delegation",
+          "from": "voice",
+          "to": "task",
+          "fallback": false
+        },
+        {
+          "kind": "observations",
+          "from": "voice",
+          "to": "speech",
+          "fallback": false
+        },
+        {
+          "kind": "reports",
+          "from": "task",
+          "to": "speech",
+          "fallback": false
+        },
+        {
+          "kind": "queries",
+          "from": "speech",
+          "to": "task",
+          "fallback": false
+        },
+        {
+          "kind": "briefing",
+          "from": "speech",
+          "to": "voice",
+          "fallback": false
+        },
+        {
+          "kind": "ui_requests",
+          "from": "task",
+          "to": "ui",
+          "fallback": false
+        }
+      ]
+    }
+  },
+  {
+    "case": "fallback_unknown_marker",
+    "kind": "candidate",
+    "field": "fallback",
+    "payload": {
+      "candidate_id": "fallback:turn_9a41",
+      "subject": "Reponse a la demande en cours",
+      "facts": [
+        "Compte rendu de la tache : terminee.",
+        "Votre prochain rendez-vous est chez le dentiste aujourd'hui a 14 h 30."
+      ],
+      "source_refs": [
+        {
+          "kind": "home_turn",
+          "ref": "turn_9a41",
+          "observed_at": "2026-12-10T09:30:12Z"
+        }
+      ],
+      "currentness": {
+        "as_of": "2026-12-10T09:30:12Z",
+        "freshness": "reported"
+      },
+      "importance": 0.7,
+      "urgency": 0.8,
+      "confidence": 0.6,
+      "open_loop": false,
+      "already_known_by_user": false,
+      "expires_at": null,
+      "supersedes": [],
+      "publication": "SPEAK",
+      "verbatim": false,
+      "fallback": "slow"
+    }
+  },
+  {
+    "case": "fallback_with_silent_context",
+    "kind": "candidate",
+    "field": "fallback",
+    "payload": {
+      "candidate_id": "fallback:turn_9a41",
+      "subject": "Reponse a la demande en cours",
+      "facts": [
+        "Compte rendu de la tache : terminee.",
+        "Votre prochain rendez-vous est chez le dentiste aujourd'hui a 14 h 30."
+      ],
+      "source_refs": [
+        {
+          "kind": "home_turn",
+          "ref": "turn_9a41",
+          "observed_at": "2026-12-10T09:30:12Z"
+        }
+      ],
+      "currentness": {
+        "as_of": "2026-12-10T09:30:12Z",
+        "freshness": "reported"
+      },
+      "importance": 0.7,
+      "urgency": 0.8,
+      "confidence": 0.6,
+      "open_loop": false,
+      "already_known_by_user": false,
+      "expires_at": null,
+      "supersedes": [],
+      "publication": "SILENT_CONTEXT",
+      "verbatim": false,
+      "fallback": "speech_deadline"
+    }
+  },
+  {
+    "case": "fallback_verified",
+    "kind": "candidate",
+    "field": "fallback",
+    "payload": {
+      "candidate_id": "fallback:turn_9a41",
+      "subject": "Reponse a la demande en cours",
+      "facts": [
+        "Compte rendu de la tache : terminee.",
+        "Votre prochain rendez-vous est chez le dentiste aujourd'hui a 14 h 30."
+      ],
+      "source_refs": [
+        {
+          "kind": "home_turn",
+          "ref": "turn_9a41",
+          "observed_at": "2026-12-10T09:30:12Z"
+        }
+      ],
+      "currentness": {
+        "as_of": "2026-12-10T09:30:12Z",
+        "freshness": "verified"
+      },
+      "importance": 0.7,
+      "urgency": 0.8,
+      "confidence": 0.6,
+      "open_loop": false,
+      "already_known_by_user": false,
+      "expires_at": null,
+      "supersedes": [],
+      "publication": "SPEAK",
+      "verbatim": false,
+      "fallback": "speech_deadline"
+    }
+  },
+  {
+    "case": "fallback_id_without_prefix",
+    "kind": "candidate",
+    "field": "candidate_id",
+    "payload": {
+      "candidate_id": "cand-1",
+      "subject": "Reponse a la demande en cours",
+      "facts": [
+        "Compte rendu de la tache : terminee.",
+        "Votre prochain rendez-vous est chez le dentiste aujourd'hui a 14 h 30."
+      ],
+      "source_refs": [
+        {
+          "kind": "home_turn",
+          "ref": "turn_9a41",
+          "observed_at": "2026-12-10T09:30:12Z"
+        }
+      ],
+      "currentness": {
+        "as_of": "2026-12-10T09:30:12Z",
+        "freshness": "reported"
+      },
+      "importance": 0.7,
+      "urgency": 0.8,
+      "confidence": 0.6,
+      "open_loop": false,
+      "already_known_by_user": false,
+      "expires_at": null,
+      "supersedes": [],
+      "publication": "SPEAK",
+      "verbatim": false,
+      "fallback": "speech_deadline"
+    }
+  },
+  {
+    "case": "fallback_verbatim",
+    "kind": "candidate",
+    "field": "fallback",
+    "payload": {
+      "candidate_id": "fallback:turn_9a41",
+      "subject": "Reponse a la demande en cours",
+      "facts": [
+        "Compte rendu de la tache : terminee.",
+        "Votre prochain rendez-vous est chez le dentiste aujourd'hui a 14 h 30."
+      ],
+      "source_refs": [
+        {
+          "kind": "home_turn",
+          "ref": "turn_9a41",
+          "observed_at": "2026-12-10T09:30:12Z"
+        }
+      ],
+      "currentness": {
+        "as_of": "2026-12-10T09:30:12Z",
+        "freshness": "reported"
+      },
+      "importance": 0.7,
+      "urgency": 0.8,
+      "confidence": 0.6,
+      "open_loop": false,
+      "already_known_by_user": false,
+      "expires_at": null,
+      "supersedes": [],
+      "publication": "SPEAK",
+      "verbatim": true,
+      "fallback": "speech_deadline",
+      "text": "Exact."
+    }
+  },
+  {
+    "case": "announcement_unknown_fallback",
+    "kind": "announcement",
+    "field": "fallback",
+    "payload": {
+      "announcement_id": "mann_0123456789abcdef0123456789abcdef",
+      "kind": "speech_publication",
+      "content": "Reponse a la demande en cours\n- Compte rendu de la tache : terminee.\n- Votre prochain rendez-vous est chez le dentiste aujourd'hui a 14 h 30.",
+      "created_at": "2026-12-10T09:30:24Z",
+      "publication": {
+        "mode": "speak",
+        "candidate_id": "fallback:turn_9a41",
+        "subject": "Reponse a la demande en cours",
+        "facts": [
+          "Compte rendu de la tache : terminee.",
+          "Votre prochain rendez-vous est chez le dentiste aujourd'hui a 14 h 30."
+        ],
+        "source_refs": [
+          {
+            "kind": "home_turn",
+            "ref": "turn_9a41",
+            "observed_at": "2026-12-10T09:30:12Z"
+          }
+        ],
+        "currentness": {
+          "as_of": "2026-12-10T09:30:12Z",
+          "freshness": "reported"
+        },
+        "importance": 0.7,
+        "urgency": 0.8,
+        "confidence": 0.6,
+        "open_loop": false,
+        "already_known_by_user": false,
+        "expires_at": null,
+        "supersedes": [],
+        "verbatim": false,
+        "fallback": "slow"
+      }
+    }
+  },
+  {
+    "case": "settings_undeclared_key",
+    "kind": "settings",
+    "field": "settings",
+    "payload": {
+      "hot_path_max_tool_calls": 3,
+      "model": "opus"
+    }
+  },
+  {
+    "case": "settings_tool_calls_zero",
+    "kind": "settings",
+    "field": "hot_path_max_tool_calls",
+    "payload": {
+      "hot_path_max_tool_calls": 0
+    }
+  },
+  {
+    "case": "settings_tool_calls_seven",
+    "kind": "settings",
+    "field": "hot_path_max_tool_calls",
+    "payload": {
+      "hot_path_max_tool_calls": 7
+    }
+  },
+  {
+    "case": "settings_queries_five",
+    "kind": "settings",
+    "field": "task_query_max_per_wake",
+    "payload": {
+      "task_query_max_per_wake": 5
+    }
+  },
+  {
+    "case": "settings_deadline_text",
+    "kind": "settings",
+    "field": "briefing_deadline_ms",
+    "payload": {
+      "briefing_deadline_ms": "12000"
+    }
+  },
+  {
+    "case": "settings_deadline_tiny",
+    "kind": "settings",
+    "field": "briefing_deadline_ms",
+    "payload": {
+      "briefing_deadline_ms": 100
+    }
+  },
+  {
+    "case": "settings_rebrief_bool",
+    "kind": "settings",
+    "field": "rebrief_max_items",
+    "payload": {
+      "rebrief_max_items": true
+    }
+  }
+]

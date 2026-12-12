@@ -92,3 +92,84 @@ _PARSERS = {
 def test_invalid_cases_are_refused(case) -> None:
     with pytest.raises(sa.WireError):
         _PARSERS[case["kind"]](case["payload"])
+
+
+# ---------------------------------------------------------------------------------------------------------
+# « Speech pour tout » (`maestro-speech-owns-voice`, Slice 01) : les mêmes fixtures que Symphonia, le même refus.
+# ---------------------------------------------------------------------------------------------------------
+def test_task_report_fixtures_parse() -> None:
+    reports = {name: mb.TaskReport.from_payload(item["payload"]) for name, item in load("task_reports.json").items()}
+    assert {item.status for item in reports.values()} == mb.TASK_STATUSES
+    assert {item.trigger for item in reports.values()} == mb.TASK_TRIGGERS
+    assert reports["progress"].progress_seq == 1 and reports["direct_turn"].root_id == ""
+    assert reports["direct_turn"].request_label and reports["delegated_mission_wake"].request_label == ""
+
+
+def test_speech_query_fixtures_parse_and_a_query_turn_never_reports() -> None:
+    data = load("speech_queries.json")
+    assert [mb.SpeechQuery.from_payload(item).query_id for item in data["queries"].values()]
+    answers = {name: mb.SpeechQueryAnswer.from_payload(item) for name, item in data["answers"].items()}
+    assert {item.status for item in answers.values()} == {"answered", "pending", "refused"}
+    assert {mb.TaskAnswered.from_payload(item["payload"]).status for item in data["late_answers"].values()} == {
+        "answered", "failed"}
+    assert mb.emits_task_report("direct_turn") and not mb.emits_task_report("speech_query")
+
+
+def test_activity_marks_fixtures_parse_and_v1_activity_has_none() -> None:
+    activities = [mb.BrainActivity.from_payload(item) for item in load("brain_activity_marks.json")]
+    assert {mark for item in activities for mark in item.marks} == {"T3", "T3p", "T4", "T5"}
+    assert {item.reason_code or item.error_code for item in activities} >= {mb.SPEECH_DEADLINE}
+    assert all(not mb.BrainActivity.from_payload(item).marks for item in load("brain_activity.json"))
+    assert set(mb.MARK_OWNERS) == set(mb.LATENCY_MARKS)
+
+
+def test_speech_settings_and_graph_states_parse() -> None:
+    fixture = load("speech_settings.json")
+    assert mb.parse_speech_settings(fixture["defaults"]) == mb.SPEECH_SETTING_DEFAULTS
+    assert mb.parse_speech_settings(fixture["explicit"])["task_query_max_per_wake"] == 0
+    for key, (low, high) in fixture["bounds"].items():
+        assert mb.SPEECH_SETTING_RANGES[key] == (low, high)
+    assert set(mb.ROLE_SETTING_KEYS["speech"]) == set(mb.SPEECH_SETTING_DEFAULTS)
+    graphs = load("maestro_graph_states.json")
+    for payload in graphs.values():
+        mb.validate_graph_state(payload)
+    assert ("task", "voice") not in {(e["from"], e["to"]) for e in graphs["speech_bound"]["edges"]}
+
+
+def test_the_deadline_fallback_publication_parses_and_v1_publications_have_none() -> None:
+    data = load("speech_fallback.json")
+    fallback = mb.SpeechAnnouncement.from_payload(data["announcement"])
+    assert fallback.publication.fallback == "speech_deadline" and fallback.publication.mode == "speak"
+    assert all(mb.SpeechAnnouncement.from_payload(item).publication.fallback is None
+               for item in load("announcements.json").values() if mb.is_speech_announcement(item))
+
+
+def _candidate_as_announcement(payload: dict) -> dict:
+    publication = {key: value for key, value in payload.items() if key not in ("publication", "text")}
+    mode = "speak" if payload["publication"] == "SPEAK" else "silent_context"
+    content = payload.get("text") or "\n".join([payload["subject"], *(f"- {fact}" for fact in payload["facts"])])
+    return {"announcement_id": "mann_0123456789abcdef0123456789abcdef", "kind": "speech_publication",
+            "content": content, "created_at": "2026-12-10T09:30:24Z", "publication": {"mode": mode, **publication}}
+
+
+_SLICE01_PARSERS = {
+    "task_report": lambda case: mb.TaskReport.from_payload(case["payload"]),
+    "query": lambda case: mb.SpeechQuery.from_payload(case["payload"]),
+    "answer": lambda case: mb.SpeechQueryAnswer.from_payload(case["payload"]),
+    "late_answer": lambda case: mb.TaskAnswered.from_payload(case["payload"]),
+    "activity": lambda case: mb.BrainActivity.from_payload(case["payload"]),
+    "graph": lambda case: mb.validate_graph_state(case["payload"]),
+    "candidate": lambda case: mb.SpeechAnnouncement.from_payload(_candidate_as_announcement(case["payload"])),
+    "announcement": lambda case: mb.SpeechAnnouncement.from_payload(case["payload"]),
+    "settings": lambda case: mb.parse_speech_settings(case["payload"]),
+}
+
+
+def test_every_new_shape_has_a_refused_fixture() -> None:
+    assert {case["kind"] for case in load("speech_contracts_invalid_cases.json")} == set(_SLICE01_PARSERS)
+
+
+@pytest.mark.parametrize("case", load("speech_contracts_invalid_cases.json"), ids=lambda case: case["case"])
+def test_slice01_invalid_cases_are_refused(case) -> None:
+    with pytest.raises(sa.WireError):
+        _SLICE01_PARSERS[case["kind"]](case)

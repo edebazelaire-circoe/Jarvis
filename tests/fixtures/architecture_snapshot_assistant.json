@@ -71,12 +71,6 @@
           "family": "brain_request"
         },
         {
-          "id": "context",
-          "direction": "in",
-          "channel": "event",
-          "family": "quiet_context"
-        },
-        {
           "id": "observations",
           "direction": "out",
           "channel": "event",
@@ -133,10 +127,16 @@
           "family": "task_report"
         },
         {
-          "id": "publications",
+          "id": "queries",
           "direction": "out",
           "channel": "event",
-          "family": "speech_publication"
+          "family": "speech_query"
+        },
+        {
+          "id": "speech",
+          "direction": "out",
+          "channel": "speech",
+          "family": "speech"
         },
         {
           "id": "observations",
@@ -193,6 +193,8 @@
           "state_words": "lié",
           "reason_words": "Lié à Speech Brain dans Symphonia.",
           "fallback_words": "",
+          "decision_words": "a briefé en silence",
+          "hop_ms": 1840,
           "editor_url": "http://127.0.0.1:4806/agents/speech_brain"
         }
       }
@@ -249,22 +251,16 @@
           "family": "task_report"
         },
         {
+          "id": "queries",
+          "direction": "in",
+          "channel": "event",
+          "family": "speech_query"
+        },
+        {
           "id": "ui_requests",
           "direction": "out",
           "channel": "event",
           "family": "ui_request"
-        },
-        {
-          "id": "publications",
-          "direction": "in",
-          "channel": "event",
-          "family": "speech_publication"
-        },
-        {
-          "id": "context",
-          "direction": "out",
-          "channel": "event",
-          "family": "quiet_context"
         }
       ],
       "details": {
@@ -297,6 +293,7 @@
           "state_words": "lié",
           "reason_words": "Lié à Alfred dans Symphonia.",
           "fallback_words": "",
+          "flow_words": "Rend compte à Speech.",
           "editor_url": "http://127.0.0.1:4806/agents/alfred_2"
         }
       }
@@ -474,48 +471,6 @@
       "binding": "fixed:assistant_containment.duplex"
     },
     {
-      "id": "core.speech->voice.speech_in",
-      "source": {
-        "node": "core",
-        "port": "speech"
-      },
-      "target": {
-        "node": "voice",
-        "port": "speech_in"
-      },
-      "channel": "speech",
-      "purpose": "Parole demandée par Core (rappels, résultats de travail)",
-      "enabled": true,
-      "mutability": "required_locked",
-      "locked_reason": "La parole de Core passe toujours par la surface vocale.",
-      "impact_when_disabled": "",
-      "applies": "live",
-      "pending": null,
-      "governed_by": null,
-      "binding": "fixed:brain.speech.requested"
-    },
-    {
-      "id": "core.context->voice.context",
-      "source": {
-        "node": "core",
-        "port": "context"
-      },
-      "target": {
-        "node": "voice",
-        "port": "context"
-      },
-      "channel": "event",
-      "purpose": "Contexte discret de Speech (à savoir, jamais dit)",
-      "enabled": true,
-      "mutability": "required_locked",
-      "locked_reason": "Le contexte discret de Speech passe toujours par l'ordonnanceur de la voix.",
-      "impact_when_disabled": "",
-      "applies": "live",
-      "pending": null,
-      "governed_by": null,
-      "binding": "fixed:brain.context.requested"
-    },
-    {
       "id": "core.events->tool_brain.wake",
       "source": {
         "node": "core",
@@ -572,7 +527,7 @@
         "port": "reports"
       },
       "channel": "event",
-      "purpose": "Comptes rendus de tâche du PA vers Speech (assistant.task.reported.v1)",
+      "purpose": "Comptes rendus du PA vers Speech (assistant.task.reported.v1 : fin de tour, avancement, tour direct)",
       "enabled": true,
       "mutability": "governed",
       "locked_reason": "",
@@ -584,24 +539,25 @@
         "node": "luna",
         "field": "role_enabled"
       },
-      "binding": "symphonia:maestro_speech"
+      "binding": "symphonia:maestro_speech",
+      "label": "comptes rendus"
     },
     {
-      "id": "luna.publications->core.publications",
+      "id": "luna.queries->core.queries",
       "source": {
         "node": "luna",
-        "port": "publications"
+        "port": "queries"
       },
       "target": {
         "node": "core",
-        "port": "publications"
+        "port": "queries"
       },
       "channel": "event",
-      "purpose": "Publications de Speech (silent_context, speak) par le long-poll de Core",
+      "purpose": "Speech interroge le PA (speech.ask_task) ; la réponse revient par la même liaison",
       "enabled": true,
       "mutability": "governed",
       "locked_reason": "",
-      "impact_when_disabled": "Speech ne tourne pas : aucune publication ; les annonces du PA restent dites telles quelles.",
+      "impact_when_disabled": "Speech ne tourne pas : aucune interrogation du PA.",
       "applies": null,
       "pending": null,
       "governed_by": {
@@ -609,7 +565,34 @@
         "node": "luna",
         "field": "role_enabled"
       },
-      "binding": "symphonia:maestro_speech"
+      "binding": "symphonia:maestro_speech",
+      "label": "interrogation · réponse"
+    },
+    {
+      "id": "luna.speech->voice.speech_in",
+      "source": {
+        "node": "luna",
+        "port": "speech"
+      },
+      "target": {
+        "node": "voice",
+        "port": "speech_in"
+      },
+      "channel": "speech",
+      "purpose": "Speech parle (speak) et briefe la voix (contexte discret, jamais dit), par Core qui relaie",
+      "enabled": true,
+      "mutability": "governed",
+      "locked_reason": "",
+      "impact_when_disabled": "Speech ne tourne pas : les annonces du PA restent dites telles quelles (repli).",
+      "applies": null,
+      "pending": null,
+      "governed_by": {
+        "kind": "brain_config",
+        "node": "luna",
+        "field": "role_enabled"
+      },
+      "binding": "symphonia:maestro_speech",
+      "label": "briefing · parole"
     },
     {
       "id": "voice.observations->luna.observations",
@@ -634,7 +617,8 @@
         "node": "luna",
         "field": "role_enabled"
       },
-      "binding": "fixed:maestro.observations"
+      "binding": "fixed:maestro.observations",
+      "label": "observations"
     },
     {
       "id": "core.ui_requests->tool_brain.requests",
@@ -659,7 +643,8 @@
         "node": "tool_brain",
         "field": "role_enabled"
       },
-      "binding": "symphonia:maestro_ui"
+      "binding": "symphonia:maestro_ui",
+      "label": "affichage"
     }
   ],
   "maestro_brains": {

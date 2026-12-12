@@ -22,9 +22,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from copy import deepcopy
+from datetime import datetime
 from typing import Any
 
-from jarvis.domain.maestro_brains import MAESTRO_GRAPH_IDS, BrainActivity, BrainBinding, BrainsSnapshot
+from jarvis.domain.maestro_brains import MAESTRO_GRAPH_IDS, SPEECH_DEADLINE, BrainActivity, BrainBinding, BrainsSnapshot
 
 #: Nœud du graphe → rôle Symphonia (l'inverse du fil, jamais une seconde table).
 ROLE_OF_NODE: Mapping[str, str] = {node: role for role, node in MAESTRO_GRAPH_IDS.items()}
@@ -38,22 +39,38 @@ ROLE_LABELS: Mapping[str, str] = {"speech": "Speech Brain", "task": "Task Brain 
 
 #: Les liaisons portées par les rôles de Symphonia en mode assistant, **gouvernées** par l'activation du rôle (fenêtre
 #: du cerveau) : `enabled` = le rôle tourne (`bound`) selon la dernière lecture.
+#: Task → Speech : ses comptes rendus (`assistant.task.reported.v1` : fin de tour, avancement, tour direct) ; Speech →
+#: Task : ses interrogations (`ask_task`) et, dans le même fil, la réponse qui revient (tâche
+#: `maestro-speech-owns-voice`, Slice 06, L5).
 LINK_TASK_REPORTS = "core.reports->luna.reports"
-#: Speech → Core : ses publications (`speech_publication`) arrivent sur le long-poll de la Maestro Session, que Core tient.
-LINK_SPEECH_PUBLICATIONS = "luna.publications->core.publications"
+LINK_SPEECH_QUERIES = "luna.queries->core.queries"
+#: Speech → Voice : le briefing (contexte discret, jamais dit) ET la parole (`speak`). C'est UNE arête de Speech : le
+#: relais par Core (long-poll des publications, `brain.context.requested`, `brain.speech.requested`) est un détail
+#: d'implémentation, jamais dessiné comme une arête de Task.
+LINK_SPEECH_VOICE = "luna.speech->voice.speech_in"
 LINK_UI_REQUESTS = "core.ui_requests->tool_brain.requests"
 #: Pont Voice / Speech de la Slice 03 (`jarvis/domain/speech_bridge.py`) : Voice → Speech, ce que Voice a réellement dit
-#: et entendu (`POST …/observations`, envoyé seulement tant que Speech est lié : gouvernée comme les autres) ; Core →
-#: Voice, le contexte discret d'une publication `silent_context` (`brain.context.requested`, verrouillée : chemin du code).
+#: et entendu (`POST …/observations`, envoyé seulement tant que Speech est lié : gouvernée comme les autres).
 LINK_VOICE_OBSERVATIONS = "voice.observations->luna.observations"
-LINK_QUIET_CONTEXT = "core.context->voice.context"
-#: Parole de Core vers Voice (liaison du mode local, inchangée) : un `speak` de Speech la prend.
+#: Repli (L7) : la parole historique de Core vers Voice, les annonces du PA dites telles quelles. Elle n'est dessinée
+#: QUE quand Speech ne tourne pas ; Speech lié, elle disparaît (aucune arête Task → Voice).
 LINK_CORE_SPEECH = "core.speech->voice.speech_in"
-ASSISTANT_LINKS: Mapping[str, str] = {LINK_TASK_REPORTS: "speech", LINK_SPEECH_PUBLICATIONS: "speech",
-                                      LINK_VOICE_OBSERVATIONS: "speech", LINK_UI_REQUESTS: "ui"}
+ASSISTANT_LINKS: Mapping[str, str] = {LINK_TASK_REPORTS: "speech", LINK_SPEECH_QUERIES: "speech",
+                                      LINK_SPEECH_VOICE: "speech", LINK_VOICE_OBSERVATIONS: "speech",
+                                      LINK_UI_REQUESTS: "ui"}
+#: Mots courts de chaque arête (une étiquette, jamais une phrase) : ce que l'arête porte, dans le graphe.
+LINK_LABELS: Mapping[str, str] = {
+    LINK_TASK_REPORTS: "comptes rendus", LINK_SPEECH_QUERIES: "interrogation · réponse",
+    LINK_SPEECH_VOICE: "briefing · parole", LINK_VOICE_OBSERVATIONS: "observations",
+    LINK_UI_REQUESTS: "affichage", LINK_CORE_SPEECH: "repli · parole directe",
+}
 #: Liaisons qui n'existent qu'avec le pont de la Slice 03 : sans lui, Maestro REFUSE les publications de Speech
 #: (`docs/maestro-brains.md` § Compatibilité) et n'envoie aucune observation ; elles ne sont alors pas projetées.
-BRIDGE_LINKS = frozenset({LINK_SPEECH_PUBLICATIONS, LINK_VOICE_OBSERVATIONS, LINK_QUIET_CONTEXT})
+BRIDGE_LINKS = frozenset({LINK_SPEECH_VOICE, LINK_VOICE_OBSERVATIONS})
+
+
+#: Déclencheurs d'une activité qui passe par l'arête d'interrogation (la requête de Speech, `speech.ask_task`).
+QUERY_TRIGGERS = frozenset({"ask_task", "speech_query", "task_query"})
 
 
 def speech_bridge_built() -> bool:
@@ -151,6 +168,41 @@ def state_words(binding: BrainBinding) -> tuple[str, str]:
     return reason, FALLBACK_WORDS.get(binding.fallback, binding.fallback)
 
 
+#: Ce que le Task Brain fait de sa parole, selon que Speech tourne (L5 / L7) : jamais « parle » quand Speech est lié.
+TASK_FLOW_WORDS: Mapping[bool, str] = {True: "Rend compte à Speech.",
+                                       False: "Parle directement à la voix (repli : Speech ne tourne pas)."}
+#: Dernière décision de Speech (`outcome` / `reason_code` du fil d'activité) en clair ; un code inconnu s'affiche tel quel.
+DECISION_WORDS: Mapping[str, str] = {
+    "published_speak": "a parlé", "published_silent_context": "a briefé en silence", "ignored": "n'a rien publié",
+    "speech_deadline": "délai tenu : parole de repli",
+}
+
+
+def _instant(value: Any) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def speech_activity_words(last: Any) -> dict[str, Any]:
+    """Dernière décision de Speech et durée de son dernier saut (T3 → T5 des marques, sinon la durée de l'étape) : lus de
+    la dernière activité du rôle, jamais inventés. Vide sans activité."""
+
+    if not isinstance(last, Mapping):
+        return {}
+    code = str(last.get("outcome") or last.get("reason_code") or last.get("error_code") or "")
+    marks = last.get("marks") if isinstance(last.get("marks"), Mapping) else {}
+    start, end = _instant(marks.get("T3")), _instant(marks.get("T5"))
+    hop = round((end - start).total_seconds() * 1000) if start and end and end >= start else last.get("duration_ms")
+    out: dict[str, Any] = {}
+    if code:
+        out["decision_words"] = DECISION_WORDS.get(code, code)
+    if isinstance(hop, int) and not isinstance(hop, bool) and hop >= 0:
+        out["hop_ms"] = hop
+    return out
+
+
 def binding_view(payload: Mapping[str, Any], binding: BrainBinding) -> dict[str, Any]:
     """Le rôle tel que le graphe et la fenêtre l'affichent : le fil (déjà validé), plus ses mots."""
 
@@ -217,11 +269,36 @@ def overlay_brains(snapshot: Mapping[str, Any], read: Mapping[str, Any] | None, 
             # Speech et l'UI Brain tournent dans Symphonia : leur état EST celui du rôle (le mode historique du Tool
             # Brain local reste dans `details` et dans la fenêtre du cerveau).
             node["state"], node["state_reason"] = remote, words
-    for conn in out.get("connections", []):
-        role = ASSISTANT_LINKS.get(conn.get("id"))
-        if role is None:
+    speech_on = running.get("speech", False) and out["maestro_brains"]["status"] == "ok"
+    for node in out.get("nodes", []):
+        view = (node.get("details") or {}).get("brain")
+        if not isinstance(view, dict):
             continue
-        conn["enabled"] = running.get(role, False)
+        if view.get("role") == "task":
+            view["flow_words"] = TASK_FLOW_WORDS[speech_on]
+        elif view.get("role") == "speech":
+            view.update(speech_activity_words(view.get("last_activity")))
+    present = {conn.get("id") for conn in out.get("connections", [])}
+    kept: list[dict[str, Any]] = []
+    for conn in out.get("connections", []):
+        link = conn.get("id")
+        if link in LINK_LABELS:
+            conn["label"] = LINK_LABELS[link]
+        if link == LINK_CORE_SPEECH:
+            # Task → Voice n'existe QUE comme repli : Speech lié et capable de joindre Voice (arête de Speech présente),
+            # elle disparaît ; sinon elle est le chemin d'aujourd'hui (L7), distincte (`fallback`), allumée seulement
+            # si l'état est lu (jamais supposé : rôles illisibles = coupée).
+            if speech_on and LINK_SPEECH_VOICE in present:
+                continue
+            conn["fallback"] = True
+            conn["enabled"] = out["maestro_brains"]["status"] == "ok"
+        elif (role := ASSISTANT_LINKS.get(link)) is not None:
+            if role == "speech" and not speech_on:
+                continue  # une arête existe ssi son chemin existe dans cet état : sans Speech, aucune arête de Speech
+            conn["enabled"] = running.get(role, False)
+        kept.append(conn)
+    if "connections" in out:
+        out["connections"] = kept
     return out
 
 
@@ -237,17 +314,25 @@ def activity_targets(activity: BrainActivity, present_connections: set[str] | fr
 
     node = MAESTRO_GRAPH_IDS[activity.role]
     links: list[str] = []
-    if activity.role == "speech" and activity.phase in ("woken", "started") and activity.trigger == "event":
-        links.append(LINK_TASK_REPORTS)
-    elif activity.role == "speech" and activity.phase in ("woken", "started") and activity.trigger == "voice_observation":
-        links.append(LINK_VOICE_OBSERVATIONS)
-    elif activity.role == "speech" and activity.phase == "completed" and activity.outcome == "published_silent_context":
-        links += [LINK_SPEECH_PUBLICATIONS, LINK_QUIET_CONTEXT]
-    elif activity.role == "speech" and activity.phase == "completed" and activity.outcome == "published_speak":
-        links += [LINK_SPEECH_PUBLICATIONS, LINK_CORE_SPEECH]
-    elif activity.role == "ui" and activity.phase in ("woken", "started"):
-        links.append(LINK_UI_REQUESTS)
     tone = {"failed": "bad", "noop": "quiet"}.get(activity.phase, "ok")
+    woken = activity.phase in ("woken", "started")
+    if activity.trigger in QUERY_TRIGGERS and activity.role in ("speech", "task") and activity.phase != "failed":
+        links.append(LINK_SPEECH_QUERIES)  # Speech interroge le PA (`ask_task`), ou le PA répond : même arête
+    elif activity.role == "task" and activity.phase == "completed" and activity.outcome.startswith("reported"):
+        links.append(LINK_TASK_REPORTS)  # le PA rend compte à Speech (fin de tour, tour direct, avancement)
+    elif activity.role == "speech" and woken and activity.trigger == "event":
+        links.append(LINK_TASK_REPORTS)
+    elif activity.role == "speech" and woken and activity.trigger == "voice_observation":
+        links.append(LINK_VOICE_OBSERVATIONS)
+    elif activity.role == "speech" and activity.phase == "completed" and activity.outcome in (
+            "published_silent_context", "published_speak"):
+        links.append(LINK_SPEECH_VOICE)
+    elif activity.role == "speech" and activity.phase == "noop" and activity.reason_code == SPEECH_DEADLINE:
+        # Délai du chemin chaud tenu : la parole de repli part quand même, par l'arête de Speech, d'un ton distinct.
+        links.append(LINK_SPEECH_VOICE)
+        tone = "warn"
+    elif activity.role == "ui" and woken:
+        links.append(LINK_UI_REQUESTS)
     return {"node": node, "connections": [link for link in links if link in present_connections], "tone": tone}
 
 
@@ -271,8 +356,8 @@ def agent_editor_url(origin: str | None, agent_key: str | None) -> str | None:
 
 __all__ = [
     "ASSISTANT_LINKS", "BRIDGE_LINKS", "CONFIGURABLE_ROLES", "DEGRADED_WORDS", "FALLBACK_WORDS", "FORM_LABELS",
-    "LINK_CORE_SPEECH", "LINK_QUIET_CONTEXT", "LINK_SPEECH_PUBLICATIONS", "LINK_TASK_REPORTS", "LINK_UI_REQUESTS",
-    "LINK_VOICE_OBSERVATIONS", "REFUSAL_WORDS", "ROLE_LABELS", "ROLE_OF_NODE", "ROLE_SETTING_INPUTS", "STATE_WORDS",
+    "LINK_CORE_SPEECH", "LINK_LABELS", "LINK_SPEECH_QUERIES", "LINK_SPEECH_VOICE", "LINK_TASK_REPORTS",
+    "LINK_UI_REQUESTS", "LINK_VOICE_OBSERVATIONS", "REFUSAL_WORDS", "ROLE_LABELS", "ROLE_OF_NODE", "ROLE_SETTING_INPUTS", "STATE_WORDS",
     "SWITCHABLE_ROLES", "UI_FORMS", "speech_bridge_built",
     "activity_targets", "agent_editor_url", "binding_view", "overlay_brains", "refusal_words", "settings_inputs",
     "state_words",

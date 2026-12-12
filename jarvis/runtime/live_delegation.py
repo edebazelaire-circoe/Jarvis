@@ -7,6 +7,15 @@ its brain backend — the Symphonia PA in assistant mode — and the answer come
 by the SpeechScheduler through `LiveFrontendSession.speak` (commentary append on the same delegation). When Core does
 not take the turn, GPT-Live is told so on that delegation (`UNAVAILABLE_NOTICE` / `UNCERTAIN_NOTICE`); nothing is
 simulated. Every step is traced in `voice.live.delegation` with its timing (`docs/symphonia-assistant-mode.md` § 5 bis).
+
+Speech pour tout (`maestro-speech-owns-voice`, Slice 05): the delegation never awaits a tool result -- it is
+fire-and-forget, and the provider keeps it open until a commentary append carries its `delegation_id`. When Speech
+owns the voice (Symphonia bound AND the turn answered `speech_owned`), the PA's answer is NOT spoken: Core's backend
+emits no `SPEECH` for the turn, so no commentary is ever scoped to this delegation (`note_result` / `pa_result` do not
+fire). What Live gets instead, all through the backend's notices (`symphonia_brain._begin_voice_wait`): a fixed,
+content-free acknowledgement (`session.thinking`), at most two reflex acknowledgements (`speech_reflex:*` commentary,
+session context, never a delegation result), then Speech's briefing (`speech_publication:*`, session context). The
+unbound path above is untouched.
 """
 from __future__ import annotations
 

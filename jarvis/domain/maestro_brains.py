@@ -19,7 +19,7 @@ du contrat, fait des deux côtés avec les fixtures `tests/fixtures/maestro_brai
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import re
 from typing import Any
 
@@ -44,13 +44,30 @@ READINESS_REASONS = frozenset({"events_module_missing", "speech_module_missing",
 DEGRADED_REASONS = HOLDER_REASONS | READINESS_REASONS
 #: Clés des réglages propres à un rôle (contrat § 3.3) : Speech (Slice 02), UI (Slice 05). Symphonia les valide ;
 #: Maestro les lit telles quelles (aucun second schéma ici), ce tableau ne fait que les nommer.
-ROLE_SETTING_KEYS = {"speech": frozenset({"rebrief_max_items"}),
+ROLE_SETTING_KEYS = {"speech": frozenset({"rebrief_max_items", "hot_path_max_tool_calls", "task_query_max_per_wake",
+                                          "briefing_deadline_ms"}),
                      "ui": frozenset({"max_mutations_per_run", "preferred_forms"})}
 SOURCES = frozenset({"assignment", "default", "none", "client"})
 SUBSCRIPTION_STATUSES = frozenset({"active", "suspended", "pending"})
 ACTIVITY_PHASES = ("woken", "started", "noop", "completed", "failed")
 PUBLICATION_MODES = frozenset({"silent_context", "speak"})
 FRESHNESS = frozenset({"verified", "reported", "stale"})
+#: « Speech pour tout » (tâche `maestro-speech-owns-voice`, Slice 01, contrat § 13) : marqueur de repli de la
+#: publication, marques de latence d'une activité, valeurs par défaut et bornes des réglages de Speech.
+FALLBACK_MARKERS = frozenset({"speech_deadline"})
+FALLBACK_ID_PREFIX = "fallback:"
+LATENCY_MARKS = ("T0", "T1", "T_ack", "T2", "T3", "T3p", "T4", "T5", "T6", "T7")
+PATH_MARKS = ("T0", "T1", "T2", "T3", "T4", "T5", "T6", "T7")
+#: Qui estampille quoi. Les marques de Maestro (T0, T1, T_ack, T2, T6, T7) ne voyagent jamais dans une activité de
+#: Symphonia : Maestro les garde dans sa propre trace.
+MARK_OWNERS = {"T0": "voice", "T1": "voice", "T_ack": "voice", "T2": "core", "T3": "task", "T3p": "task",
+               "T4": "event_module", "T5": "speech", "T6": "core", "T7": "voice"}
+ACTIVITY_MARKS = {"task": frozenset({"T3", "T3p"}), "speech": frozenset({"T3", "T4", "T5"}), "ui": frozenset()}
+SPEECH_SETTING_DEFAULTS = {"rebrief_max_items": 12, "hot_path_max_tool_calls": 3, "task_query_max_per_wake": 2,
+                           "briefing_deadline_ms": 12_000}
+SPEECH_SETTING_RANGES = {"rebrief_max_items": (0, 12), "hot_path_max_tool_calls": (1, 6),
+                         "task_query_max_per_wake": (0, 4), "briefing_deadline_ms": (2_000, 30_000)}
+SPEECH_DEADLINE = "speech_deadline"
 MAX_OBSERVATION_TEXT_CHARS = 4000
 
 _CODE = re.compile(r"[a-z][a-z0-9_.:-]{0,79}")
@@ -126,6 +143,24 @@ class BrainSubscription:
                    _flag(data["managed"], "managed"), sid, _text(data.get("note", ""), "note", 0, 300))
 
 
+def validate_marks(marks: object, role: str | None = None) -> dict[str, str]:
+    """Marques de latence d'une activité : connues, instants UTC, celles du rôle seulement, chemin principal sans
+    retour en arrière (comme Symphonia, § 13.4). Identifiants et instants : jamais de contenu."""
+    if not isinstance(marks, Mapping):
+        raise WireError("brain activity marks must be an object {mark: instant}")
+    allowed = ACTIVITY_MARKS[role] if role is not None else frozenset(LATENCY_MARKS)
+    stamped: dict[str, Any] = {}
+    for key, instant in marks.items():
+        _one_of(key, LATENCY_MARKS, "brain activity mark")
+        if key not in allowed:
+            raise WireError(f"mark {key} is not stamped by a {role} activity")
+        stamped[key] = parse_instant(instant, f"mark {key}")
+    path = [stamped[mark] for mark in PATH_MARKS if mark in stamped]
+    if any(later < earlier for earlier, later in zip(path, path[1:])):
+        raise WireError("main-path marks must not run backwards")
+    return {mark: marks[mark] for mark in LATENCY_MARKS if mark in marks}
+
+
 @dataclass(frozen=True, slots=True)
 class BrainActivity:
     """Une étape du travail d'un cerveau (`maestro_brain.<phase>`) : identifiants et codes seulement."""
@@ -141,6 +176,7 @@ class BrainActivity:
     outcome: str = ""
     error_code: str = ""
     duration_ms: int | None = None
+    marks: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def event(self) -> str:
@@ -149,7 +185,8 @@ class BrainActivity:
     @classmethod
     def from_payload(cls, payload: object) -> BrainActivity:
         data = _closed(payload, "brain activity", {"activity_id", "event", "role", "phase", "at"},
-                       {"agent_key", "run_id", "trigger", "reason_code", "outcome", "error_code", "duration_ms"})
+                       {"agent_key", "run_id", "trigger", "reason_code", "outcome", "error_code", "duration_ms",
+                        "marks"})
         phase = _one_of(data["phase"], ACTIVITY_PHASES, "brain activity phase")
         if data["event"] != f"maestro_brain.{phase}":
             raise WireError("brain activity event does not match its phase")
@@ -164,9 +201,10 @@ class BrainActivity:
         duration = data.get("duration_ms")
         if duration is not None and (isinstance(duration, bool) or not isinstance(duration, int) or duration < 0):
             raise WireError("brain activity duration_ms must be a non-negative integer")
+        marks = validate_marks(data["marks"], role) if "marks" in data else {}
         return cls(_text(data["activity_id"], "activity_id", 1, 128), role, phase, data["at"],
                    _text(data.get("agent_key", ""), "agent_key", 0, 200), _text(data.get("run_id", ""), "run_id", 0, 160),
-                   codes["trigger"], codes["reason_code"], codes["outcome"], codes["error_code"], duration)
+                   codes["trigger"], codes["reason_code"], codes["outcome"], codes["error_code"], duration, marks)
 
 
 _BINDING_FIELDS = {"role", "role_key", "maestro_brain_id", "agent_key", "agent_identity", "display_name", "enabled",
@@ -275,6 +313,7 @@ class SourceRef:
     observed_at: str | None = None
 
 
+_PUBLICATION_OPTIONAL = {"fallback"}
 _PUBLICATION_FIELDS = {"mode", "candidate_id", "subject", "facts", "source_refs", "currentness", "importance",
                        "urgency", "confidence", "open_loop", "already_known_by_user", "expires_at", "supersedes",
                        "verbatim"}
@@ -301,10 +340,11 @@ class SpeechPublication:
     supersedes: tuple[str, ...]
     verbatim: bool
     text: str | None
+    fallback: str | None = None
 
     @classmethod
     def from_payload(cls, payload: object, *, content: str) -> SpeechPublication:
-        data = _closed(payload, "publication", _PUBLICATION_FIELDS)
+        data = _closed(payload, "publication", _PUBLICATION_FIELDS, _PUBLICATION_OPTIONAL)
         mode = _one_of(data["mode"], PUBLICATION_MODES, "publication mode")  # `ignore` ne passe jamais le fil
         if not _CANDIDATE_ID.fullmatch(str(data["candidate_id"])):
             raise WireError("publication candidate_id is malformed")
@@ -337,12 +377,20 @@ class SpeechPublication:
         verbatim = _flag(data["verbatim"], "verbatim")
         if verbatim and mode != "speak":
             raise WireError("verbatim is only valid with speak")
+        fallback = data.get("fallback")
+        freshness = _one_of(currentness["freshness"], FRESHNESS, "currentness freshness")
+        if fallback is not None:
+            _one_of(fallback, FALLBACK_MARKERS, "publication fallback")
+            if mode != "speak" or verbatim or freshness != "reported":
+                raise WireError("a deadline fallback is a speak briefing, never verbatim, freshness reported")
+            if not str(data["candidate_id"]).startswith(FALLBACK_ID_PREFIX):
+                raise WireError(f"a fallback candidate_id starts with {FALLBACK_ID_PREFIX!r}")
         return cls(mode, data["candidate_id"], _text(data["subject"], "subject", 1, 200),
                    tuple(_text(fact, "fact", 1, 500) for fact in facts), tuple(sources), currentness["as_of"],
-                   _one_of(currentness["freshness"], FRESHNESS, "currentness freshness"),
+                   freshness,
                    _unit(data["importance"], "importance"), _unit(data["urgency"], "urgency"),
                    _unit(data["confidence"], "confidence"), _flag(data["open_loop"], "open_loop"), known, expires,
-                   tuple(supersedes), verbatim, content if verbatim else None)
+                   tuple(supersedes), verbatim, content if verbatim else None, fallback)
 
 
 @dataclass(frozen=True, slots=True)
@@ -376,6 +424,278 @@ class SpeechAnnouncement:
 def is_speech_announcement(payload: object) -> bool:
     """Vrai pour une annonce qui porte une publication de Speech (à lire avec `SpeechAnnouncement`)."""
     return isinstance(payload, Mapping) and payload.get("kind") == SPEECH_ANNOUNCEMENT_KIND
+
+
+# ---------------------------------------------------------------------- « Speech pour tout » (contrat § 13)
+
+_QUERY_ID = re.compile(r"sq_[0-9a-f]{32}")
+TASK_STATUSES = frozenset({"completed", "needs_user", "failed", "progress"})
+TASK_TRIGGERS = frozenset({"delegated_mission_wake", "direct_turn"})  # `speech_query` n'émet JAMAIS de compte rendu
+QUERY_TURN_TRIGGER = "speech_query"
+VOICE_DELIVERIES = frozenset({"speech_brain", "legacy_announcement", "none"})
+FORBIDDEN_REPORT_FIELDS = frozenset({"speak", "text", "verbatim", "say", "publication", "script", "utterance"})
+ANSWER_CODES = {"pending": frozenset({"task_query_pending"}),
+                "refused": frozenset({"task_query_depth", "task_query_budget", "task_query_not_found"})}
+GRAPH_EDGE_KINDS = {"delegation": ("voice", "task"), "observations": ("voice", "speech"), "reports": ("task", "speech"),
+                    "queries": ("speech", "task"), "briefing": ("speech", "voice"), "ui_requests": ("task", "ui"),
+                    "legacy_speech": ("task", "voice")}
+SPEECH_BOUND_EDGES = frozenset({"observations", "reports", "queries", "briefing"})
+SPEECH_UNBOUND_EDGES = frozenset({"legacy_speech"})
+
+
+def _count(value: object, name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise WireError(f"{name} must be a non-negative integer")
+    return value
+
+
+@dataclass(frozen=True, slots=True)
+class TaskReport:
+    """`assistant.task.reported.v1` : l'état que Task rend à Speech (jamais une parole). Lu ici pour valider le contrat ;
+    Maestro ne consomme pas ces comptes rendus (Speech seul les lit)."""
+
+    status: str
+    trigger: str
+    voice_delivery: str
+    turn_id: str
+    root_id: str
+    request_turn_id: str
+    request_label: str
+    progress_seq: int
+    result_chars: int
+
+    @classmethod
+    def from_payload(cls, payload: object) -> TaskReport:
+        if isinstance(payload, Mapping):
+            for name in sorted(FORBIDDEN_REPORT_FIELDS & set(payload)):
+                raise WireError(f"{name}: no field of a task report obliges anyone to say something")
+        data = _closed(payload, "task report",
+                       {"schema", "audience", "status", "trigger", "voice_delivery", "turn_id", "agent_run_id",
+                        "conversation_id", "agent_key", "summary", "missions", "source_refs"},
+                       {"root_id", "maestro_session_id", "result_excerpt", "result_chars", "error_code", "error_class",
+                        "request", "progress_seq"})
+        if data["schema"] != 1:
+            raise WireError("task report schema must be 1")
+        if data["trigger"] == QUERY_TURN_TRIGGER:
+            raise WireError("trigger: a speech query turn never emits a task report")
+        status = _one_of(data["status"], TASK_STATUSES, "task report status")
+        trigger = _one_of(data["trigger"], TASK_TRIGGERS, "task report trigger")
+        delivery = _one_of(data["voice_delivery"], VOICE_DELIVERIES, "task report voice_delivery")
+        audience = _closed(data["audience"], "audience", {"user_id", "organization_id"})
+        _text(audience["user_id"], "audience user_id", 1, 256)
+        _text(audience["organization_id"], "audience organization_id", 0, 256)
+        for name, high in (("turn_id", 128), ("agent_run_id", 160), ("conversation_id", 128), ("agent_key", 200)):
+            _text(data[name], name, 1, high)
+        summary = _closed(data["summary"], "summary", {"missions_total", "missions_completed", "missions_failed",
+                                                      "missions_cancelled", "missions_live", "approvals_pending",
+                                                      "questions_open"})
+        counts = {name: _count(value, f"summary {name}") for name, value in summary.items()}
+        missions = data["missions"]
+        if not isinstance(missions, list) or len(missions) > 20 or counts["missions_total"] < len(missions):
+            raise WireError("missions are bounded and missions_total states the real count")
+        derived = dict.fromkeys(("missions_completed", "missions_failed", "missions_cancelled", "missions_live"), 0)
+        for item in missions:
+            entry = _closed(item, "mission", {"mission_id", "state"}, {"error_code"})
+            key = {"completed": "missions_completed", "failed": "missions_failed", "interrupted": "missions_failed",
+                   "cancelled": "missions_cancelled"}.get(_text(entry["state"], "mission state", 1, 64), "missions_live")
+            _text(entry["mission_id"], "mission_id", 1, 128)
+            derived[key] += 1
+        if any(counts[name] != value for name, value in derived.items()):
+            raise WireError("summary does not match the missions")
+        refs = data["source_refs"]
+        if not isinstance(refs, list) or len(refs) > 16:
+            raise WireError("source_refs must be a list of at most 16")
+        for ref in refs:
+            entry = _closed(ref, "source ref", {"kind", "ref"}, {"observed_at"})
+            _text(entry["ref"], "source ref", 1, 256)
+        failed = status == "failed"
+        if failed != ("error_code" in data) or failed != ("error_class" in data):
+            raise WireError("error_code and error_class <-> failed")
+        waiting = counts["approvals_pending"] + counts["questions_open"] > 0
+        if (status == "needs_user") != waiting and status in ("needs_user", "completed", "progress"):
+            raise WireError("needs_user names what waits on the person, and only it")
+        if failed and delivery == "legacy_announcement":
+            raise WireError("a failed turn is never voiced as prose")
+        excerpt = data.get("result_excerpt", "")
+        chars = data.get("result_chars", 0)
+        _text(excerpt, "result_excerpt", 0, 1500)
+        if ("result_chars" in data) != ("result_excerpt" in data) or _count(chars, "result_chars") < len(excerpt):
+            raise WireError("result_excerpt is bounded and result_chars states the real size")
+        seq = data.get("progress_seq", 0)
+        if (status == "progress") != bool(seq) or not (isinstance(seq, int) and not isinstance(seq, bool)
+                                                       and 0 <= seq <= 999):
+            raise WireError("progress_seq 1..999 <-> progress")
+        if status == "progress" and (excerpt or delivery == "legacy_announcement"):
+            raise WireError("a progress report is never a result, never voiced as prose")
+        if trigger == "delegated_mission_wake" and not data.get("root_id"):
+            raise WireError("a delegated mission wake names its root")
+        request = data.get("request")
+        request_turn, label = "", ""
+        if request is not None:
+            entry = _closed(request, "request", {"turn_id", "label"})
+            request_turn, label = _text(entry["turn_id"], "request turn_id", 1, 128), _text(entry["label"], "request label", 1, 200)
+        return cls(status, trigger, delivery, data["turn_id"], data.get("root_id", ""), request_turn, label, seq, chars)
+
+
+@dataclass(frozen=True, slots=True)
+class SpeechQuery:
+    """Speech -> Task : `{query_id, question, ref?, deadline_ms}` (contrat § 13.3)."""
+
+    query_id: str
+    question: str
+    deadline_ms: int
+    ref_kind: str = ""
+    ref: str = ""
+
+    @classmethod
+    def from_payload(cls, payload: object) -> SpeechQuery:
+        data = _closed(payload, "query", {"query_id", "question", "deadline_ms"}, {"ref"})
+        query_id = _query_id(data["query_id"])
+        deadline = data["deadline_ms"]
+        if isinstance(deadline, bool) or not isinstance(deadline, int) or not 500 <= deadline <= 30_000:
+            raise WireError("deadline_ms must be an integer 500..30000")
+        kind, ref = "", ""
+        if "ref" in data:
+            entry = _closed(data["ref"], "query ref", {"kind", "ref"}, {"observed_at"})
+            if not (isinstance(entry["kind"], str) and re.fullmatch(r"[a-z][a-z0-9_.-]{0,63}", entry["kind"])):
+                raise WireError("query ref kind must be a code")
+            if entry.get("observed_at") is not None:
+                parse_instant(entry["observed_at"], "query ref observed_at")
+            kind, ref = entry["kind"], _text(entry["ref"], "query ref", 1, 256)
+        return cls(query_id, _text(data["question"], "question", 1, 500), deadline, kind, ref)
+
+
+def _query_id(value: object) -> str:
+    if not isinstance(value, str) or not _QUERY_ID.fullmatch(value):
+        raise WireError("query_id must be sq_ + 32 hex")
+    return value
+
+
+def _bounded_answer(answer: object, chars: object) -> None:
+    _text(answer, "answer", 1, 1500)
+    if isinstance(chars, bool) or not isinstance(chars, int) or chars < len(str(answer)):
+        raise WireError("answer_chars states the real size of the answer")
+
+
+@dataclass(frozen=True, slots=True)
+class SpeechQueryAnswer:
+    """La réponse synchrone de Task : `answered`, `pending` (`task_query_pending`) ou `refused` (profondeur, budget,
+    introuvable)."""
+
+    query_id: str
+    status: str
+    answer: str = ""
+    code: str = ""
+
+    @classmethod
+    def from_payload(cls, payload: object) -> SpeechQueryAnswer:
+        data = _closed(payload, "query answer", {"query_id", "status"}, {"answer", "answer_chars", "code"})
+        query_id = _query_id(data["query_id"])
+        status = _one_of(data["status"], ("answered", "pending", "refused"), "query answer status")
+        if status == "answered":
+            if "code" in data or not {"answer", "answer_chars"} <= set(data):
+                raise WireError("an answered query carries answer and answer_chars, and no code")
+            _bounded_answer(data["answer"], data["answer_chars"])
+            return cls(query_id, status, data["answer"])
+        if "answer" in data or "answer_chars" in data:
+            raise WireError(f"answer: a {status} query has no answer")
+        return cls(query_id, status, "", _one_of(data.get("code"), ANSWER_CODES[status], f"{status} query code"))
+
+
+@dataclass(frozen=True, slots=True)
+class TaskAnswered:
+    """`assistant.task.answered.v1` : la réponse TARDIVE de Task à Speech (état pour Speech, jamais parole pour Voice)."""
+
+    query_id: str
+    status: str
+    query_turn_id: str
+    agent_run_id: str
+    answer: str = ""
+    error_code: str = ""
+
+    @classmethod
+    def from_payload(cls, payload: object) -> TaskAnswered:
+        data = _closed(payload, "task answered", {"schema", "audience", "query_id", "status", "query_turn_id",
+                                                  "agent_run_id"},
+                       {"answer", "answer_chars", "error_code", "error_class"})
+        if data["schema"] != 1:
+            raise WireError("task answered schema must be 1")
+        audience = _closed(data["audience"], "audience", {"user_id", "organization_id"})
+        _text(audience["user_id"], "audience user_id", 1, 256)
+        _text(audience["organization_id"], "audience organization_id", 0, 256)
+        status = _one_of(data["status"], ("answered", "failed"), "task answered status")
+        carried = {"answer", "answer_chars"} if status == "answered" else {"error_code", "error_class"}
+        if set(data) & {"answer", "answer_chars", "error_code", "error_class"} != carried:
+            raise WireError(f"a {status} answer carries exactly {sorted(carried)}")
+        if status == "answered":
+            _bounded_answer(data["answer"], data["answer_chars"])
+        else:
+            for name in ("error_code", "error_class"):
+                if not (isinstance(data[name], str) and _CODE.fullmatch(data[name])):
+                    raise WireError(f"{name} must be a code")
+        return cls(_query_id(data["query_id"]), status, _text(data["query_turn_id"], "query_turn_id", 1, 128),
+                   _text(data["agent_run_id"], "agent_run_id", 1, 160), data.get("answer", ""),
+                   data.get("error_code", ""))
+
+
+def emits_task_report(trigger: str) -> bool:
+    """« Un tour d'interrogation n'émet jamais `assistant.task.reported.v1` » (contrat § 13.3)."""
+    if trigger == QUERY_TURN_TRIGGER:
+        return False
+    _one_of(trigger, TASK_TRIGGERS, "turn trigger")
+    return True
+
+
+def parse_speech_settings(settings: object) -> dict[str, int]:
+    """Réglages de Speech (contrat § 3.3) : clés fermées, entiers bornés ; les défauts complètent."""
+    data = {} if settings is None else settings
+    if not isinstance(data, Mapping):
+        raise WireError("settings must be an object")
+    unknown = set(data) - set(SPEECH_SETTING_DEFAULTS)
+    if unknown:
+        raise WireError(f"undeclared Speech settings {sorted(map(str, unknown))}")
+    out = dict(SPEECH_SETTING_DEFAULTS)
+    for key, value in data.items():
+        low, high = SPEECH_SETTING_RANGES[key]
+        if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+            raise WireError(f"{key} must be an integer {low}..{high}")
+        out[key] = value
+    return out
+
+
+def validate_graph_state(payload: object) -> dict[str, Any]:
+    """Un état du graphe : les quatre nœuds, les arêtes de l'état. Speech lié : AUCUNE arête Task -> Voice ; non lié :
+    l'arête Task -> Voice existe, seule marquée `fallback` (repli L7), jamais comme lien normal."""
+    data = _closed(payload, "graph state", {"speech_state", "nodes", "edges"})
+    speech_state = _one_of(data["speech_state"], BRAIN_STATES, "graph speech_state")
+    if not isinstance(data["nodes"], list) or not isinstance(data["edges"], list):
+        raise WireError("graph nodes and edges are lists")
+    nodes = [_closed(item, "node", {"role", "state"}) for item in data["nodes"]]
+    if tuple(item["role"] for item in nodes) != BRAIN_ROLES:
+        raise WireError(f"nodes must list {list(BRAIN_ROLES)} once each, in order")
+    for item in nodes:
+        _one_of(item["state"], BRAIN_STATES, "node state")
+    if nodes[1]["state"] != speech_state:
+        raise WireError("speech_state does not match the Speech node")
+    kinds: list[str] = []
+    for item in data["edges"]:
+        edge = _closed(item, "edge", {"kind", "from", "to", "fallback"})
+        if edge["kind"] not in GRAPH_EDGE_KINDS:
+            raise WireError(f"edge kind must be one of {sorted(GRAPH_EDGE_KINDS)}")
+        if (edge["from"], edge["to"]) != GRAPH_EDGE_KINDS[edge["kind"]]:
+            raise WireError(f"{edge['kind']} runs {' -> '.join(GRAPH_EDGE_KINDS[edge['kind']])}")
+        if _flag(edge["fallback"], "edge fallback") != (edge["kind"] in SPEECH_UNBOUND_EDGES):
+            raise WireError("fallback is true on the fallback edge, and only on it")
+        kinds.append(edge["kind"])
+    present = set(kinds)
+    if len(present) != len(kinds):
+        raise WireError("an edge kind appears once")
+    if speech_state == "bound":
+        if present & SPEECH_UNBOUND_EDGES or not SPEECH_BOUND_EDGES <= present:
+            raise WireError("a bound Speech has its four edges and NO Task -> Voice edge")
+    elif present & SPEECH_BOUND_EDGES or not SPEECH_UNBOUND_EDGES <= present:
+        raise WireError("a Speech that is not bound has no Speech edge and shows the Task -> Voice fallback edge")
+    return dict(data)
 
 
 # ---------------------------------------------------------------------- observation de la voix
@@ -448,7 +768,11 @@ def observations_request(observations: tuple[VoiceObservation, ...]) -> dict[str
 
 
 __all__ = [
-    "BRAINS_PATH", "BRAIN_ROLES", "DEGRADED_REASONS", "MAESTRO_GRAPH_IDS", "READINESS_REASONS", "ROLE_SETTING_KEYS", "SPEECH_ANNOUNCEMENT_KIND", "BrainActivity", "BrainBinding",
+    "ACTIVITY_MARKS", "BRAINS_PATH", "BRAIN_ROLES", "DEGRADED_REASONS", "FALLBACK_ID_PREFIX", "FALLBACK_MARKERS",
+    "GRAPH_EDGE_KINDS", "LATENCY_MARKS", "MAESTRO_GRAPH_IDS", "MARK_OWNERS", "READINESS_REASONS", "ROLE_SETTING_KEYS",
+    "SPEECH_ANNOUNCEMENT_KIND", "SPEECH_DEADLINE", "SPEECH_SETTING_DEFAULTS", "BrainActivity", "BrainBinding",
     "BrainSubscription", "BrainsSnapshot", "EligibleAgent", "SourceRef", "SpeechAnnouncement", "SpeechPublication",
-    "VoiceObservation", "is_speech_announcement", "observations_request",
+    "SpeechQuery", "SpeechQueryAnswer", "TaskAnswered", "TaskReport", "VoiceObservation", "emits_task_report",
+    "is_speech_announcement", "observations_request", "parse_speech_settings", "validate_graph_state",
+    "validate_marks",
 ]

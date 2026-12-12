@@ -142,7 +142,7 @@ revised): Duplex is **the default composition** of assistant mode, no longer clo
 contained_voice_settings` builds the selection itself (`gpt-live-1.1`, `brain_orchestration=true`, client
 delegation, no Back Brain delegation) whatever is stored; `continuous_brain` stays selectable as the rollback
 (`assistant_voice_composition`); Simple, Front Brain and the speculative path stay closed. The session gets the
-Maestro rules (`maestro.live.assistant.v1.1`, `domain/live_prompt.py`) and every delegation becomes one brain turn for
+Maestro rules (`maestro.live.assistant.v2`, `domain/live_prompt.py`) and every delegation becomes one brain turn for
 the Symphonia PA; reflex exchanges are traced locally (`runtime/live_exchange_trace.py`). Contract:
 [symphonia-assistant-mode.md](../symphonia-assistant-mode.md) §§ 3 and 5 bis.
 
