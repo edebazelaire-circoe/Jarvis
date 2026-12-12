@@ -67,12 +67,15 @@ from jarvis.core.speech_observations import SpeechObservationFeed
 from jarvis.domain.maestro_brains import BRAINS_PATH, BrainsSnapshot, SpeechAnnouncement, observations_request
 from jarvis.domain.speech_bridge import (
     NEUTRAL_ACK_TEXT, NOTICE_CHANNEL_KEY, NOTICE_CHANNEL_QUIET, OPENING_BY_VOICE_TURN_TEXT, OPENING_TEXT, REFLEX_TEXTS,
-    BridgeItem, PublicationInbox, opening_work_id, quiet_context_texts, reflex_slot, reflex_work_id,
+    BridgeItem, PublicationInbox, event_interrupt_work_id, opening_work_id, question_opened_work_id,
+    question_slot_key, quiet_context_texts, reflex_slot, reflex_work_id,
 )
 from jarvis.domain.brain_notice import MAX_NOTICE_TTL_S, MIN_NOTICE_TTL_S
 from jarvis.runtime.tool_brain_ownership import UiBrainView, write_ui_brain
 from jarvis.domain.symphonia_assistant import (
+    ANNOUNCEMENT_KIND_ATTENTION_SETTLED,
     ANNOUNCEMENT_KIND_MISSION_REPORT,
+    ANNOUNCEMENT_KIND_QUESTION_OPENED,
     CLIENT_NAME,
     CREDENTIAL_CHECK_S,
     DEFAULT_LEASE_S,
@@ -225,6 +228,15 @@ def _client_version() -> str:
     return version[:32]
 
 
+def _settled_question_id(item: Announcement) -> str | None:
+    """L'identifiant de la question du grill que cette annonce dit réglée à l'écran (`attention_settled`,
+    `source.kind` `question`, § 7 ter), sinon `None` (une approbation, ou toute autre annonce)."""
+
+    if item.kind != ANNOUNCEMENT_KIND_ATTENTION_SETTLED or item.source is None or item.source.kind != "question":
+        return None
+    return item.source.id
+
+
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -373,6 +385,9 @@ class SymphoniaConnection:
         self._action_tasks: set[asyncio.Task[None]] = set()
         #: Annonces du PA remises par le long-poll (§ 6.5), pas encore confiées à Core (`pending_announcements`).
         self._announcements: deque[Announcement] = deque()
+        #: Annonces `interrupt: true` (Slice 13 agent-delegation-module-v1) : la personne a réglé à l'écran ce dont
+        #: Maestro parle peut-être. Jamais retenues par un tour en vol (`next_notices` les rend aussitôt).
+        self._interrupts: deque[Announcement] = deque()
         #: `announcement_id` déjà reçus (borné) : une annonce n'est jamais dite deux fois, même remise deux fois.
         self._seen_announcements: OrderedDict[str, None] = OrderedDict()
         #: Pont Voice / Speech (Slice 03) : les publications de Speech reçues, pas encore remises à Voice.
@@ -1023,6 +1038,8 @@ class SymphoniaConnection:
         if poll.rejected_announcements:
             self._emit("announcement.rejected", "annonce du PA hors forme : écartée, rien n'est dit", level="warning",
                        data={"count": poll.rejected_announcements})
+        #: Questions du grill réglées à l'écran dans CE poll : une `question_opened` servie après sa réponse ne se pose pas.
+        settled_here: set[str] = set()
         for item in poll.announcements:
             data = {"announcement_id": item.announcement_id, "kind": item.kind, "turn_id": item.turn_id,
                     "chars": len(item.content)}
@@ -1032,7 +1049,27 @@ class SymphoniaConnection:
             self._seen_announcements[item.announcement_id] = None
             while len(self._seen_announcements) > self.SEEN_ANNOUNCEMENTS_MAX:
                 self._seen_announcements.popitem(last=False)
-            if item.kind != ANNOUNCEMENT_KIND_MISSION_REPORT:
+            question_id = _settled_question_id(item)
+            if question_id is not None:
+                settled_here.add(question_id)
+                self._withdraw_question(question_id, settled_by=item.announcement_id)
+            elif (item.kind == ANNOUNCEMENT_KIND_QUESTION_OPENED and item.source is not None
+                  and item.source.id in settled_here):
+                self._emit("announcement.withdrawn", "question du grill déjà réglée à l'écran : elle ne sera pas posée",
+                           data={**data, "source_kind": item.source.kind, "source_id": item.source.id,
+                                 "reason": "settled_on_screen"})
+                continue
+            if item.interrupt:
+                # Slice 13 : un fait réglé à l'écran par la personne ; Maestro s'interrompt pour en prendre acte.
+                data.update(interrupt=True, source_kind=item.source.kind if item.source is not None else None,
+                            source_id=item.source.id if item.source is not None else None)
+                self._emit("announcement.received", "évènement de l'écran reçu : Maestro en prendra acte aussitôt",
+                           data=data)
+                self._interrupts.append(item)
+                self.notice_ready.set()
+                continue
+            if item.kind not in (ANNOUNCEMENT_KIND_MISSION_REPORT, ANNOUNCEMENT_KIND_ATTENTION_SETTLED,
+                                 ANNOUNCEMENT_KIND_QUESTION_OPENED):
                 # Contrat § 6.5 : un genre inconnu se dit de la même façon.
                 data["unknown_kind"] = True
             self._emit("announcement.received", "annonce du PA reçue : elle sera dite", data=data)
@@ -1040,6 +1077,26 @@ class SymphoniaConnection:
             self.notice_ready.set()
         for publication in poll.publications:
             self._receive_publication(publication)
+
+    def _withdraw_question(self, question_id: str, *, settled_by: str) -> None:
+        """La personne a réglé à l'écran la question `question_id` : chaque `question_opened` de cette question encore
+        dans la file des annonces (pas encore confiée à Core) en est retirée, tracée sans texte.
+
+        Une question déjà confiée à Core n'est plus ici : elle attend dans la file de la bouche, où la prise d'acte de
+        sa réponse la remplace (même emplacement de parole, `question_slot_key`) tant qu'elle n'a pas commencé ; une
+        question déjà dite n'est touchée nulle part."""
+
+        kept: deque[Announcement] = deque()
+        for queued in self._announcements:
+            if (queued.kind == ANNOUNCEMENT_KIND_QUESTION_OPENED and queued.source is not None
+                    and queued.source.id == question_id):
+                self._emit("announcement.withdrawn", "question du grill réglée à l'écran avant d'être posée : retirée",
+                           data={"announcement_id": queued.announcement_id, "kind": queued.kind,
+                                 "source_kind": queued.source.kind, "source_id": question_id,
+                                 "settled_by": settled_by, "reason": "settled_on_screen"})
+                continue
+            kept.append(queued)
+        self._announcements = kept
 
     def _receive_publication(self, item: SpeechAnnouncement) -> None:
         """Une publication de Speech (Slice 03) : rangée dans la boîte du pont, jamais dite telle quelle.
@@ -1077,6 +1134,13 @@ class SymphoniaConnection:
         if self._announcements:
             return self._announcements[0].announcement_id
         return self.speech_inbox.first_pending_announcement()
+
+    def pending_interrupts(self) -> list[Announcement]:
+        """Les annonces `interrupt: true` reçues et pas encore prises, retirées de la file."""
+
+        items = list(self._interrupts)
+        self._interrupts.clear()
+        return items
 
     def pending_announcements(self) -> list[Announcement]:
         """Les annonces historiques reçues et pas encore prises, retirées de la file."""
@@ -1358,10 +1422,14 @@ class SymphoniaPersonalAssistantBrainBackend:
           `work_id` porte la publication (`speech_publication:<voie>:<announcement_id>`) et dont l'emplacement de parole
           (`supersedes_key`) est celui du candidat corrigé ; échéance = `expires_at` ;
         - **annonce historique** (`delegated_mission_report`, prose du PA) : voie de compatibilité
-          `_legacy_report_notices` (`docs/legacy/prose-mission-report-announcements.md`).
+          `_legacy_report_notices` (`docs/legacy/prose-mission-report-announcements.md`) ;
+        - **question du grill** (`question_opened`, Slice 15) : une parole `result` dont le `work_id`
+          (`question_opened:<announcement_id>`) dit à GPT-Live de la poser avec ses mots, jamais lue telle quelle
+          (`_question_notice`).
 
-        Les paroles (Speech et historiques) attendent qu'aucun tour de la personne ne soit en vol chez le PA, puis
-        passent juste après sa réponse.
+        Les paroles (Speech, historiques, questions du grill) attendent qu'aucun tour de la personne ne soit en vol chez
+        le PA, puis passent juste après sa réponse ; aucune ne coupe Maestro (seule une annonce `interrupt: true` le
+        fait, ci-dessus).
         """
 
         connection = self.connection
@@ -1369,9 +1437,12 @@ class SymphoniaPersonalAssistantBrainBackend:
         while True:
             connection.notice_ready.clear()
             waits = connection.take_voice_waits()
-            if waits:
+            interrupts = connection.pending_interrupts()
+            if waits or interrupts:
                 # Attente de Voice (acquittement neutre, accusés réflexes) : rendue aussitôt, même pendant un tour en vol.
-                return tuple(waits)
+                # Slice 13 : un évènement de l'écran n'est jamais retenu par un tour en vol — la personne vient d'agir,
+                # Maestro doit le savoir maintenant ; la Voix coupe sa phrase (même séquence qu'un barge-in) puis en prend acte.
+                return (*waits, *(self._event_interrupt_notice(item) for item in interrupts))
             quiet, expired = connection.speech_inbox.take(connection.now(), include_spoken=False)
             self._log_expired(expired)
             if quiet:
@@ -1381,7 +1452,11 @@ class SymphoniaPersonalAssistantBrainBackend:
             if spoken_waiting and not self._turns_in_flight:
                 ready, expired = connection.speech_inbox.take(connection.now(), include_spoken=True)
                 self._log_expired(expired)
-                notices = [*self._legacy_report_notices(connection.pending_announcements()),
+                announcements = connection.pending_announcements()
+                notices = [*(self._question_notice(item) for item in announcements
+                             if item.kind == ANNOUNCEMENT_KIND_QUESTION_OPENED),
+                           *self._legacy_report_notices([item for item in announcements
+                                                         if item.kind != ANNOUNCEMENT_KIND_QUESTION_OPENED]),
                            *(self._spoken_notice(item, connection.now()) for item in ready)]
                 notices = [item for item in notices if item is not None]
                 if notices:
@@ -1401,6 +1476,42 @@ class SymphoniaPersonalAssistantBrainBackend:
                 for waiter in waits:
                     waiter.cancel()
                 await asyncio.gather(*waits, return_exceptions=True)
+
+    #: Une prise d'acte qui n'a pas pu être dite dans ce délai ne veut plus rien dire (la conversation a avancé).
+    EVENT_INTERRUPT_TTL_S = 30.0
+
+    def _event_interrupt_notice(self, item: Announcement) -> dict[str, object]:
+        """Une annonce `interrupt: true` → une parole `result` de Core, `work_id` `event_interrupt:<annonce>`.
+
+        Le `work_id` dit à la Voix de couper Maestro d'abord (`SpeechScheduler`, Slice 13) et à GPT-Live de prendre
+        acte avec ses mots (`live_commentary`) ; le texte est le fait de Symphonia, jamais lu tel quel sur GPT-Live.
+        """
+
+        self._emit("announcement.relayed", "évènement de l'écran confié à la parole de Core (interruption)",
+                   data={"announcement_id": item.announcement_id, "kind": item.kind, "chars": len(item.content),
+                         "interrupt": True, "source_kind": item.source.kind if item.source is not None else None})
+        question_id = _settled_question_id(item)
+        return {"text": item.content, "kind": SpeechKind.RESULT.value,
+                # La réponse à l'écran d'une question du grill occupe l'emplacement de cette question : sa prise d'acte
+                # remplace la question pas encore commencée dans la file de la bouche (`SpeechRequest.supersedes`).
+                "supersedes_key": question_slot_key(question_id) if question_id is not None else None,
+                "ttl_s": self.EVENT_INTERRUPT_TTL_S, "work_id": event_interrupt_work_id(item.announcement_id)}
+
+    def _question_notice(self, item: Announcement) -> dict[str, object]:
+        """Une annonce `question_opened` (Slice 15) → une parole `result` de Core, `work_id` `question_opened:<annonce>`.
+
+        Pas d'échéance : la question reste ouverte tant que la personne n'y a pas répondu (une réponse à l'écran arrive
+        en `attention_settled`, qui coupe Maestro). Le `work_id` dit à GPT-Live de la poser avec ses mots
+        (`live_commentary`, `LIVE_QUESTION_FRAME`) ; il ne coupe rien (`SpeechScheduler` ne le lit pas)."""
+
+        self._emit("announcement.relayed", "question du grill confiée à la parole de Core (à poser, sans couper)",
+                   data={"announcement_id": item.announcement_id, "kind": item.kind, "chars": len(item.content),
+                         "source_kind": item.source.kind if item.source is not None else None,
+                         "source_id": item.source.id if item.source is not None else None})
+        slot = (question_slot_key(item.source.id) if item.source is not None and item.source.kind == "question"
+                else None)
+        return {"text": item.content, "kind": SpeechKind.RESULT.value, "supersedes_key": slot, "ttl_s": None,
+                "work_id": question_opened_work_id(item.announcement_id)}
 
     def _legacy_report_notices(self, items: list[Announcement]) -> list[dict[str, object]]:
         """REPLI DÉCIDÉ (L7, `docs/legacy/prose-mission-report-announcements.md`) : la prose du PA

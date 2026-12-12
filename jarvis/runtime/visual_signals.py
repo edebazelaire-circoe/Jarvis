@@ -40,6 +40,9 @@ class VisualSignalBus:
         self.presentation(None)
         self.live_runtime(None)
         self.voice_runtime(None)
+        # Coupures micro / son (Slice 16) : une voix arrêtée n'en garde aucune, une demande en attente non plus.
+        self.voice_mute(None)
+        (self.root / self.MUTE_REQUEST_FILE).unlink(missing_ok=True)
 
     #: État réel de l'autorisation de conversation vu par Voice (Solo Owner,
     #: tâche 07) : lu par le Control Center tant que Voice bat.
@@ -131,6 +134,47 @@ class VisualSignalBus:
         current = self.read_live_stop_request()
         if current is not None and current.get("request_id") == request.get("request_id"):
             (self.root / self.LIVE_STOP_REQUEST_FILE).unlink(missing_ok=True)
+
+    # -- boutons « couper le micro » / « couper le son » de la fenêtre (Slice 16) ----------------------------
+    #: Ce que Voice applique vraiment (`{"microphone", "sound", "request_id", "ts"}`), écrit par Voice seule.
+    MUTE_FILE = ".voice_mute"
+    #: L'état voulu par la fenêtre, entier (les deux coupures), avec son `request_id` ; écrit par le Control Center,
+    #: appliqué par Voice (`jarvis/runtime/voice_mute.py`) qui recopie le `request_id` dans `MUTE_FILE`. Jamais
+    #: effacé par Voice (aucune course entre « lire puis effacer » et une nouvelle demande) : une demande est en
+    #: attente tant que son `request_id` diffère de celui de `MUTE_FILE`.
+    MUTE_REQUEST_FILE = ".voice_mute_request"
+    MUTE_TARGETS = ("microphone", "sound")
+
+    def voice_mute(self, report: dict[str, object] | None) -> None:
+        """Publier les coupures que Voice applique, ou les effacer (Voice arrêtée)."""
+
+        path = self.root / self.MUTE_FILE
+        if report is None:
+            path.unlink(missing_ok=True)
+            return
+        self._atomic_text(path, json.dumps({**report, "ts": time.time()}, ensure_ascii=False))
+
+    def read_voice_mute(self) -> dict[str, object] | None:
+        return self._read_json(self.root / self.MUTE_FILE)
+
+    def request_voice_mute(self, changes: dict[str, bool]) -> dict[str, object]:
+        """Écrire l'état voulu : la demande encore en attente (sinon l'état appliqué) plus `changes`.
+
+        Deux clics rapides sur deux boutons ne s'écrasent pas : le second part de ce que le premier voulait.
+        """
+
+        unknown = set(changes) - set(self.MUTE_TARGETS)
+        if unknown or not changes or not all(isinstance(value, bool) for value in changes.values()):
+            raise ValueError("invalid voice mute request")
+        base = self.read_voice_mute_request() or self.read_voice_mute() or {}
+        wanted = {target: base.get(target) is True for target in self.MUTE_TARGETS}
+        wanted.update(changes)
+        request = {"schema_version": 1, "request_id": str(uuid.uuid4()), **wanted, "requested_at": time.time()}
+        self._atomic_text(self.root / self.MUTE_REQUEST_FILE, json.dumps(request))
+        return request
+
+    def read_voice_mute_request(self) -> dict[str, object] | None:
+        return self._read_json(self.root / self.MUTE_REQUEST_FILE)
 
     @staticmethod
     def _read_json(path: Path) -> dict[str, object] | None:

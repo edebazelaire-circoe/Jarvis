@@ -384,6 +384,11 @@ class PersistentVoiceRuntime:
         # actif) et `reopen` (réveil à la réouverture). Servies par `run()`, le seul qui possède la séance.
         self._open_requests: list[tuple[str, asyncio.Future]] = []
         self._open_wake = asyncio.Event()
+        # Boutons « couper le micro » / « couper le son » de la fenêtre (Slice 16, `docs/voice-lifecycle.md`
+        # › *Mute buttons*). Vivent avec le processus : une séance qui se rouvre les garde (reposés sur chaque nouvel
+        # objet audio), un redémarrage de Maestro les remet à « non coupé ».
+        self._microphone_muted = False
+        self._sound_muted = False
         self._engaged_at = self.clock.now()
         self._visual(self._rest_visual())
 
@@ -838,6 +843,8 @@ class PersistentVoiceRuntime:
         return await speech.wait_subscribed(timeout_s)
 
     def _set_speech_listening(self, enabled: bool) -> None:
+        # Micro coupé : le détecteur de parole d'IDLE n'écoute pas non plus (Maestro n'entend RIEN).
+        enabled = bool(enabled) and not self._microphone_muted
         setter = getattr(self.wakeword, "set_speech_listening", None)
         if callable(setter):
             try:
@@ -1251,6 +1258,7 @@ class PersistentVoiceRuntime:
             journal=self.journal,
             **audio_options,
         )
+        self._apply_mutes(audio)
         if preroll is not None:
             primed_s = audio.prime_input(*preroll)
             self._trace("voice.idle.preroll", "Parole tampon d'IDLE transmise à la séance",
@@ -1327,6 +1335,8 @@ class PersistentVoiceRuntime:
             # Seul le bridge sait si une sortie joue encore localement.
             speech.output_alive = bridge.output_pending
             speech.live_output_busy = bridge.live_output_busy
+            # Slice 13 : un évènement de l'écran coupe Maestro par LA séquence du barge-in, jamais une autre.
+            speech.interrupt_output = bridge.interrupt_for_event
             await speech.start()
         self._bridge_task = asyncio.create_task(bridge.run(), name="jarvis-realtime-bridge")
         if greeting_due and speech is not None:
@@ -1789,7 +1799,8 @@ class PersistentVoiceRuntime:
             if self.signals is not None:
                 self.signals.alert("Audio cleanup is still pending. Voice cannot reopen yet.")
             return
-        if not self._stop.is_set():
+        if not self._stop.is_set() and not self._microphone_muted:
+            # Micro coupé : le mot d'éveil reste suspendu (la touche, elle, reste armée depuis l'activation).
             await self.wakeword.resume()
         self._turn_submitted = False
         # La session s'en va : plus personne ne réfléchit pour cet écran, et
@@ -1993,6 +2004,87 @@ class PersistentVoiceRuntime:
             self._engaged()
             self._last_output_at = self.clock.now()
             self._visual("speaking")
+
+    # -- boutons de la fenêtre : couper le micro, couper le son (Slice 16) ------------------------------------
+
+    @property
+    def microphone_muted(self) -> bool:
+        return self._microphone_muted
+
+    @property
+    def sound_muted(self) -> bool:
+        return self._sound_muted
+
+    def mute_report(self) -> dict[str, object]:
+        """Ce que Voice applique vraiment, publié pour la fenêtre (`VisualSignalBus.voice_mute`)."""
+
+        return {"microphone": self._microphone_muted, "sound": self._sound_muted}
+
+    def _apply_mutes(self, audio: object) -> None:
+        """Reposer les deux coupures sur un objet audio (nouvelle séance, ou bouton pressé pendant la séance)."""
+
+        for name, value in (("set_input_muted", self._microphone_muted), ("set_output_muted", self._sound_muted)):
+            setter = getattr(audio, name, None)
+            if callable(setter):
+                setter(value)
+
+    def _current_audio(self) -> object | None:
+        return getattr(self._bridge, "audio", None)
+
+    async def set_microphone_muted(self, muted: bool, *, source: str = "window") -> bool:
+        """Couper / rendre le micro sans fermer la séance. Rend True si l'état a changé.
+
+        Coupé : l'audio de la séance envoie du silence (rien n'atteint le fournisseur, ni le barge-in, ni l'orbe
+        verte) ; au repos, le mot d'éveil et le détecteur de parole d'IDLE sont suspendus — la touche reste armée.
+        Le temps coupé compte comme du silence pour les minuteurs (la séance retombe en IDLE puis SLEEP comme dans
+        une pièce silencieuse). Rendu : un engagement, comme un réveil — séance ouverte, délai d'inactivité réarmé ;
+        au repos, retour en IDLE (la parole rouvre la séance) et horloge de SLEEP repartie.
+        """
+
+        muted = bool(muted)
+        if muted == self._microphone_muted:
+            return False
+        self._microphone_muted = muted
+        audio = self._current_audio()
+        if audio is not None:
+            self._apply_mutes(audio)
+        background = self.runtime.state is VoiceLifecycleState.BACKGROUND
+        if muted:
+            if self._user_voice:
+                await self.user_voice(False)  # l'orbe ne reste pas verte sur une voix que Maestro n'entend plus
+            self._set_speech_listening(False)
+            if background:
+                await self.wakeword.suspend_for_active_session()
+        else:
+            self._engaged()
+            self.activity.reset()
+            if background and not self._stop.is_set():
+                await self.wakeword.resume()
+                if self.runtime.state is not VoiceLifecycleState.BACKGROUND:
+                    # Une séance s'est ouverte pendant la reprise : son micro est le seul propriétaire.
+                    await self.wakeword.suspend_for_active_session()
+                elif self.sleep_timeout_s is not None and self.idle_speech_wake:
+                    self._enter_rest(RestLevel.IDLE, reason="microphone_unmuted")
+        self._trace("voice.mute.microphone", "Micro de Maestro coupé" if muted else "Micro de Maestro rendu",
+                    data={"muted": muted, "source": source, "runtime_state": self.runtime.state.value,
+                          "rest_level": self._rest.value if self.runtime.state is VoiceLifecycleState.BACKGROUND
+                          else None, "session_audio": audio is not None})
+        return True
+
+    def set_sound_muted(self, muted: bool, *, source: str = "window") -> bool:
+        """Couper / rendre le son de Maestro. Rend True si l'état a changé. Les sous-titres continuent."""
+
+        muted = bool(muted)
+        if muted == self._sound_muted:
+            return False
+        self._sound_muted = muted
+        audio = self._current_audio()
+        if audio is not None:
+            self._apply_mutes(audio)
+        self._trace("voice.mute.sound", "Son de Maestro coupé" if muted else "Son de Maestro rendu",
+                    data={"muted": muted, "source": source, "runtime_state": self.runtime.state.value,
+                          "session_audio": audio is not None})
+        return True
 
     def live_runtime_report(self) -> dict[str, object] | None:
         """Return scalar Duplex supervision data; Core still owns lifecycle truth."""

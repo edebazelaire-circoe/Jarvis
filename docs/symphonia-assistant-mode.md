@@ -562,7 +562,7 @@ son compte rendu arrive par le long-poll que Core tient déjà : clé optionnell
 | --- | --- | --- |
 | Lecture | `ActionsPoll.from_payload` (`Announcement`, objet fermé) | clé absente tolérée ; une annonce hors forme est écartée **seule** (`announcement.rejected`), jamais le long-poll ni la connexion ; un `kind` inconnu se dit comme `delegated_mission_report` |
 | Dédoublonnage | `SymphoniaConnection._receive_announcements` | par `announcement_id` (256 derniers) : une remise répétée n'est pas redite (`announcement.duplicate`) |
-| Attente d'un tour | `SymphoniaPersonalAssistantBrainBackend.next_notices` | tant qu'un tour de la personne est en vol chez le PA (`run_turn`), l'annonce attend (`announcement.held`), puis passe juste après sa réponse |
+| Attente d'un tour | `SymphoniaPersonalAssistantBrainBackend.next_notices` | tant qu'un tour de la personne est en vol chez le PA (`run_turn`), l'annonce attend (`announcement.held`), puis passe juste après sa réponse — sauf une annonce `interrupt: true`, jamais retenue (§ 7 ter) |
 | Parole | boucle des relais de Core (`v2_app._brain_notice_loop` → `BrainService.announce_notice`) | une parole `result` du cerveau, la même voie qu'une réponse de tour : l'ordonnanceur de la Voix ne parle pas par-dessus la personne, la garde et la dit dès qu'elle se tait ; la voix de la personne la coupe comme une réponse (le reste est abandonné) ; un tour écrit au Chat reste muet (porte `text_channel`) |
 | Voix au repos | `CompletionWatcher` (`is_task_completion_speech`) | une annonce rouvre la séance comme une fin de tâche (`activate(trigger="completion")`) ; sa parole remet Maestro en écoute active, minuteur de veille réarmé à la fin ([voice-lifecycle.md](voice-lifecycle.md)) |
 | Jamais un tour | — | rien n'est renvoyé au PA (le tour Core n'envoie que `turn.text` ; une parole non dite remise au cerveau ne part pas en V1), rien n'est compté comme les mots de la personne |
@@ -585,6 +585,73 @@ en `continuous_brain`), rendu aussitôt même pendant un tour ; `speak` → paro
 mots (commentary encadré), après le tour en vol ; `verbatim` → texte exact ; `supersedes` et `expires_at` honorés. Ce
 que Voice a réellement dit et entendu repart au Speech Brain (`POST …/observations`, ≤ 32 par envoi), jamais au PA.
 Contrat client complet : [maestro-brains.md](maestro-brains.md) § Pont Voice / Speech.
+
+## 7 ter. Un évènement réglé à l'écran interrompt Maestro — [construit] [éprouvé sur faux] (2026-12-12, Slice 13 agent-delegation-module-v1, partie B)
+
+**Voulu (Humain, 2026-12-12, « c'est essentiel »)** : Maestro explique comment accepter une demande ou autoriser un
+plugin ; la personne le fait à l'écran ; Maestro l'apprend **sans qu'on le lui dise**, s'arrête, dit « c'est bon, j'ai
+bien reçu » et enchaîne. Côté Symphonia (partie A) : les écouteurs des boîtes Question et Approval annoncent à la
+session Maestro vivante chaque règlement **fait à l'écran** (jamais celui fait par Maestro : pas d'écho), kind
+`attention_settled`, `content` un **fait** pour le modèle vocal, et deux champs additifs (protocole 1 inchangé,
+absents = la forme d'avant à l'octet) : `interrupt: true` et `source: {kind: "question"|"approval", id}`.
+
+| Maillon | Où | Règle |
+| --- | --- | --- |
+| Lecture | `Announcement` (`interrupt`, `source` : `AnnouncementSource`, objet fermé) | absents tolérés ; `interrupt` non booléen ou `source` hors forme : l'annonce est écartée **seule** (`announcement.rejected`) ; fixture `tests/fixtures/symphonia_assistant/actions_poll_response_event.json`, aller-retour à l'octet |
+| Jamais retenue | `SymphoniaConnection._receive_announcements` → file `_interrupts` ; `next_notices` la rend **avant tout** | jamais `announcement.held` par un tour en vol ; parole `result` de Core, `work_id` `event_interrupt:<announcement_id>`, échéance 30 s (`EVENT_INTERRUPT_TTL_S` : une prise d'acte trop tardive n'est plus dite) ; journal `announcement.received` / `relayed` avec `interrupt`, `source_kind`, `source_id`, jamais le texte |
+| Core | `v2_app._announce_one_notice` → `BrainService.announce_notice` | inchangé : la parole emprunte l'intention courante, passe les portes de parole (Board inactif, tour écrit) |
+| La bouche | `SpeechScheduler._event_interrupt` (`work_id` lu par `parse_event_interrupt_work_id`) | 1. **jamais pendant que la personne parle** : attendre qu'elle se taise (borné par l'échéance) ; 2. si Maestro parle, `interrupt_output("event_interrupt")` ; 3. lever le gel que CETTE coupure a posé (`voice.floor_released` raison `event_interrupt` : personne n'a pris la parole) ; 4. mettre la prise d'acte en file, dite dès que la sortie est libre. Une remise répétée ne coupe qu'une fois ; une coupure impossible est tracée (`voice.event_interrupt_failed`) et la prise d'acte part après la phrase |
+| L'arrêt | `RealtimeConversationBridge.interrupt_for_event` → boîte de la tâche principale → `_barge_in(reason="event_interrupt")` | **la** séquence du barge-in, sans second chemin : gel de la bouche (`FLOOR_TAKEN`), verrou de lecture Live, arrêt du périphérique, `on_interruption` (`SpeechScheduler.note_interruption` : la phrase coupée est abandonnée, rien ne reprend de soi-même), annulation et troncature chez le fournisseur ; trace `voice.barge_in` avec `reason`. Rien à couper (Maestro se tait, ou réfléchit seulement : le tour du cerveau reste dû) : `voice.event_interrupt.nothing_to_cut` |
+| La parole | `live_commentary` (`LIVE_EVENT_FRAME`) → `LiveFrontendSession.speak` (commentary de séance, jamais une délégation) | GPT-Live reçoit le fait encadré : « prends-en acte très brièvement avec tes mots, par exemple « C'est bon, j'ai bien reçu », puis enchaîne avec l'étape suivante » — aucune phrase enregistrée, aucun TTS figé. Le verrou de lecture posé par la coupure se lève à l'accusé de cet ajout |
+
+- **Journal** : `voice.event_interrupt` (`phase` `received` | `queued` | `expired`, `cut`, `waited_for_user`,
+  `user_speaking`), `voice.event_interrupt_failed`, `voice.event_interrupt.timeout`,
+  `voice.event_interrupt.nothing_to_cut`, `voice.barge_in` `reason`.
+- **Consentement local de Maestro** (contrôle de l'écran, Bare Hands) : aucun n'est réglé dans la fenêtre aujourd'hui
+  (Bare Hands s'allume sans accord à cliquer ; `confirm` du routeur se dit à la voix). Le jour où il y en aura un, il
+  prend le même chemin : une parole de Core `work_id` `event_interrupt_work_id(<réf. locale>)`
+  (`jarvis/domain/speech_bridge.py`), rien d'autre à ajouter.
+- **Limites** : sur Realtime (`continuous_brain`, sans GPT-Live), le fait serait dit tel quel (pas de cadre) ; un
+  nouveau tour de la personne pendant l'attente peut périmer la prise d'acte (le PA lit de toute façon la boîte, sa
+  vérité). **Non vérifié ici** : l'audio réel et un vrai GPT-Live (poste sans micro ni haut-parleur) ; la fixture de
+  Symphonia n'existait pas encore au moment de l'écrire — celle de Jarvis a la forme du contrat de la Slice, à
+  remplacer à l'octet quand elle existera.
+- **Tests** : `tests/unit/test_event_interrupt.py` (fil, Core réel jusqu'à `brain.speech.requested`, cadre GPT-Live,
+  séance Live, bridge, bouche), `tests/unit/test_symphonia_assistant_contract.py` (aller-retour de la fixture).
+
+## 7 quater. Maestro pose à la voix les questions du grill — [construit] [éprouvé sur faux] (2026-12-12, Slice 15 agent-delegation-module-v1)
+
+**Voulu (Humain, 2026-12-12)** : ce qui se passe dans le grill du Board est synchronisé avec Maestro. Maestro pose les
+questions du grill à la voix ; la personne répond à Maestro ou en cliquant ; une réponse cliquée est sue de Maestro
+(§ 7 ter) ; Maestro valide une question en relayant la réponse dite. Une seule question, celle de la boîte de Symphonia
+(doctrine « une seule UI des questions ») : la voix ne crée aucune seconde UI.
+
+Côté Symphonia (contrat `docs/concepts/maestro-interface.md` § 6.5.2) : quand une question du grill est déposée pour une
+personne dont la session Maestro est vivante, le long-poll remet UNE annonce `kind: question_opened`, **sans**
+`interrupt`, `source: {kind: "question", id}`, dont `content` est la question en **faits** pour le modèle vocal : qui
+demande et la question, chaque choix par son libellé, la recommandation et sa raison, réponse libre ou non, le contexte
+en dernier. Fixture copiée à l'octet : `tests/fixtures/symphonia_assistant/actions_poll_response_question_opened.json`.
+
+| Maillon | Où | Règle |
+| --- | --- | --- |
+| Lecture | `Announcement` (genre connu `ANNOUNCEMENT_KIND_QUESTION_OPENED`) | même objet fermé que § 7 bis ; jamais `unknown_kind` |
+| Attente normale | `SymphoniaConnection._receive_announcements` → file des annonces ; `next_notices` | comme toute annonce : retenue tant qu'un tour de la personne est en vol (`announcement.held`), puis rendue juste après ; **jamais** la file des interruptions |
+| Parole | `SymphoniaPersonalAssistantBrainBackend._question_notice` | parole `result` de Core, `work_id` `question_opened:<announcement_id>`, **sans échéance** (la question reste ouverte jusqu'à sa réponse ; une réponse à l'écran arrive en `attention_settled`, § 7 ter, qui coupe Maestro) ; journal `announcement.relayed` avec `source_kind` / `source_id`, jamais le texte |
+| La bouche | `SpeechScheduler` | rien de particulier : le `work_id` n'est pas celui d'une interruption, la parole attend la fin de la phrase en cours de Maestro et ne parle jamais par-dessus la personne |
+| Réglée à l'écran avant d'être dite | `SymphoniaConnection._withdraw_question` ; `SpeechScheduler` (`SpeechRequest.supersedes`) | une `attention_settled` de `source {kind: "question", id}` retire de la file des annonces chaque `question_opened` de la même question pas encore confiée à Core (même poll, ou poll suivant pendant un tour en vol ; une `question_opened` servie après sa réponse dans le même poll n'y entre pas) : journal `announcement.withdrawn` (`announcement_id`, `source_id`, `settled_by`, `reason: settled_on_screen`), jamais le texte. Déjà confiée à Core, la question attend dans la file de la bouche : la question et la prise d'acte de sa réponse portent le même emplacement de parole (`supersedes_key` `question:<id>`, `question_slot_key`), la prise d'acte la remplace tant qu'elle n'a pas commencé (`voice.speech.superseded`, règle existante, comme l'accusé de calibration). Une question déjà dite n'est touchée nulle part |
+| GPT-Live | `live_commentary` (`LIVE_QUESTION_FRAME`) → `LiveFrontendSession.speak` (commentary de séance, jamais une délégation) | les faits sont encadrés : « pose cette question à la personne quand tu as fini ta phrase, avec ses choix et la recommandation, avec tes mots et brièvement (ce n'est pas un texte à lire), puis attends sa réponse ; ne choisis jamais à sa place » |
+
+- **La réponse dite** : la personne répond à Maestro ; sa phrase part au PA comme un tour ordinaire (rien de neuf côté
+  Jarvis) ; le PA la relaie à la question avec `home.question.answer` (ses mots à elle, réglé « par Maestro » : jamais
+  annoncé en retour) et le grill continue ; sa question suivante arrive par la même voie. Le PA ne relaie que la phrase
+  qui NOMME le choix (« je prends la première option ») et redit le choix transmis ; un tour vocal de ≤ 3 mots ne règle
+  jamais une question (Slice 12) ; il ne choisit jamais la recommandation à la place de la personne.
+- **Limites** : sur Realtime (`continuous_brain`, sans GPT-Live), les faits seraient dits tels quels (pas de cadre), comme
+  au § 7 ter. **Non vérifié ici** : l'audio réel et un vrai GPT-Live (poste sans micro ni haut-parleur).
+- **Tests** : `tests/unit/test_grill_question_opened.py` (fil, attente du tour en vol puis parole `question_opened:`, aucun
+  tour envoyé, cadre GPT-Live, séance Live, la bouche ne coupe pas ; réglée à l'écran dans le même poll, au poll
+  suivant pendant un tour en vol, dans la file de la bouche ; déjà dite, ou une approbation : rien de retiré), `tests/unit/test_symphonia_assistant_contract.py`
+  (aller-retour de la fixture).
 
 ## 8. Où l'état se lit
 
