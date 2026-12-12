@@ -2043,8 +2043,12 @@ class RealtimeConversationBridge:
             self._provider_pcm_outputs.discard(output_id)
             self._playback_attempted_outputs.discard(output_id)
 
-    async def _barge_in(self, *, owner: OwnerStateSnapshot | None = None) -> None:
+    async def _barge_in(self, *, owner: OwnerStateSnapshot | None = None, reason: str = "user_speech") -> None:
         """Interrompre JARVIS parce que l'utilisateur parle (spec §12, mode continu).
+
+        `reason` : `user_speech` (la voix de la personne, tous les déclencheurs d'avant) ou `event_interrupt` (la
+        personne vient de régler à l'écran ce dont Maestro parlait, Slice 13 agent-delegation-module-v1 :
+        `interrupt_for_event`). Une seule séquence d'arrêt pour les deux ; la raison n'entre que dans la trace.
 
         Invalider la sortie avant toute attente native, puis demander l'arrêt
         local sans dépendre du fournisseur. Une deadline native rend pending,
@@ -2177,7 +2181,10 @@ class RealtimeConversationBridge:
         }
         if owner is not None:
             data["trigger"] = BargeInAuthority.OWNER.value
-        self._trace("voice.barge_in", "Interruption demandée, nettoyage audio en attente" if stopped is False else "L'utilisateur a coupé la parole de JARVIS", data=data)
+        data["reason"] = reason
+        self._trace("voice.barge_in", "Interruption demandée, nettoyage audio en attente" if stopped is False
+                    else "Un évènement de l'écran a coupé la parole de Maestro" if reason == "event_interrupt"
+                    else "L'utilisateur a coupé la parole de JARVIS", data=data)
         if owner is not None and stopped is not False:
             self._trace_owner_stop(owner, stop_stream_ms=stop_stream_ms, data=data)
         if thinking_floor:
@@ -2189,6 +2196,47 @@ class RealtimeConversationBridge:
         await self._cancel_provider_output(cursor)
         if getattr(self.session, "requires_local_quiescence_without_output_final", False):
             await self._rest_after_live_interruption(device_stopped=stopped is not False)
+
+    #: Borne de l'attente de `interrupt_for_event` : la tâche principale peut être prise par un autre évènement.
+    EVENT_INTERRUPT_WAIT_S = 2.0
+
+    async def interrupt_for_event(self, reason: str = "event_interrupt") -> bool:
+        """Couper Maestro parce que la personne vient de régler à l'écran ce dont il parlait (Slice 13).
+
+        Le seul point d'entrée de l'extérieur du bridge (l'ordonnanceur de parole) vers la séquence du barge-in : il
+        dépose la demande dans la boîte de la tâche principale, qui exécute `_barge_in(reason=…)` comme pour une voix,
+        sans second chemin d'arrêt. Rend True si une parole a été coupée, False s'il n'y avait rien à couper, si le
+        bridge ne tourne pas ou si la tâche principale n'a pas répondu à temps (tracé).
+        """
+
+        inbox = self._inbox
+        if inbox is None:
+            return False
+        done, box = asyncio.Event(), {"reason": reason, "cut": False}
+        self._begin_item()
+        inbox.put_nowait(("event_interrupt", box, done))
+        try:
+            await asyncio.wait_for(done.wait(), timeout=self.EVENT_INTERRUPT_WAIT_S)
+        except TimeoutError:
+            self._trace("voice.event_interrupt.timeout", "Coupure pour un évènement de l'écran non confirmée à temps",
+                        level="warning", data={"conversation_id": self.conversation_id, "reason": reason,
+                                               "code": "event_interrupt_timeout"})
+            return False
+        return bool(box["cut"])
+
+    async def _on_event_interrupt(self, reason: str) -> bool:
+        """Sur la tâche principale : la séquence du barge-in si Maestro parle, rien sinon (jamais sur la réflexion).
+
+        La réflexion du cerveau n'est pas coupée : un évènement de l'écran n'est pas une prise de parole, le tour en
+        cours reste dû (contrairement à `_abandon_brain_turn`).
+        """
+
+        if not self._interruptible_output():
+            self._trace("voice.event_interrupt.nothing_to_cut", "Évènement de l'écran : Maestro ne parlait pas",
+                        data={"conversation_id": self.conversation_id, "reason": reason})
+            return False
+        await self._barge_in(reason=reason)
+        return True
 
     async def _rest_after_live_interruption(self, *, device_stopped: bool) -> None:
         """Rendre l'écran après un barge-in sur le fil Live.
@@ -3445,6 +3493,8 @@ class RealtimeConversationBridge:
                     elif kind == "owner_lost":
                         await self._on_owner_lost(item)
                         return
+                    elif kind == "event_interrupt":
+                        item["cut"] = await self._on_event_interrupt(item["reason"])
                     elif await self._handle_event(item):
                         return
                 except ConnectionError as exc:

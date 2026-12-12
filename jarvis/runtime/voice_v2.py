@@ -1331,6 +1331,8 @@ class PersistentVoiceRuntime:
             # Seul le bridge sait si une sortie joue encore localement.
             speech.output_alive = bridge.output_pending
             speech.live_output_busy = bridge.live_output_busy
+            # Slice 13 : un évènement de l'écran coupe Maestro par LA séquence du barge-in, jamais une autre.
+            speech.interrupt_output = bridge.interrupt_for_event
             await speech.start()
         self._bridge_task = asyncio.create_task(bridge.run(), name="jarvis-realtime-bridge")
         if greeting_due and speech is not None:
