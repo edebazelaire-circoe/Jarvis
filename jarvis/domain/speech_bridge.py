@@ -104,17 +104,21 @@ LIVE_VERBATIM_FRAME = "Speech : à dire mot pour mot, sans rien changer ni ajout
 
 #: Contexte discret remis à Voice dès qu'un tour est confié à l'assistant alors que Speech possède la voix. Texte fixe :
 #: aucun mot de Task, aucun fait. Sur GPT-Live il est un `thinking` : à savoir, jamais à dire de lui-même.
-NEUTRAL_ACK_TEXT = ("Maestro : la demande de la personne est partie à l'assistant ; Speech te fera un briefing dès "
-                    "qu'il y aura un résultat vérifié. Tu n'as encore aucun résultat : n'en invente aucun, ne devine "
-                    "rien et ne dis rien de son contenu avant ce briefing (tu peux dire que tu attends).")
+#: Une seule entité (`maestro.live.assistant.v2`, héritée de v1.1) : le texte ne nomme ni assistant ni tiers et ne
+#: tutoie personne (consignes à l'infinitif), pour que GPT-Live n'en reprenne ni « je transmets » ni « tu ».
+NEUTRAL_ACK_TEXT = ("Maestro : la demande de la personne est prise en charge ; la réponse arrivera dans un briefing "
+                    "« Speech : » dès qu'il y aura un résultat vérifié. Aucun résultat pour l'instant : n'en inventer "
+                    "aucun, ne rien deviner, ne rien dire de son contenu avant ce briefing, et ne jamais dire que la "
+                    "demande est transmise ni qu'une réponse est attendue de quelqu'un.")
 #: Les deux accusés réflexes : phrases sans contenu (sur GPT-Live elles sont encadrées et reformulées, sur Realtime
 #: elles sont dites telles quelles : d'où leur forme de phrase complète).
 REFLEX_TEXTS = ("Je m'en occupe.", "Je suis toujours dessus.")
 REFLEX_WORK_PREFIX = "speech_reflex:"
 #: Cadre d'un accusé réflexe sur GPT-Live : les mots sont les siens, le fond est vide.
-LIVE_REFLEX_FRAME = ("Accusé de réception (sans aucun contenu) : en UNE très courte phrase, avec tes propres mots, "
-                     "fais seulement savoir que tu t'en occupes ; n'annonce, ne suppose et n'ajoute aucun fait ni "
-                     "aucun résultat. Sens : ")
+LIVE_REFLEX_FRAME = ("Accusé de réception (sans aucun contenu) : en UNE très courte phrase, à la première personne, "
+                     "en vouvoyant la personne et avec des mots chaque fois différents, faire seulement savoir que "
+                     "c'est en cours ; n'annoncer, ne supposer et n'ajouter aucun fait ni aucun résultat, ne nommer "
+                     "personne d'autre. Sens : ")
 
 
 def _reflex_digest(correlation_id: str) -> str:

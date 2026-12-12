@@ -35,15 +35,16 @@ TRAILING_GRACE_S = .4
 
 #: Commentary appended on a delegation Core refused or could not receive (HTTP answer, connection refused): the
 #: request was certainly not handed to the assistant. French, as Maestro speaks it; under the 500-byte append bound.
-#: A fact only: the Maestro prompt tells GPT-Live to say it plainly and never answer in the assistant's place.
-UNAVAILABLE_NOTICE = "L'assistant personnel est indisponible pour le moment : la demande ne lui a pas été transmise."
+#: A fact only, in Maestro's own first person (one entity, « vous »: `maestro.live.assistant.v1.1`); the prompt tells
+#: GPT-Live to say it plainly and never answer in its place.
+UNAVAILABLE_NOTICE = "Je ne peux pas traiter votre demande pour le moment ; rien n'a été fait."
 #: Same, when the submission outcome is unknown (timeout, connection lost after sending): say so, never guess.
-UNCERTAIN_NOTICE = ("La liaison avec l'assistant personnel a échoué pendant l'envoi : on ne sait pas si la demande "
-                    "lui est parvenue.")
+UNCERTAIN_NOTICE = ("La liaison a été coupée pendant que je prenais votre demande : je ne sais pas si elle a été prise "
+                    "en compte.")
 #: Commentary appended on a delegation that carried no request text (transcript lost or not yet arrived): nothing went
 #: to the assistant, and without this notice GPT-Live would wait for an answer that never comes. A speakable fact; the
 #: Maestro prompt tells GPT-Live to ask the person to repeat.
-NOT_HEARD_NOTICE = "La demande n'a pas été entendue, elle n'a pas été transmise à l'assistant : il faut la répéter."
+NOT_HEARD_NOTICE = "Je n'ai pas bien entendu votre demande, rien n'a été fait : pourriez-vous la répéter ?"
 
 
 def delegation_correlation_id(conversation_id: str, delegation_id: str) -> str:

@@ -18,7 +18,7 @@ PA, parole simultanée (la personne parle pendant la réponse), voix changée (D
 
 Les durées relevées ici sont celles d'une horloge de test (fils en mémoire, PA local) : elles prouvent que les champs
 de timing existent et s'ordonnent, JAMAIS une performance. Les pauses de la personne sont comprimées : la règle réelle
-(« une longue pause après une réponse du modèle clôt la demande », `request_stale_gap_s`) est gardée, son seuil réduit
+(`request_stale_gap_s` : une longue pause après une réponse du modèle est tracée `kept_after_gap`, la demande reste gardée), son seuil réduit
 à 50 ms. `JARVIS_CONVERGENCE_REPORT=<fichier.json>` écrit le relevé des deux compositions (preuve de la Slice 05).
 """
 
@@ -109,7 +109,9 @@ BY_SAID = {task.said: task for task in TASKS if task.words}
 
 
 def script_for(text: str) -> TurnScript:
-    task = BY_SAID.get(" ".join(text.split()))
+    said = " ".join(text.split())
+    # Duplex : le salut (réflexe jamais délégué) précède la première demande qui le porte.
+    task = BY_SAID.get(said) or BY_SAID.get(said.removeprefix(SALUT.said).strip())
     if task is None:
         raise AssertionError(f"le PA a reçu une demande que personne n'a faite : {text!r}")
     if task.fails:
@@ -639,7 +641,12 @@ async def test_the_same_french_task_list_converges_on_both_assistant_composition
     assert continuous.pa_turns == CONTINUOUS_PA_TURNS
     for task in BUSINESS:
         # Le PA reçoit la même demande, entière (correction comprise), quelle que soit la composition.
-        assert duplex.pa_messages[task.key] == continuous.pa_messages[task.key] == [task.said], task.key
+        # Duplex : un réflexe jamais délégué (le salut) reste dans la demande jusqu'à la délégation suivante,
+        # qui le porte en tête (mieux vaut une phrase de trop qu'une demande perdue).
+        assert continuous.pa_messages[task.key] == [task.said], task.key
+        assert len(duplex.pa_messages[task.key]) == 1, task.key
+        sent = duplex.pa_messages[task.key][0]
+        assert sent.endswith(task.said) and sent[:-len(task.said)] in ("", SALUT.said), task.key
         # Ce que le PA répond (ou l'échec) est dit une fois, jamais deux.
         for ledger in (duplex, continuous):
             assert contains(ledger.spoken[task.key], expected_speech(task)) == 1, (ledger.composition, task.key)
