@@ -61,7 +61,7 @@ def test_interrupt_and_source_are_read_and_their_absence_is_the_old_shape():
     poll = sa.ActionsPoll.from_payload(load("actions_poll_response_event.json"))
     [item] = poll.announcements
     assert item.interrupt is True and item.kind == sa.ANNOUNCEMENT_KIND_ATTENTION_SETTLED
-    assert item.source == sa.AnnouncementSource("question", "q_7f3a9c2e5b1d4f6a")
+    assert item.source == sa.AnnouncementSource("question", "qin-3f9a2c7e1b4d")
     old = sa.ActionsPoll.from_payload(load("actions_poll_response_announcement.json")).announcements[0]
     assert old.interrupt is False and old.source is None
     assert "interrupt" not in old.to_payload() and "source" not in old.to_payload()
