@@ -28,6 +28,7 @@ from jarvis.core.latency import (
 )
 from jarvis.domain.speaker import OwnerState, OwnerStateSnapshot, VerifierAvailability
 from jarvis.domain.v2 import AddressingDecision, PlaybackCursor, ProtocolEnvelope, SpeechProvenance, new_id, utc_now
+from jarvis.runtime.maestro_captions import CAPTION_EVENTS, MaestroCaptions
 from jarvis.domain.voice_playback import (
     FLOOR_DECIDED, FLOOR_TAKEN, LIVE_OUTPUT_AUDIBLE, LIVE_OUTPUT_QUIESCENT,
     VoiceAudioPart, VoiceAudioPartExtent, VoiceDevicePlaybackProof,
@@ -1565,6 +1566,7 @@ class RealtimeConversationBridge:
         on_brain_pending: Callable[[bool], object] | None = None,
         on_output_event: Callable[[ProtocolEnvelope], object] | None = None,
         on_interruption: Callable[[PlaybackCursor | None], object] | None = None,
+        captions: MaestroCaptions | None = None,
         on_turn_abandoned: Callable[[str | None], object] | None = None,
         on_user_speech: Callable[[bool], object] | None = None,
         on_user_voice: Callable[[bool], object] | None = None,
@@ -1638,6 +1640,9 @@ class RealtimeConversationBridge:
         # `SpeechRequest` la sortie restituait, donc le seul à pouvoir rendre
         # l'historique honnête (critère d'acceptation 2).
         self.on_interruption = on_interruption
+        # Sous-titres de Maestro (§ 8 ter) : le texte prononcé suit la file de lecture, derrière son audio.
+        self._captions = captions
+        self._caption_failed = False
         # Coupé pendant la réflexion : il n'y a pas de phrase à arrêter, mais un
         # tour à abandonner. Sans ce fil, l'interruption ne ferait que taire un
         # cerveau qui continuerait de travailler pour une question périmée.
@@ -2048,6 +2053,8 @@ class RealtimeConversationBridge:
         # Tout l'audio déjà reçu et pas encore joué appartient à ce qui vient
         # d'être coupé : la tâche de lecture le jettera au lieu de le jouer.
         self._drop_audio_before = self._seq
+        # Le sous-titre de ce qui vient d'être coupé disparaît avec la voix.
+        self._clear_captions(cut=True)
         self._barge_pending = False
         self._barge_confirming = False
         self._barge_counters = None
@@ -2989,6 +2996,10 @@ class RealtimeConversationBridge:
                     "elapsed_ms": elapsed,
                     "delivery_boundary": "provider_pcm_received",
                 })
+        if self._captions is not None and message_type in CAPTION_EVENTS:
+            # Copie pour les sous-titres, dans la file de lecture : affichée quand l'audio reçu avant elle a été
+            # joué. L'évènement lui-même suit son chemin habituel ci-dessous.
+            self._enqueue_playout("caption", event)
         if message_type in {"realtime.audio", "realtime.output_started"}:
             self._note_output_received(payload, audio=message_type == "realtime.audio")
         if message_type == "realtime.audio":
@@ -3104,6 +3115,9 @@ class RealtimeConversationBridge:
         assert self._inbox is not None and self._playout is not None
         while True:
             seq, kind, item = await self._playout.get()
+            if kind == "caption":
+                self._show_caption(seq, item)
+                continue
             if kind == "audio":
                 try:
                     await self._play_audio(seq, item)
@@ -3155,6 +3169,33 @@ class RealtimeConversationBridge:
             await done.wait()
             if kind in {"end", "disconnected"}:
                 return
+
+    def _show_caption(self, seq: int, event: ProtocolEnvelope) -> None:
+        """Écrire le sous-titre de ce que Maestro prononce maintenant ; jamais au prix de la lecture."""
+
+        payload = event.payload or {}
+        if self._captions is None or seq <= self._drop_audio_before or self._output_was_interrupted(payload):
+            return
+        try:
+            self._captions.observe(event.message_type, payload)
+        except Exception as exc:  # noqa: BLE001 - argued: a subtitle never stops the voice; said once per session
+            if not self._caption_failed:
+                self._caption_failed = True
+                self._trace("voice.caption_failed", f"Sous-titre de Maestro non écrit : {type(exc).__name__}: {exc}",
+                            level="warning", data={"code": "caption_write_failed",
+                                                   "exception_type": type(exc).__name__})
+
+    def _clear_captions(self, *, cut: bool) -> None:
+        if self._captions is None:
+            return
+        try:
+            if cut:
+                self._captions.cut(set(self._received_outputs) | {self._live_output_identity or ""})
+            else:
+                self._captions.clear()
+        except Exception as exc:  # noqa: BLE001 - argued: same rule as `_show_caption`
+            self._trace("voice.caption_failed", f"Sous-titre de Maestro non effacé : {type(exc).__name__}: {exc}",
+                        level="warning", data={"code": "caption_clear_failed", "exception_type": type(exc).__name__})
 
     async def _reconcile_live_output_drain(
         self,
@@ -3380,6 +3421,7 @@ class RealtimeConversationBridge:
                 task.cancel()
             await asyncio.gather(reader, player, return_exceptions=True)
             self._inbox = self._playout = None
+            self._clear_captions(cut=False)
             self._unfinished = 0
             self._queued_audio = 0
             self._device_fence_pending = 0

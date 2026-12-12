@@ -791,10 +791,149 @@ html[data-jarvis-theme="cosmos"] .choice.theme-choice.selected{
   })();
   /* ---- end of the maestro activity follower ---- */
 
+  /* ---- maestro captions (docs/symphonia-assistant-mode.md § 8 ter) ------------------------------------------------
+     Sous-titres de Maestro (l'Humain, 2026-12-11 : « juste Maestro », dans sa fenêtre) : ce que Maestro prononce, lu
+     sur `GET /api/maestro/caption`, que Voice écrit au rythme de la lecture. Tous thèmes. Seule la phrase en cours
+     s'affiche, en entier (une phrase très longue passe par tranches de mots, comme un sous-titre de film) ; le texte
+     reste 2,5 s après la fin de la parole puis s'efface. Lecture toutes les 200 ms tant que Maestro parle ou qu'un
+     sous-titre est affiché, toutes les 600 ms sinon, jamais page masquée ; une lecture à la fois. Un échec est dit une
+     fois par série sur la console, le retour aussi ; une route absente (404) arrête la lecture jusqu'au rechargement. */
+  const maestroCaptions=(function(){
+    const ROUTE='/api/maestro/caption',FAST_MS=200,SLOW_MS=600,HOLD_MS=2500,DEADLINE_MS=1000,CHUNK_CHARS=130;
+    const now=()=>(typeof performance!=='undefined'&&performance.now)?performance.now():Date.now();
+    const st={timer:0,busy:false,running:false,stopped:false,failing:false,generation:0,visibilityBound:false,
+      id:null,expiredId:null,text:'',shown:'',changedAt:-Infinity,speaking:false,node:null};
+    /* La phrase en cours : la dernière phrase non vide ; au-delà de CHUNK_CHARS, la dernière tranche de mots. */
+    function captionWindow(text){
+      const clean=String(text||'').replace(/\s+/g,' ').trim();
+      if(!clean)return '';
+      const sentences=clean.split(/(?<=[.!?…])\s+/).filter(Boolean);
+      const last=sentences[sentences.length-1]||'';
+      if(last.length<=CHUNK_CHARS)return last;
+      const chunks=[];let line='';
+      for(const word of last.split(' ')){
+        if(line&&line.length+1+word.length>CHUNK_CHARS){chunks.push(line);line=word}else line=line?`${line} ${word}`:word;
+      }
+      if(line)chunks.push(line);
+      return chunks[chunks.length-1]||'';
+    }
+    function node(){
+      if(st.node&&st.node.isConnected)return st.node;
+      if(typeof document==='undefined')return null;
+      const host=document.getElementById('app')||document.body;
+      if(!host)return null;
+      if(!document.getElementById('maestroCaptionStyle')){
+        const style=document.createElement('style');style.id='maestroCaptionStyle';
+        style.textContent=`
+.maestro-caption{position:absolute;z-index:31;left:50%;bottom:max(132px,16vh);transform:translate(-50%,6px);
+  width:max-content;max-width:min(720px,calc(100vw - 32px));box-sizing:border-box;padding:10px 18px;border-radius:14px;
+  background:rgba(3,8,12,.66);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
+  color:#f2fbff;font-family:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;
+  font-size:clamp(17px,2.2vw,24px);font-weight:500;letter-spacing:0;line-height:1.4;text-align:center;
+  text-wrap:balance;overflow-wrap:anywhere;text-shadow:0 1px 2px rgba(0,0,0,.6);
+  opacity:0;pointer-events:none;transition:opacity .2s ease,transform .2s ease}
+.maestro-caption.on{opacity:1;transform:translate(-50%,0)}
+@media (prefers-reduced-motion:reduce){.maestro-caption{transition:none;transform:translate(-50%,0)}}`;
+        document.head.appendChild(style);
+      }
+      const el=document.createElement('div');
+      el.id='maestroCaption';el.className='maestro-caption';el.setAttribute('role','status');
+      el.setAttribute('aria-live','off');el.setAttribute('aria-label','Sous-titres de Maestro');el.lang='fr';
+      host.appendChild(el);st.node=el;return el;
+    }
+    /* Un sous-titre s'affiche tant que Maestro parle, puis HOLD_MS après sa dernière parole ou son dernier mot ;
+       une fois effacé, il ne revient plus (`expiredId`) : la parole suivante attend son propre texte. */
+    function render(){
+      const holding=now()-st.changedAt<HOLD_MS;
+      if(st.text&&!st.speaking&&!holding)st.expiredId=st.id;
+      const visible=!!st.text&&st.id!==st.expiredId&&(st.speaking||holding);
+      const line=visible?captionWindow(st.text):'';
+      const el=node();if(!el)return;
+      if(line&&line!==el.textContent)el.textContent=line; /* gardé en s'effaçant : le fondu montre encore la phrase */
+      if(line)place(el);
+      el.classList.toggle('on',!!line);
+      st.shown=line;
+    }
+    /* Au-dessus des cartes du bas qui croisent son axe (Board, statut de la scène, centre d'état) : elles se
+       recentrent en fenêtre étroite et passeraient sur la phrase. Ailleurs, la hauteur du style (`bottom`). */
+    const BELOW=['#boardsHud','#statusCentre','.sc-status'];
+    function place(el){
+      if(typeof window==='undefined'||!window.innerHeight||typeof document.querySelectorAll!=='function')return;
+      const height=window.innerHeight,width=window.innerWidth,half=Math.min(720,width-32)/2;
+      let floor=height;
+      for(const selector of BELOW)for(const card of document.querySelectorAll(selector)){
+        const r=card.getBoundingClientRect();
+        if(!r.width||!r.height||r.top<height*0.5||r.right<width/2-half||r.left>width/2+half)continue;
+        if(getComputedStyle(card).visibility==='hidden')continue;
+        floor=Math.min(floor,r.top);
+      }
+      el.style.bottom=floor<height?`${Math.max(Math.round(height-floor+12),132)}px`:'';
+    }
+    function apply(value){
+      const speaking=value.online&&value.state==='speaking';
+      const text=value.online?value.text:'';
+      const id=value.id||null;
+      if(!text){
+        /* Voice l'a effacé (barge-in, fin de séance) : il disparaît tout de suite. */
+        if(st.text){st.text='';st.id=null;st.changedAt=-Infinity}
+      }else if(text!==st.text||id!==st.id){
+        st.text=text;st.id=id;st.changedAt=now()-Math.max(0,Number(value.age_ms)||0);
+      }
+      if(st.speaking&&!speaking)st.changedAt=now();
+      st.speaking=speaking;
+      render();
+    }
+    function wanted(){return !st.stopped&&(typeof document==='undefined'||document.visibilityState!=='hidden')}
+    function stop(){st.running=false;st.generation+=1;if(st.timer)clearTimeout(st.timer);st.timer=0;st.busy=false}
+    function sync(){
+      if(!st.visibilityBound&&typeof document!=='undefined'&&document.addEventListener){
+        st.visibilityBound=true;document.addEventListener('visibilitychange',()=>sync());
+      }
+      if(!wanted()){if(st.running)stop();return}
+      if(st.running)return;
+      st.running=true;st.generation+=1;read(st.generation);
+    }
+    async function read(generation){
+      if(!st.running||generation!==st.generation||st.busy)return;
+      st.busy=true;const started=now();
+      const abort=typeof AbortController==='function'?new AbortController():null;
+      const deadline=setTimeout(()=>{if(abort)abort.abort()},DEADLINE_MS);
+      try{
+        const response=await fetch(ROUTE,{cache:'no-store',headers:{accept:'application/json'},signal:abort?abort.signal:undefined});
+        if(response.status===404){
+          if(generation===st.generation){console.warn('[maestro] caption_route_absent',ROUTE);st.stopped=true;stop()}
+          return;
+        }
+        if(!response.ok)throw new Error(`HTTP ${response.status}`);
+        const value=await response.json();
+        if(generation!==st.generation)return;
+        if(!value||value.schema!=='maestro.caption'||value.schema_version!==1||typeof value.online!=='boolean'||typeof value.text!=='string')
+          throw new Error('maestro.caption: unexpected envelope');
+        if(st.failing){st.failing=false;console.info('[maestro] caption_recovered')}
+        apply(value);
+      }catch(error){
+        if(generation===st.generation&&!st.failing){st.failing=true;console.warn('[maestro] caption_read_failed',String(error&&error.message||error))}
+        if(generation===st.generation&&st.text){st.speaking=false;render()}
+      }finally{
+        clearTimeout(deadline);
+        if(generation===st.generation){
+          st.busy=false;
+          const every=(st.speaking||st.shown)?FAST_MS:SLOW_MS;
+          if(st.running)st.timer=setTimeout(()=>read(generation),Math.max(0,every-(now()-started)));
+        }
+      }
+    }
+    return {sync,stop,captionWindow,shown:()=>st.shown,state:()=>({running:st.running,failing:st.failing,speaking:st.speaking,id:st.id}),
+      ROUTE,FAST_MS,SLOW_MS,HOLD_MS,CHUNK_CHARS};
+  })();
+  window.MaestroCaptions=Object.freeze({shown:()=>maestroCaptions.shown(),state:()=>maestroCaptions.state()});
+  /* ---- end of the maestro captions ---- */
+
   setTimeout(()=>{
     ensureStyle();
     installSettingsSection();
     bridgeStatusApi();
+    maestroCaptions.sync();
     let initial='circuit-board';
     /* « Omega » s'appelle « Cosmos » depuis le 2026-09-20. Le choix déjà
        enregistré porte encore l'ancien identifiant : sans cette reprise, il

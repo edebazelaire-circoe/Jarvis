@@ -28,6 +28,7 @@ from jarvis.runtime.completion_watch import CompletionWatcher
 from jarvis.runtime.journal import RuntimeJournal
 from jarvis.runtime.interaction_mode_observer import InteractionModeObserver, follow_core_mode
 from jarvis.runtime.speech_scheduler import SpeechScheduler
+from jarvis.runtime.maestro_captions import MaestroCaptions
 from jarvis.runtime.visual_signals import VisualSignalBus
 from jarvis.v2_config import VoiceArchitecture
 
@@ -1279,6 +1280,8 @@ class PersistentVoiceRuntime:
             # demande de parole y était rattachée. Sans ce fil, l'historique
             # présenterait comme entendue une phrase tronquée.
             on_interruption=speech.note_interruption if speech is not None else None,
+            # Sous-titres de Maestro (§ 8 ter) : ce qu'il prononce, lu par sa fenêtre.
+            captions=MaestroCaptions(self.signals.root) if isinstance(getattr(self.signals, "root", None), Path) else None,
             # 19/09/2026 : couper JARVIS pendant qu'il réfléchit ne coupe aucune
             # phrase — il n'y en a pas. Ce fil-là abandonne le tour : la file de
             # parole est purgée et Core arrête la tâche du cerveau. Ce que le

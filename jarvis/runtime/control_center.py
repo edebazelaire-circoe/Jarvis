@@ -144,6 +144,7 @@ from jarvis.runtime.presentation_studio_explorer_commands import PresentationStu
 from jarvis.runtime.dossier_navigation import GUARDED_PREFIXES as DOSSIER_GUARDED_PREFIXES, PAGE_TOKEN_MARKER as DOSSIER_PAGE_TOKEN_MARKER, DossierNavigationRoutes
 from jarvis.runtime.presentation_studio_turn import AddressedTurnTracker
 from jarvis.runtime.maestro_activity import ROUTE as MAESTRO_ACTIVITY_ROUTE, MaestroActivity, read_voice_signal
+from jarvis.runtime.maestro_captions import ROUTE as MAESTRO_CAPTION_ROUTE, read_caption
 from jarvis.runtime.memory_relay import MEMORY_BRAIN_GUARDED_PREFIXES, MemoryBrainRelayRoutes
 from jarvis.runtime.workspace_relay import GUARDED_PREFIXES as WORKSPACE_GUARDED_PREFIXES, WorkspaceRelayRoutes
 from jarvis.runtime.core_sessions import CoreSessionTransport, is_unsupported
@@ -359,7 +360,9 @@ READ_GUARDED_ROUTES = (CONVERSATIONS_ROUTE, TESTLAB_ROUTE, BAREHANDS_COMMANDS_RO
                        SUPPORT_ROUTE_PREFIX,
                        # Activité de la boule pour Symphonia Desktop (§ 8 bis de docs/symphonia-assistant-mode.md) :
                        # aucun contenu, mais réservée à la boucle locale comme le contrat le promet (DNS rebinding).
-                       MAESTRO_ACTIVITY_ROUTE)
+                       MAESTRO_ACTIVITY_ROUTE,
+                       # Sous-titres de Maestro (§ 8 ter) : son texte ne quitte jamais la boucle locale.
+                       MAESTRO_CAPTION_ROUTE)
 #: Corps de `POST /api/agent/bindings/activate` : une liaison sérialisée, bornée.
 AGENT_BINDING_MAX_BYTES = 8 * 1024
 #: Adoption de la liaison foreground au démarrage : Core peut démarrer après
@@ -1663,6 +1666,7 @@ class ControlCenter:
             web.get("/", self.index),
             web.get("/api/status", self.status),
             web.get(MAESTRO_ACTIVITY_ROUTE, self.maestro_activity),
+            web.get(MAESTRO_CAPTION_ROUTE, self.maestro_caption),
             web.post("/api/live/stop", self.live_stop),
             web.post("/api/live/acknowledge-closed", self.live_acknowledge_closed),
             web.get("/api/trace", self.trace),
@@ -3003,6 +3007,16 @@ class ControlCenter:
 
         del request
         return web.json_response(self.maestro_activity_view.snapshot(), headers={"Cache-Control": "no-store"})
+
+    async def maestro_caption(self, request: web.Request) -> web.Response:
+        """`GET /api/maestro/caption` : ce que Maestro prononce, pour les sous-titres de sa fenêtre (§ 8 ter).
+
+        Gardée par `_origin_guard` (`READ_GUARDED_ROUTES`). Lecture seule, rien n'est journalisé par lecture.
+        """
+
+        del request
+        return web.json_response(read_caption(self.runtime_root, heartbeat_max_age_s=VOICE_HEARTBEAT_MAX_AGE_S),
+                                 headers={"Cache-Control": "no-store"})
 
     async def status(self, request: web.Request) -> web.Response:
         del request
