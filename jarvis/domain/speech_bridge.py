@@ -80,6 +80,42 @@ def parse_publication_work_id(work_id: object) -> tuple[Delivery, str] | None:
     return Delivery(delivery), announcement_id
 
 
+# ---------------------------------------------------------------------- évènement de l'écran qui interrompt Maestro
+
+#: Préfixe du `work_id` d'une parole qui prend acte d'un évènement que la personne vient de régler à l'écran (annonce
+#: Symphonia `interrupt: true`, Slice 13 agent-delegation-module-v1). Il traverse Core et Voice sans être réécrit,
+#: comme celui d'une publication : l'ordonnanceur de Voice y lit « couper Maestro d'abord » et GPT-Live son cadre.
+EVENT_INTERRUPT_WORK_PREFIX = "event_interrupt:"
+#: Raison de la coupure, dans la trace du barge-in (`voice.barge_in` `reason`) et du gel de la bouche.
+EVENT_INTERRUPT_REASON = "event_interrupt"
+_EVENT_REF = re.compile(r"[A-Za-z0-9_.:-]{1,200}")
+
+
+def event_interrupt_work_id(ref: str) -> str:
+    """Le `work_id` de la prise d'acte d'un évènement : `event_interrupt:<annonce Symphonia, ou réf. locale>`."""
+
+    if not isinstance(ref, str) or not _EVENT_REF.fullmatch(ref):
+        raise ValueError("an event interrupt needs a bounded reference")
+    return EVENT_INTERRUPT_WORK_PREFIX + ref
+
+
+def parse_event_interrupt_work_id(work_id: object) -> str | None:
+    """La référence d'un `work_id` de prise d'acte, ou `None` pour tout autre travail."""
+
+    if not isinstance(work_id, str) or not work_id.startswith(EVENT_INTERRUPT_WORK_PREFIX):
+        return None
+    ref = work_id[len(EVENT_INTERRUPT_WORK_PREFIX):]
+    return ref if _EVENT_REF.fullmatch(ref) else None
+
+
+#: Cadre GPT-Live de la prise d'acte : le fait est donné, les mots sont les siens ; il accuse réception brièvement et
+#: enchaîne. Jamais une phrase à lire (le fait n'est pas un texte pour la personne).
+LIVE_EVENT_FRAME = ("Évènement de l'écran (la personne vient de le faire elle-même, ta phrase en cours a été coupée "
+                    "pour cela) : prends-en acte très brièvement avec tes mots, par exemple « C'est bon, j'ai bien "
+                    "reçu », puis enchaîne avec l'étape suivante s'il y en a une, sans répéter ce que tu expliquais. "
+                    "Fait : ")
+
+
 # ---------------------------------------------------------------------- rendu (jamais un script, sauf verbatim)
 
 #: En-tête d'un contexte discret : ce n'est ni une consigne de parler, ni les mots de la personne (sur Realtime, le
@@ -165,8 +201,11 @@ def spoken_text(publication: SpeechPublication, content: str) -> str:
 
 
 def live_commentary(work_id: object, text: str) -> str:
-    """Le commentary GPT-Live d'une parole : encadré si c'est une publication de Speech, inchangé sinon."""
+    """Le commentary GPT-Live d'une parole : encadré si c'est une publication de Speech ou la prise d'acte d'un
+    évènement de l'écran, inchangé sinon."""
 
+    if parse_event_interrupt_work_id(work_id) is not None:
+        return LIVE_EVENT_FRAME + text
     parsed = parse_publication_work_id(work_id)
     if parsed is None:
         return text
@@ -342,7 +381,9 @@ class PublicationInbox:
 
 
 __all__ = [
-    "BRAIN_CONTEXT_REQUESTED", "CONTEXT_BRIEFING_KEY", "LIVE_SPEAK_FRAME", "LIVE_VERBATIM_FRAME", "MAX_BRIEFING_CHARS",
+    "BRAIN_CONTEXT_REQUESTED", "CONTEXT_BRIEFING_KEY", "EVENT_INTERRUPT_REASON", "EVENT_INTERRUPT_WORK_PREFIX",
+    "LIVE_EVENT_FRAME", "LIVE_SPEAK_FRAME", "LIVE_VERBATIM_FRAME", "MAX_BRIEFING_CHARS",
+    "event_interrupt_work_id", "parse_event_interrupt_work_id",
     "NOTICE_CHANNEL_KEY", "NOTICE_CHANNEL_QUIET", "QUIET_HEADER", "STANDING_HEADER", "BridgeItem", "Delivery",
     "PublicationInbox", "Receipt", "briefing_line", "live_commentary", "parse_publication_work_id",
     "publication_work_id", "quiet_context_text", "quiet_context_texts", "spoken_text",

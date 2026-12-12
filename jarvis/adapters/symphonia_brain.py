@@ -66,11 +66,13 @@ from jarvis.adapters.symphonia_capabilities import BarehandsControl, CoreTools, 
 from jarvis.core.speech_observations import SpeechObservationFeed
 from jarvis.domain.maestro_brains import BRAINS_PATH, BrainsSnapshot, SpeechAnnouncement, observations_request
 from jarvis.domain.speech_bridge import (
-    NOTICE_CHANNEL_KEY, NOTICE_CHANNEL_QUIET, BridgeItem, PublicationInbox, quiet_context_texts,
+    NOTICE_CHANNEL_KEY, NOTICE_CHANNEL_QUIET, BridgeItem, PublicationInbox, event_interrupt_work_id,
+    quiet_context_texts,
 )
 from jarvis.domain.brain_notice import MAX_NOTICE_TTL_S, MIN_NOTICE_TTL_S
 from jarvis.runtime.tool_brain_ownership import UiBrainView, write_ui_brain
 from jarvis.domain.symphonia_assistant import (
+    ANNOUNCEMENT_KIND_ATTENTION_SETTLED,
     ANNOUNCEMENT_KIND_MISSION_REPORT,
     CLIENT_NAME,
     CREDENTIAL_CHECK_S,
@@ -353,6 +355,9 @@ class SymphoniaConnection:
         self._action_tasks: set[asyncio.Task[None]] = set()
         #: Annonces du PA remises par le long-poll (§ 6.5), pas encore confiées à Core (`pending_announcements`).
         self._announcements: deque[Announcement] = deque()
+        #: Annonces `interrupt: true` (Slice 13 agent-delegation-module-v1) : la personne a réglé à l'écran ce dont
+        #: Maestro parle peut-être. Jamais retenues par un tour en vol (`next_notices` les rend aussitôt).
+        self._interrupts: deque[Announcement] = deque()
         #: `announcement_id` déjà reçus (borné) : une annonce n'est jamais dite deux fois, même remise deux fois.
         self._seen_announcements: OrderedDict[str, None] = OrderedDict()
         #: Pont Voice / Speech (Slice 03) : les publications de Speech reçues, pas encore remises à Voice.
@@ -956,7 +961,16 @@ class SymphoniaConnection:
             self._seen_announcements[item.announcement_id] = None
             while len(self._seen_announcements) > self.SEEN_ANNOUNCEMENTS_MAX:
                 self._seen_announcements.popitem(last=False)
-            if item.kind != ANNOUNCEMENT_KIND_MISSION_REPORT:
+            if item.interrupt:
+                # Slice 13 : un fait réglé à l'écran par la personne ; Maestro s'interrompt pour en prendre acte.
+                data.update(interrupt=True, source_kind=item.source.kind if item.source is not None else None,
+                            source_id=item.source.id if item.source is not None else None)
+                self._emit("announcement.received", "évènement de l'écran reçu : Maestro en prendra acte aussitôt",
+                           data=data)
+                self._interrupts.append(item)
+                self.notice_ready.set()
+                continue
+            if item.kind not in (ANNOUNCEMENT_KIND_MISSION_REPORT, ANNOUNCEMENT_KIND_ATTENTION_SETTLED):
                 # Contrat § 6.5 : un genre inconnu se dit de la même façon.
                 data["unknown_kind"] = True
             self._emit("announcement.received", "annonce du PA reçue : elle sera dite", data=data)
@@ -1001,6 +1015,13 @@ class SymphoniaConnection:
         if self._announcements:
             return self._announcements[0].announcement_id
         return self.speech_inbox.first_pending_announcement()
+
+    def pending_interrupts(self) -> list[Announcement]:
+        """Les annonces `interrupt: true` reçues et pas encore prises, retirées de la file."""
+
+        items = list(self._interrupts)
+        self._interrupts.clear()
+        return items
 
     def pending_announcements(self) -> list[Announcement]:
         """Les annonces historiques reçues et pas encore prises, retirées de la file."""
@@ -1288,6 +1309,11 @@ class SymphoniaPersonalAssistantBrainBackend:
         held = False
         while True:
             connection.notice_ready.clear()
+            interrupts = connection.pending_interrupts()
+            if interrupts:
+                # Slice 13 : jamais retenue par un tour en vol — la personne vient d'agir, Maestro doit le savoir
+                # maintenant ; la Voix coupe sa phrase (même séquence qu'un barge-in) puis en prend acte.
+                return tuple(self._event_interrupt_notice(item) for item in interrupts)
             quiet, expired = connection.speech_inbox.take(connection.now(), include_spoken=False)
             self._log_expired(expired)
             if quiet:
@@ -1317,6 +1343,22 @@ class SymphoniaPersonalAssistantBrainBackend:
                 for waiter in waits:
                     waiter.cancel()
                 await asyncio.gather(*waits, return_exceptions=True)
+
+    #: Une prise d'acte qui n'a pas pu être dite dans ce délai ne veut plus rien dire (la conversation a avancé).
+    EVENT_INTERRUPT_TTL_S = 30.0
+
+    def _event_interrupt_notice(self, item: Announcement) -> dict[str, object]:
+        """Une annonce `interrupt: true` → une parole `result` de Core, `work_id` `event_interrupt:<annonce>`.
+
+        Le `work_id` dit à la Voix de couper Maestro d'abord (`SpeechScheduler`, Slice 13) et à GPT-Live de prendre
+        acte avec ses mots (`live_commentary`) ; le texte est le fait de Symphonia, jamais lu tel quel sur GPT-Live.
+        """
+
+        self._emit("announcement.relayed", "évènement de l'écran confié à la parole de Core (interruption)",
+                   data={"announcement_id": item.announcement_id, "kind": item.kind, "chars": len(item.content),
+                         "interrupt": True, "source_kind": item.source.kind if item.source is not None else None})
+        return {"text": item.content, "kind": SpeechKind.RESULT.value, "supersedes_key": None,
+                "ttl_s": self.EVENT_INTERRUPT_TTL_S, "work_id": event_interrupt_work_id(item.announcement_id)}
 
     def _legacy_report_notices(self, items: list[Announcement]) -> list[dict[str, object]]:
         """COMPATIBILITÉ (PM-D2, `docs/legacy/prose-mission-report-announcements.md`) : la prose du PA

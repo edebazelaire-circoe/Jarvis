@@ -918,8 +918,35 @@ class ActionRequest:
 #: Annonce : ce que le PA dit sans qu'on le lui demande (contrat Symphonia § 6.5).
 _ANNOUNCEMENT_ID = re.compile(r"mann_[0-9a-f]{32}")
 MAX_ANNOUNCEMENT_CHARS = 4000
-#: Le seul genre de la V1. Un genre inconnu se dit de la même façon (§ 6.5) : il n'est jamais refusé.
+#: Le genre historique. Un genre inconnu se dit de la même façon (§ 6.5) : il n'est jamais refusé.
 ANNOUNCEMENT_KIND_MISSION_REPORT = "delegated_mission_report"
+#: Une attention que la personne a réglée À L'ÉCRAN (question du dock répondue ou écartée, approbation décidée) :
+#: annoncée avec `interrupt: true` (Slice 13 agent-delegation-module-v1, contrat Symphonia § 6.5). `content` est un fait
+#: pour le modèle vocal, jamais une phrase à lire.
+ANNOUNCEMENT_KIND_ATTENTION_SETTLED = "attention_settled"
+#: Ce qu'une annonce interruptive a réglé (`source.kind`) ; un genre inconnu est gardé tel quel (champ informatif).
+ANNOUNCEMENT_SOURCE_KINDS = frozenset({"question", "approval"})
+
+
+@dataclass(frozen=True, slots=True)
+class AnnouncementSource:
+    """`source` d'une annonce (objet fermé, additif) : l'attention réglée, `{kind, id}`."""
+
+    kind: str
+    id: str
+
+    def __post_init__(self) -> None:
+        _match(self.kind, "announcement.source.kind", _CODE)
+        _text(self.id, "announcement.source.id", 160)
+
+    def to_payload(self) -> dict[str, Any]:
+        return {"kind": self.kind, "id": self.id}
+
+    @classmethod
+    def from_payload(cls, payload: object) -> AnnouncementSource:
+        data = _object(payload, "announcement.source", allowed=frozenset({"kind", "id"}),
+                       required=frozenset({"kind", "id"}))
+        return cls(data["kind"], data["id"])
 
 
 @dataclass(frozen=True, slots=True)
@@ -927,6 +954,11 @@ class Announcement:
     """Une annonce remise par le long-poll (objet fermé, § 6.5) : au plus une fois, à dire comme une réponse de tour.
 
     `created_at` est gardé tel que servi (millisecondes comprises), après validation : l'aller-retour reste exact.
+
+    `interrupt` et `source` (additifs, optionnels ; absents = la forme d'avant, à l'octet) : `interrupt: true` = la
+    personne vient de régler à l'écran ce dont Maestro parle peut-être ; Maestro s'interrompt pour en prendre acte
+    (`docs/symphonia-assistant-mode.md` § 7 ter). Seule la valeur `true` est servie ; `false` explicite est lu comme
+    l'absence.
     """
 
     announcement_id: str
@@ -935,6 +967,8 @@ class Announcement:
     created_at: str
     turn_id: str | None = None
     agent_run_id: str | None = None
+    interrupt: bool = False
+    source: AnnouncementSource | None = None
 
     def __post_init__(self) -> None:
         _match(self.announcement_id, "announcement.announcement_id", _ANNOUNCEMENT_ID)
@@ -945,6 +979,10 @@ class Announcement:
             _text(self.turn_id, "announcement.turn_id", 128)
         if self.agent_run_id is not None:
             _text(self.agent_run_id, "announcement.agent_run_id", 160)
+        if type(self.interrupt) is not bool:
+            raise WireError("announcement.interrupt must be a boolean")
+        if self.source is not None and not isinstance(self.source, AnnouncementSource):
+            raise WireError("announcement.source must be an object")
 
     def to_payload(self) -> dict[str, Any]:
         payload: dict[str, Any] = {"announcement_id": self.announcement_id, "kind": self.kind,
@@ -953,16 +991,22 @@ class Announcement:
             payload["turn_id"] = self.turn_id
         if self.agent_run_id is not None:
             payload["agent_run_id"] = self.agent_run_id
+        if self.interrupt:
+            payload["interrupt"] = True
+        if self.source is not None:
+            payload["source"] = self.source.to_payload()
         return payload
 
     @classmethod
     def from_payload(cls, payload: object) -> Announcement:
         data = _object(payload, "announcement",
                        allowed=frozenset({"announcement_id", "kind", "content", "created_at", "turn_id",
-                                          "agent_run_id"}),
+                                          "agent_run_id", "interrupt", "source"}),
                        required=frozenset({"announcement_id", "kind", "content", "created_at"}))
+        source = data.get("source")
         return cls(data["announcement_id"], data["kind"], data["content"], data["created_at"],
-                   data.get("turn_id"), data.get("agent_run_id"))
+                   data.get("turn_id"), data.get("agent_run_id"), data.get("interrupt", False),
+                   None if source is None else AnnouncementSource.from_payload(source))
 
 
 @dataclass(frozen=True, slots=True)
@@ -1440,7 +1484,8 @@ class AssistantConnectionStatus:
 
 
 __all__ = [
-    "ANNOUNCEMENT_KIND_MISSION_REPORT", "ASSISTANT_MODE_ENV", "ActionError", "ActionRequest", "ActionResult", "ActionStatus", "ActionsPoll",
+    "ANNOUNCEMENT_KIND_ATTENTION_SETTLED", "ANNOUNCEMENT_KIND_MISSION_REPORT", "ANNOUNCEMENT_SOURCE_KINDS",
+    "ASSISTANT_MODE_ENV", "AnnouncementSource", "ActionError", "ActionRequest", "ActionResult", "ActionStatus", "ActionsPoll",
     "Announcement", "AssistantConnectionStatus", "AssistantIdentity", "AssistantMode", "AssistantModeConfig", "AssistantModeError",
     "BACKOFF_STEPS_S", "CLIENT_NAME", "CLI_MODE_LOCAL", "CLI_MODE_SYMPHONIA", "CapabilityDescriptor", "ClientIdentity",
     "ConnectionState", "DEGRADED_MESSAGES", "DegradedReason", "GREETING_CORRELATION_PREFIX", "INTERFACE",
