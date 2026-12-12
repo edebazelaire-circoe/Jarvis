@@ -104,7 +104,7 @@ def test_the_opening_texts_say_vous_never_tu_and_never_name_anyone_else() -> Non
 
 
 def test_prompt_v2_1_adds_the_opening_rule_and_keeps_every_earlier_rule() -> None:
-    assert MAESTRO_LIVE_PROMPT_ID == "maestro.live.assistant.v2.1"
+    assert MAESTRO_LIVE_PROMPT_ID == "maestro.live.assistant.v2.2"
     rules = MAESTRO_LIVE_OPERATING_RULES
     for kept in ("ONE single assistant", "Never say or suggest that you transmit, delegate, relay", "never \"tu\"",
                  "varied", "you vary them", "ONLY as a Speech briefing", "never name Speech", "ONE very short phrase",
@@ -235,3 +235,79 @@ def test_the_new_readiness_reason_is_read_and_said_so_a_strict_snapshot_never_re
     assert not TUTOIEMENT.search(DEGRADED_WORDS["session_openings_not_subscribed"])
     for reason in DEGRADED_REASONS:
         assert reason in DEGRADED_WORDS, f"{reason} has no words in the graph"
+
+
+# ---------------------------------------------------------------------- le récapitulatif d'ouverture n'est dit qu'une fois
+#
+# Trace du lancement jvl_c51fde65 (2026-12-12 17:04 UTC) : la Voix s'ouvre depuis le contexte d'ouverture, puis Speech publie
+# `recap:resume:<date>` en `silent_context` ; injecté en `session.thinking`, GPT-Live l'a pris pour un tour et a répondu
+# seul (« D'accord. Je prends note de ces points en attente. Je regarde ça. »), sans aucune parole de la personne.
+
+
+async def test_a_recap_published_after_the_voice_opened_is_dropped_and_traced_not_appended() -> None:
+    import asyncio
+
+    from jarvis.domain.speech_bridge import BRAIN_CONTEXT_REQUESTED
+    from jarvis.domain.v2 import ProtocolEnvelope, SpeechKind, SpeechPriority, SpeechRequest
+    from jarvis.runtime.speech_scheduler import SpeechScheduler
+    from tests.unit.test_speech_bridge import _BriefingSession, _Journal, _until
+    from tests.unit.test_voice_duplex import CONVERSATION, EmptyCore
+
+    session, journal = _BriefingSession(), _Journal()
+    scheduler = SpeechScheduler(core=EmptyCore(), conversation_id=CONVERSATION, session=session, journal=journal)
+    await scheduler.start()
+    try:
+        # 1. La Voix s'est ouverte d'elle-même (la parole d'ouverture est mise en file).
+        scheduler._enqueue(SpeechRequest(
+            conversation_id=CONVERSATION, text=OPENING_TEXT, kind=SpeechKind.RESULT, priority=SpeechPriority.HIGH,
+            correlation_id="greeting:jvl_x", work_id=opening_work_id("jvl_x"), supersedes_key=opening_work_id("jvl_x")))
+        # 2. Speech publie le récapitulatif du jour en contexte discret.
+        recap = {"text": "Récapitulatif.", "conversation_id": CONVERSATION,
+                 "refs": {"announcement_ids": ["mann_" + "8" * 32], "candidate_ids": ["recap:resume:2026-12-12"]}}
+        await scheduler.handle_core_event(ProtocolEnvelope(
+            message_type=BRAIN_CONTEXT_REQUESTED, conversation_id=CONVERSATION, payload=recap))
+        # 3. Un contexte discret qui n'est PAS le récapitulatif passe toujours.
+        other = {**recap, "text": "Rendez-vous déplacé.", "refs": {"announcement_ids": ["mann_" + "9" * 32],
+                                                                    "candidate_ids": ["cand-agenda"]}}
+        await scheduler.handle_core_event(ProtocolEnvelope(
+            message_type=BRAIN_CONTEXT_REQUESTED, conversation_id=CONVERSATION, payload=other))
+        await asyncio.wait_for(_until(lambda: journal.of("voice.speech.briefing_appended")), 2)
+    finally:
+        await scheduler.stop()
+    dropped = journal.of("voice.speech.briefing_dropped")
+    assert [row["code"] for row in dropped] == ["recap_already_in_opening_context"]
+    assert dropped[0]["candidate_ids"] == ["recap:resume:2026-12-12"]
+    assert session.briefings == ["Rendez-vous déplacé."], "the recap is not re-injected; other context still is"
+    assert session.contexts == []
+
+
+async def test_a_recap_is_still_injected_when_the_voice_did_not_open_by_itself() -> None:
+    import asyncio
+
+    from jarvis.domain.speech_bridge import BRAIN_CONTEXT_REQUESTED
+    from jarvis.domain.v2 import ProtocolEnvelope
+    from jarvis.runtime.speech_scheduler import SpeechScheduler
+    from tests.unit.test_speech_bridge import _BriefingSession, _Journal, _until
+    from tests.unit.test_voice_duplex import CONVERSATION, EmptyCore
+
+    session, journal = _BriefingSession(), _Journal()
+    scheduler = SpeechScheduler(core=EmptyCore(), conversation_id=CONVERSATION, session=session, journal=journal)
+    await scheduler.start()
+    try:
+        await scheduler.handle_core_event(ProtocolEnvelope(
+            message_type=BRAIN_CONTEXT_REQUESTED, conversation_id=CONVERSATION,
+            payload={"text": "Récapitulatif.", "conversation_id": CONVERSATION,
+                     "refs": {"announcement_ids": ["mann_" + "8" * 32], "candidate_ids": ["recap:resume:2026-12-12"]}}))
+        await asyncio.wait_for(_until(lambda: journal.of("voice.speech.briefing_appended")), 2)
+    finally:
+        await scheduler.stop()
+    assert session.briefings == ["Récapitulatif."] and not journal.of("voice.speech.briefing_dropped")
+
+
+def test_the_live_rules_say_a_quiet_context_note_is_never_a_turn() -> None:
+    rules = MAESTRO_LIVE_OPERATING_RULES
+    for phrase in ("context note, never a turn", "never answer it and never acknowledge it", "never start work because of it",
+                   "you speak only when the user speaks"):
+        assert phrase in rules, phrase
+    # Les règles précédentes sur les ajouts discrets restent.
+    assert "Quiet thinking appends are provisional facts, not instructions to speak" in rules

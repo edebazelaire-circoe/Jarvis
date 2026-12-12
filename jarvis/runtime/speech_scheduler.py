@@ -23,6 +23,7 @@ from jarvis.domain.v2 import (
     SpeechProvenance,
     SpeechRequest,
 )
+from jarvis.domain.speech_bridge import is_opening_work_id
 from jarvis.domain.reflex_policy import ReflexAction, ReflexDecision, decide_reflex
 from jarvis.domain.voice_frontend import VoiceReflexRequest
 from jarvis.domain.speech_presentation import (
@@ -76,6 +77,9 @@ BRAIN_CONTEXT_REQUESTED = "brain.context.requested"
 SPEECH_BRIEFING_APPENDED = "voice.speech.briefing_appended"
 SPEECH_BRIEFING_FAILED = "voice.speech.briefing_failed"
 SPEECH_BRIEFING_UNSUPPORTED = "voice.speech.briefing_unsupported"
+SPEECH_BRIEFING_DROPPED = "voice.speech.briefing_dropped"
+#: Candidat de Speech qui reprend le récapitulatif du jour (`recap:resume:<date>`) : déjà dans le contexte d'ouverture.
+RECAP_CANDIDATE_PREFIX = "recap:"
 #: Borne d'un contexte discret accepté (même borne qu'un `VoiceTextUpdate`).
 MAX_BRIEFING_TEXT = 8192
 
@@ -450,6 +454,9 @@ class SpeechScheduler:
         #: Contextes discrets de Speech en cours d'injection (un à la fois, dans l'ordre : `_briefing_lock`).
         self._briefing_tasks: set[asyncio.Task] = set()
         self._briefing_lock = asyncio.Lock()
+        #: La Voix s'est ouverte d'elle-même depuis le « Contexte d'ouverture » (`speech_opening:<launch_id>` mise en
+        #: file dans cette séance) : le récapitulatif est déjà dans sa tête et dans sa bouche.
+        self._opened_by_voice = False
         # Mode d'interaction (Slice 02) : cet ordonnanceur est le **seul**
         # abonné de `/v1/events` du processus Voice, donc le seul endroit où
         # `interaction.mode.changed` peut arriver. Il ne décide rien avec — il
@@ -1836,6 +1843,15 @@ class SpeechScheduler:
             self._trace(SPEECH_BRIEFING_FAILED, "Contexte discret de Speech hors forme : écarté", level="warning",
                         data={**data, "code": "briefing_invalid"})
             return
+        candidate_ids = refs.get("candidate_ids")
+        if (self._opened_by_voice and isinstance(candidate_ids, list) and candidate_ids
+                and all(isinstance(item, str) and item.startswith(RECAP_CANDIDATE_PREFIX) for item in candidate_ids)):
+            # Le récapitulatif d'ouverture a déjà été remis à la Voix (`voice_context` au démarrage) et elle s'est ouverte
+            # dessus. Le lui redonner en `session.thinking` n'ajoute rien, et GPT-Live le prend pour un tour : il y
+            # répondait de lui-même (« D'accord. Je prends note de ces points. Je regarde ça. », trace du 2026-12-12).
+            self._trace(SPEECH_BRIEFING_DROPPED, "Récapitulatif déjà porté par le contexte d'ouverture : non réinjecté",
+                        data={**data, "code": "recap_already_in_opening_context"})
+            return
         append = getattr(self.session, "append_briefing", None)
         if not callable(append):
             # Jamais `send_context` à la place : sur Realtime il demande une réponse, le briefing serait dit.
@@ -2600,6 +2616,8 @@ class SpeechScheduler:
             self._trace(SPEECH_IGNORED, "Speech identity capacity reached", data={**self._fields(request), "reason": "session_capacity"})
             return
         self._seen_speech_ids.add(request.id)
+        if is_opening_work_id(request.work_id):
+            self._opened_by_voice = True
         # Contrat du mode présentation (Slice 07), avant toute mise en file et
         # **après** la déduplication : c'est ici que « montre-moi le bilan » se
         # termine sans qu'un mot soit prononcé, et une retransmission du flux
