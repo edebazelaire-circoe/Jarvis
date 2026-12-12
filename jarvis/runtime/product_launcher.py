@@ -564,13 +564,16 @@ class Launcher:
         self.write_state()
         self.start_role(core)
         self.take_assistant(self.wait_ready(core, self.plan.core_url + "/v1/health", headers=self.core_headers))
+        # Slice 12 : l'UI et la Voix se lancent l'une à côté de l'autre dès que Core répond ; leurs imports
+        # (5 s et 3 s) ne dépendent pas l'une de l'autre, et la Voix n'a besoin que de `/v1/health`. On n'attend
+        # l'UI qu'une fois tout le monde lancé (avant : UI prête, PUIS Voix lancée).
         self.start_role(ui)
-        self.wait_ready(ui, self.plan.ui_url + "api/status")
         for role in self.plan.roles[2:]:
             if role.name == "voice":
                 self.sync_voice(role, force=True)
             else:
                 self.start_role(role)
+        self.wait_ready(ui, self.plan.ui_url + "api/status")
         self.phase = PHASE_RUNNING
         self.write_state()
         self.log.emit("running", "JARVIS démarré", phase=self.phase, assistant_mode=self.plan.assistant.mode.value)
