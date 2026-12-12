@@ -8,6 +8,7 @@ import os
 import sqlite3
 from pathlib import Path
 import sys
+import threading
 import time
 import webbrowser
 
@@ -976,7 +977,36 @@ def _assistant_welcome(core, assistant_status, journal):
                             opens_by_voice=getattr(getattr(core.brain, 'backend', None), 'opens_by_voice', None))
 
 
+#: Modules lourds que Core charge plus loin (SDK `mcp`, session HTTP de la sideband OpenAI) : lus dans un fil à
+#: part pendant que le thread principal charge les réglages et monte la mémoire. Rien ne change de ce qui est
+#: importé ni de quand c'est utilisé ; seul le temps de lecture du disque se recouvre (Slice 12).
+_PREWARM_MODULES = ("aiohttp", "pydantic", "httpx", "starlette", "mcp", "jarvis.adapters.remote_mcp",
+                    "jarvis.adapters.openai_live_sideband")
+
+
+def _prewarm_imports() -> threading.Thread:
+    def work() -> None:
+        import importlib
+
+        for name in _PREWARM_MODULES:
+            try:
+                importlib.import_module(name)
+            except Exception:  # noqa: BLE001 - un extra absent est dit plus loin, là où il sert
+                continue
+
+    thread = threading.Thread(target=work, name="jarvis-core-prewarm", daemon=True)
+    thread.start()
+    return thread
+
+
 async def _run_core_v2() -> int:
+    boot_t0 = time.monotonic()
+    boot_steps: dict[str, float] = {}
+    prewarm = _prewarm_imports()
+
+    def boot_step(name: str) -> None:
+        boot_steps[name] = round(time.monotonic() - boot_t0, 2)
+
     from jarvis.adapters.openai_live_sideband import (
         PROVIDER_MAX_SESSION_SECONDS, OpenAILiveSidebandCloser, aiohttp_live_sideband_connector,
     )
@@ -1021,6 +1051,7 @@ async def _run_core_v2() -> int:
         else f"installation à réparer : {runtime_problem}",
         level="info" if runtime_problem is None else "error",
         data=installation | {"edition": product_edition.edition.value})
+    boot_step("installation")
     token = generate_session_token()
     _write_session_token(settings.token_file, token)
     delivery = WindowsNotificationDelivery() if os.name == "nt" and os.getenv("JARVIS_WINDOWS_NOTIFICATIONS", "0") in {"1", "true", "yes"} else NullNotificationDelivery()
@@ -1035,6 +1066,7 @@ async def _run_core_v2() -> int:
         diagnostics=RuntimeJournal(settings.runtime_root))
     # Slice 09 : Wiki + Skills, résolveur de loadouts, instantané du hook (réécrit si ça change).
     wire_knowledge(memory, settings.data_root, settings.runtime_root, diagnostics=RuntimeJournal(settings.runtime_root))
+    boot_step("memory_wiring")
     workers = {"back_brain": BackBrainJobWorker(lambda: agent_execution)}
     if memory.store is not None:
         # Slice 04 : le pipeline de consolidation (candidats) est injecté dans le worker et les routes de revue.
@@ -1073,6 +1105,7 @@ async def _run_core_v2() -> int:
     if assistant_mode.is_symphonia and brain_connection is not None and callable(getattr(brain_connection, "call", None)):
         from jarvis.adapters.symphonia_brain_roles import SymphoniaBrainRoles
         maestro_brains = SymphoniaBrainRoles(brain_connection, journal=RuntimeJournal(settings.runtime_root))
+    boot_step("core_built")
     server = LocalProtocolServer(core, host=settings.core_host, port=settings.core_port, token=token,
                                  installation=installation, assistant_status=assistant_status,
                                  assistant_mode=assistant_mode, assistant_welcome=assistant_welcome,
@@ -1090,7 +1123,12 @@ async def _run_core_v2() -> int:
         await core.start()
         if callable(start_brain_connection):
             await start_brain_connection()
+        boot_step("core_started")
         await server.start()
+        boot_step("port_open")
+        RuntimeJournal(settings.runtime_root).emit(
+            "core.boot.timeline", "Étapes du démarrage de Core (secondes depuis le début du processus Core)",
+            data={**boot_steps, "prewarm_alive": prewarm.is_alive()})
         if tool_brain is not None:
             tool_brain[0].start(); tool_brain[1].start()
         print(f"Maestro Core v0.2 ready on http://{settings.core_host}:{settings.core_port}")
