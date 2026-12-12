@@ -133,6 +133,21 @@ def question_opened_work_id(ref: str) -> str:
     return QUESTION_OPENED_WORK_PREFIX + ref
 
 
+#: Emplacement de parole (`supersedes_key`) d'une question du grill, partagé par la parole qui la pose
+#: (`question_opened`) et par la prise d'acte de sa réponse à l'écran (`attention_settled`, `source.kind` `question`) :
+#: la prise d'acte remplace la question pas encore commencée, règle existante de l'ordonnanceur
+#: (`SpeechRequest.supersedes`, comme l'accusé de calibration et son analyse). Une question déjà dite n'est pas touchée.
+QUESTION_SLOT_PREFIX = "question:"
+
+
+def question_slot_key(question_id: str) -> str:
+    """L'emplacement de parole d'une question du grill : `question:<identifiant Symphonia de la question>`."""
+
+    if not isinstance(question_id, str) or not question_id or question_id != question_id.strip():
+        raise ValueError("a grill question slot needs the question's identity")
+    return QUESTION_SLOT_PREFIX + question_id
+
+
 def parse_question_opened_work_id(work_id: object) -> str | None:
     """La référence d'un `work_id` de question du grill, ou `None` pour tout autre travail."""
 
@@ -420,7 +435,7 @@ __all__ = [
     "BRAIN_CONTEXT_REQUESTED", "CONTEXT_BRIEFING_KEY", "EVENT_INTERRUPT_REASON", "EVENT_INTERRUPT_WORK_PREFIX",
     "LIVE_EVENT_FRAME", "LIVE_QUESTION_FRAME", "LIVE_SPEAK_FRAME", "LIVE_VERBATIM_FRAME", "MAX_BRIEFING_CHARS",
     "QUESTION_OPENED_WORK_PREFIX", "event_interrupt_work_id", "parse_event_interrupt_work_id",
-    "parse_question_opened_work_id", "question_opened_work_id",
+    "parse_question_opened_work_id", "question_opened_work_id", "QUESTION_SLOT_PREFIX", "question_slot_key",
     "NOTICE_CHANNEL_KEY", "NOTICE_CHANNEL_QUIET", "QUIET_HEADER", "STANDING_HEADER", "BridgeItem", "Delivery",
     "PublicationInbox", "Receipt", "briefing_line", "live_commentary", "parse_publication_work_id",
     "publication_work_id", "quiet_context_text", "quiet_context_texts", "spoken_text",

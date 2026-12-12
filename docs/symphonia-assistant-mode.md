@@ -625,6 +625,7 @@ en dernier. Fixture copiée à l'octet : `tests/fixtures/symphonia_assistant/act
 | Attente normale | `SymphoniaConnection._receive_announcements` → file des annonces ; `next_notices` | comme toute annonce : retenue tant qu'un tour de la personne est en vol (`announcement.held`), puis rendue juste après ; **jamais** la file des interruptions |
 | Parole | `SymphoniaPersonalAssistantBrainBackend._question_notice` | parole `result` de Core, `work_id` `question_opened:<announcement_id>`, **sans échéance** (la question reste ouverte jusqu'à sa réponse ; une réponse à l'écran arrive en `attention_settled`, § 7 ter, qui coupe Maestro) ; journal `announcement.relayed` avec `source_kind` / `source_id`, jamais le texte |
 | La bouche | `SpeechScheduler` | rien de particulier : le `work_id` n'est pas celui d'une interruption, la parole attend la fin de la phrase en cours de Maestro et ne parle jamais par-dessus la personne |
+| Réglée à l'écran avant d'être dite | `SymphoniaConnection._withdraw_question` ; `SpeechScheduler` (`SpeechRequest.supersedes`) | une `attention_settled` de `source {kind: "question", id}` retire de la file des annonces chaque `question_opened` de la même question pas encore confiée à Core (même poll, ou poll suivant pendant un tour en vol ; une `question_opened` servie après sa réponse dans le même poll n'y entre pas) : journal `announcement.withdrawn` (`announcement_id`, `source_id`, `settled_by`, `reason: settled_on_screen`), jamais le texte. Déjà confiée à Core, la question attend dans la file de la bouche : la question et la prise d'acte de sa réponse portent le même emplacement de parole (`supersedes_key` `question:<id>`, `question_slot_key`), la prise d'acte la remplace tant qu'elle n'a pas commencé (`voice.speech.superseded`, règle existante, comme l'accusé de calibration). Une question déjà dite n'est touchée nulle part |
 | GPT-Live | `live_commentary` (`LIVE_QUESTION_FRAME`) → `LiveFrontendSession.speak` (commentary de séance, jamais une délégation) | les faits sont encadrés : « pose cette question à la personne quand tu as fini ta phrase, avec ses choix et la recommandation, avec tes mots et brièvement (ce n'est pas un texte à lire), puis attends sa réponse ; ne choisis jamais à sa place » |
 
 - **La réponse dite** : la personne répond à Maestro ; sa phrase part au PA comme un tour ordinaire (rien de neuf côté
@@ -635,7 +636,8 @@ en dernier. Fixture copiée à l'octet : `tests/fixtures/symphonia_assistant/act
 - **Limites** : sur Realtime (`continuous_brain`, sans GPT-Live), les faits seraient dits tels quels (pas de cadre), comme
   au § 7 ter. **Non vérifié ici** : l'audio réel et un vrai GPT-Live (poste sans micro ni haut-parleur).
 - **Tests** : `tests/unit/test_grill_question_opened.py` (fil, attente du tour en vol puis parole `question_opened:`, aucun
-  tour envoyé, cadre GPT-Live, séance Live, la bouche ne coupe pas), `tests/unit/test_symphonia_assistant_contract.py`
+  tour envoyé, cadre GPT-Live, séance Live, la bouche ne coupe pas ; réglée à l'écran dans le même poll, au poll
+  suivant pendant un tour en vol, dans la file de la bouche ; déjà dite, ou une approbation : rien de retiré), `tests/unit/test_symphonia_assistant_contract.py`
   (aller-retour de la fixture).
 
 ## 8. Où l'état se lit

@@ -67,7 +67,7 @@ from jarvis.core.speech_observations import SpeechObservationFeed
 from jarvis.domain.maestro_brains import BRAINS_PATH, BrainsSnapshot, SpeechAnnouncement, observations_request
 from jarvis.domain.speech_bridge import (
     NOTICE_CHANNEL_KEY, NOTICE_CHANNEL_QUIET, BridgeItem, PublicationInbox, event_interrupt_work_id,
-    question_opened_work_id, quiet_context_texts,
+    question_opened_work_id, question_slot_key, quiet_context_texts,
 )
 from jarvis.domain.brain_notice import MAX_NOTICE_TTL_S, MIN_NOTICE_TTL_S
 from jarvis.runtime.tool_brain_ownership import UiBrainView, write_ui_brain
@@ -213,6 +213,15 @@ def _client_version() -> str:
         # argued: an unpacked product may carry no dist metadata; the module version stands in
         version = jarvis.__version__
     return version[:32]
+
+
+def _settled_question_id(item: Announcement) -> str | None:
+    """L'identifiant de la question du grill que cette annonce dit réglée à l'écran (`attention_settled`,
+    `source.kind` `question`, § 7 ter), sinon `None` (une approbation, ou toute autre annonce)."""
+
+    if item.kind != ANNOUNCEMENT_KIND_ATTENTION_SETTLED or item.source is None or item.source.kind != "question":
+        return None
+    return item.source.id
 
 
 def _utc_now() -> datetime:
@@ -953,6 +962,8 @@ class SymphoniaConnection:
         if poll.rejected_announcements:
             self._emit("announcement.rejected", "annonce du PA hors forme : écartée, rien n'est dit", level="warning",
                        data={"count": poll.rejected_announcements})
+        #: Questions du grill réglées à l'écran dans CE poll : une `question_opened` servie après sa réponse ne se pose pas.
+        settled_here: set[str] = set()
         for item in poll.announcements:
             data = {"announcement_id": item.announcement_id, "kind": item.kind, "turn_id": item.turn_id,
                     "chars": len(item.content)}
@@ -962,6 +973,16 @@ class SymphoniaConnection:
             self._seen_announcements[item.announcement_id] = None
             while len(self._seen_announcements) > self.SEEN_ANNOUNCEMENTS_MAX:
                 self._seen_announcements.popitem(last=False)
+            question_id = _settled_question_id(item)
+            if question_id is not None:
+                settled_here.add(question_id)
+                self._withdraw_question(question_id, settled_by=item.announcement_id)
+            elif (item.kind == ANNOUNCEMENT_KIND_QUESTION_OPENED and item.source is not None
+                  and item.source.id in settled_here):
+                self._emit("announcement.withdrawn", "question du grill déjà réglée à l'écran : elle ne sera pas posée",
+                           data={**data, "source_kind": item.source.kind, "source_id": item.source.id,
+                                 "reason": "settled_on_screen"})
+                continue
             if item.interrupt:
                 # Slice 13 : un fait réglé à l'écran par la personne ; Maestro s'interrompt pour en prendre acte.
                 data.update(interrupt=True, source_kind=item.source.kind if item.source is not None else None,
@@ -980,6 +1001,26 @@ class SymphoniaConnection:
             self.notice_ready.set()
         for publication in poll.publications:
             self._receive_publication(publication)
+
+    def _withdraw_question(self, question_id: str, *, settled_by: str) -> None:
+        """La personne a réglé à l'écran la question `question_id` : chaque `question_opened` de cette question encore
+        dans la file des annonces (pas encore confiée à Core) en est retirée, tracée sans texte.
+
+        Une question déjà confiée à Core n'est plus ici : elle attend dans la file de la bouche, où la prise d'acte de
+        sa réponse la remplace (même emplacement de parole, `question_slot_key`) tant qu'elle n'a pas commencé ; une
+        question déjà dite n'est touchée nulle part."""
+
+        kept: deque[Announcement] = deque()
+        for queued in self._announcements:
+            if (queued.kind == ANNOUNCEMENT_KIND_QUESTION_OPENED and queued.source is not None
+                    and queued.source.id == question_id):
+                self._emit("announcement.withdrawn", "question du grill réglée à l'écran avant d'être posée : retirée",
+                           data={"announcement_id": queued.announcement_id, "kind": queued.kind,
+                                 "source_kind": queued.source.kind, "source_id": question_id,
+                                 "settled_by": settled_by, "reason": "settled_on_screen"})
+                continue
+            kept.append(queued)
+        self._announcements = kept
 
     def _receive_publication(self, item: SpeechAnnouncement) -> None:
         """Une publication de Speech (Slice 03) : rangée dans la boîte du pont, jamais dite telle quelle.
@@ -1367,7 +1408,11 @@ class SymphoniaPersonalAssistantBrainBackend:
         self._emit("announcement.relayed", "évènement de l'écran confié à la parole de Core (interruption)",
                    data={"announcement_id": item.announcement_id, "kind": item.kind, "chars": len(item.content),
                          "interrupt": True, "source_kind": item.source.kind if item.source is not None else None})
-        return {"text": item.content, "kind": SpeechKind.RESULT.value, "supersedes_key": None,
+        question_id = _settled_question_id(item)
+        return {"text": item.content, "kind": SpeechKind.RESULT.value,
+                # La réponse à l'écran d'une question du grill occupe l'emplacement de cette question : sa prise d'acte
+                # remplace la question pas encore commencée dans la file de la bouche (`SpeechRequest.supersedes`).
+                "supersedes_key": question_slot_key(question_id) if question_id is not None else None,
                 "ttl_s": self.EVENT_INTERRUPT_TTL_S, "work_id": event_interrupt_work_id(item.announcement_id)}
 
     def _question_notice(self, item: Announcement) -> dict[str, object]:
@@ -1381,7 +1426,9 @@ class SymphoniaPersonalAssistantBrainBackend:
                    data={"announcement_id": item.announcement_id, "kind": item.kind, "chars": len(item.content),
                          "source_kind": item.source.kind if item.source is not None else None,
                          "source_id": item.source.id if item.source is not None else None})
-        return {"text": item.content, "kind": SpeechKind.RESULT.value, "supersedes_key": None, "ttl_s": None,
+        slot = (question_slot_key(item.source.id) if item.source is not None and item.source.kind == "question"
+                else None)
+        return {"text": item.content, "kind": SpeechKind.RESULT.value, "supersedes_key": slot, "ttl_s": None,
                 "work_id": question_opened_work_id(item.announcement_id)}
 
     def _legacy_report_notices(self, items: list[Announcement]) -> list[dict[str, object]]:
