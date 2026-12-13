@@ -133,6 +133,9 @@ class LiveFrontendSession:
         self._request_last_input_ns: int | None = None
         self._request_model_spoke = False
         self._request_model_delta = ""
+        #: Une parole de la personne (même un fragment) a été transcrite depuis l'ouverture de la séance ou la
+        #: dernière délégation : sans elle, une délégation vide n'a rien perdu (réveil, bruit), jamais un « pas entendu ».
+        self._user_spoke_since_delegation = False
         self.request_stale_gap_s = REQUEST_STALE_GAP_S
         self._brain_orchestration = brain_orchestration
         self._lifecycle_owner = lifecycle_owner
@@ -360,7 +363,13 @@ class LiveFrontendSession:
         self._request_deltas.clear()
         self._request_bytes = 0
         self._request_model_spoke, self._request_model_delta = False, ""
+        self._user_spoke_since_delegation = False
         return text
+
+    def user_spoke_since_delegation(self) -> bool:
+        """La personne a-t-elle dit quelque chose (transcrit) depuis l'ouverture ou la dernière délégation ?"""
+
+        return self._user_spoke_since_delegation
 
     def release_pending_request(self) -> None:
         self._request_held = False
@@ -596,6 +605,8 @@ class LiveFrontendSession:
             self.input_observation_revision += 1
             self._continue_request(event.observation.monotonic_ns)
             self._note_request_delta(event.payload.delta)
+            if event.payload.delta.strip():
+                self._user_spoke_since_delegation = True
         elif isinstance(event.payload, AssistantTranscriptDelta) and not self._request_held and self._request_deltas:
             # Le modèle a parlé pendant la demande. Ce n'est pas une fin de
             # demande : un « mm » ou une relance pendant une pause de
