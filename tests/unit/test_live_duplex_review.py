@@ -403,6 +403,8 @@ async def test_delegation_without_request_text_never_submits_an_empty_turn(tmp_p
     wire, core = LiveWire(), BrainCore()
     journal = RuntimeJournal(tmp_path)
     session = await live_session(wire, core, journal=journal)
+    # La personne a parlé mais sa demande est perdue (fragments évincés) : l'avis « pas entendu » reste dû.
+    session._user_spoke_since_delegation = True
     reader = drain(session)
     try:
         wire.push({"type": "session.delegation.created", "event_id": "d1", "offset_ms": 40,
@@ -426,9 +428,32 @@ async def test_delegation_without_request_text_never_submits_an_empty_turn(tmp_p
     assert [(item["delegation_id"], item["content"]) for item in notices] == [("item-c", NOT_HEARD_NOTICE)]
 
 
+async def test_a_delegation_before_the_person_said_anything_is_dropped_silently(tmp_path):
+    """Réveil, 600 ms avant la première parole : aucun avis « je n'ai pas bien entendu » (trace 2026-12-13 20:22:30)."""
+    wire, core = LiveWire(), BrainCore()
+    journal = RuntimeJournal(tmp_path)
+    session = await live_session(wire, core, journal=journal)
+    reader = drain(session)
+    try:
+        wire.push({"type": "session.delegation.created", "event_id": "d1", "offset_ms": 40,
+                   "delegation": {"id": "item-early", "type": "delegation", "target": "client"}})
+        async with asyncio.timeout(2):
+            while not session._delegations._seen or session._delegations._tasks:
+                await asyncio.sleep(0)
+        await asyncio.sleep(.05)
+    finally:
+        await asyncio.wait_for(session.close(), 3)
+        await asyncio.wait_for(reader, 1)
+    assert core.turns == []
+    assert [message for message in wire.sent if message["type"] == "session.commentary.append"] == []
+    rows = [row for row in read_jsonl_tail(journal.trace_path) if row["kind"] == "voice.live.delegation"]
+    assert [row["data"]["status"] for row in rows] == ["offered", "empty_request_nothing_said"]
+
+
 async def test_a_repeated_empty_delegation_gets_one_notice_and_no_turn():
     wire, core = LiveWire(), BrainCore()
     session = await live_session(wire, core)
+    session._user_spoke_since_delegation = True  # la personne a parlé, la demande est perdue
     reader = drain(session)
     try:
         for _ in range(2):
@@ -569,6 +594,37 @@ async def test_per_word_deltas_rebuild_the_sentence_without_inserted_separators(
             while not core.turns:
                 await asyncio.sleep(0)
         assert core.turns[0][1]["content"] == "Jarvis, lance-moi une analyse détaillée du dépôt."
+    finally:
+        await asyncio.wait_for(session.close(), 3)
+        await asyncio.wait_for(reader, 1)
+
+
+async def test_a_reflex_acknowledgement_is_wanted_only_when_the_voice_has_said_nothing():
+    """Au plus un accusé sans contenu par demande : GPT-Live a dit « Je m'en occupe » -> pas d'accusé 0 ;
+    le « toujours dessus » (1) seulement après un long silence de la voix."""
+    from jarvis.domain.speech_bridge import REFLEX_STILL_QUIET_S, reflex_work_id
+
+    wire, core = LiveWire(), BrainCore()
+    session = await live_session(wire, core)
+    reader = drain(session)
+    first, second = reflex_work_id("c", 0), reflex_work_id("c", 1)
+    clock = [1_000_000_000_000]
+    session._monotonic_ns = lambda: clock[0]
+    try:
+        user_says(wire, "i0", "Ouvre mon agenda", 0)
+        async with asyncio.timeout(1):
+            while session.input_observation_revision < 1:
+                await asyncio.sleep(0)
+        assert session.reflex_wanted(first) == (True, ""), "la voix n'a rien dit : l'accusé 0 reste permis"
+        model_says(wire, "o0", "Je m'en occupe.", 100)
+        async with asyncio.timeout(1):
+            while not session._model_spoke_since_user:
+                await asyncio.sleep(0)
+        assert session.reflex_wanted(first) == (False, "voice_already_acknowledged")
+        assert session.reflex_wanted(second) == (False, "voice_spoke_recently")
+        clock[0] += int((REFLEX_STILL_QUIET_S + 1) * 1e9)
+        assert session.reflex_wanted(second) == (True, ""), "longue attente sans parole : « toujours dessus » permis"
+        assert session.reflex_wanted("speech:other") == (True, ""), "ne vise que les accusés réflexes"
     finally:
         await asyncio.wait_for(session.close(), 3)
         await asyncio.wait_for(reader, 1)

@@ -23,7 +23,7 @@ from jarvis.domain.v2 import (
     SpeechProvenance,
     SpeechRequest,
 )
-from jarvis.domain.speech_bridge import is_opening_work_id
+from jarvis.domain.speech_bridge import is_opening_work_id, is_reflex_work_id
 from jarvis.domain.reflex_policy import ReflexAction, ReflexDecision, decide_reflex
 from jarvis.domain.voice_frontend import VoiceReflexRequest
 from jarvis.domain.speech_presentation import (
@@ -54,6 +54,10 @@ from jarvis.domain.voice_playback import (
 # pour connaître un nom de canal, et le contrat de transport est
 # `docs/handoff-realtime-brain/docs/05-event-contracts.md`, pas un module.
 BRAIN_SPEECH_REQUESTED = "brain.speech.requested"
+#: Marqueur, dans le travail affiché, d'une parole de résultat encore attendue (l'orbe reste « en réflexion »).
+RESULT_SPEECH_PREFIX = "result_speech:"
+#: Au plus ce temps après la fin du tour du PA : la parole du résultat n'est pas venue, l'orbe repasse à l'écoute.
+RESULT_SPEECH_WAIT_S = 60.0
 BRAIN_TURN_ACCEPTED = "brain.turn.accepted"
 BRAIN_STATE_UPDATED = "brain.state.updated"
 BRAIN_INTENT_REVISED = "brain.intent.revised"
@@ -496,6 +500,9 @@ class SpeechScheduler:
         # finir sans rien dire. Sert à la couleur de l'orbe
         # (`PersistentVoiceRuntime.brain_work`).
         self.on_brain_busy = on_brain_busy
+        #: Parole du résultat attendue après un tour du PA fini (`speech_pending`) : marqueurs et leurs échéances.
+        self.result_speech_wait_s = RESULT_SPEECH_WAIT_S
+        self._result_speech_timers: dict[str, asyncio.TimerHandle] = {}
         self._busy_work: set[str] = set()
         self.output_timeout_s = self.OUTPUT_TIMEOUT_S if output_timeout_s is None else output_timeout_s
         self.live_completion_grace_ms = (self.LIVE_COMPLETION_GRACE_MS if live_completion_grace_ms is None
@@ -723,6 +730,9 @@ class SpeechScheduler:
         # Sans notification : la voix repasse au fond et remet elle-même son
         # affichage à zéro (`PersistentVoiceRuntime` au mute).
         self._busy_work.clear()
+        for timer in self._result_speech_timers.values():
+            timer.cancel()
+        self._result_speech_timers.clear()
         self._idle.set()
         self.note_user_speech(False)
 
@@ -1829,7 +1839,7 @@ class SpeechScheduler:
         # lui-même la `brain.speech.requested` quand un échec mérite d'être dit
         # (Décision 13) ; en fabriquer une ici remettrait de la politique de
         # parole dans la surface.
-        await self._track_busy_work(message_type, payload)
+        await self._track_busy_work(message_type, payload, correlation_id=envelope.correlation_id)
 
     def _start_briefing(self, payload: dict) -> None:
         """Injecter un contexte discret de Speech dans la séance, hors du fil des évènements (un append Live attend son
@@ -1875,7 +1885,7 @@ class SpeechScheduler:
                 return
         self._trace(SPEECH_BRIEFING_APPENDED, "Contexte discret de Speech injecté dans la séance", data=data)
 
-    async def _track_busy_work(self, message_type: str, payload: dict) -> None:
+    async def _track_busy_work(self, message_type: str, payload: dict, *, correlation_id: object = None) -> None:
         """Suivre le travail du cerveau en cours, pour l'affichage seulement.
 
         `brain.work.started` ouvre un travail, `completed` / `failed` le
@@ -1891,8 +1901,14 @@ class SpeechScheduler:
             busy.add(work_id)
         elif message_type in (BRAIN_WORK_COMPLETED, BRAIN_WORK_FAILED) and valid:
             busy.discard(work_id)
+            if payload.get("speech_pending") is True:
+                # Le tour du PA est fini mais sa parole (Speech) ne l'est pas : l'orbe reste « en réflexion » jusqu'à
+                # ce que cette parole commence, au plus `RESULT_SPEECH_WAIT_S` (puis retour à l'écoute).
+                self._expect_result_speech(busy, correlation_id if isinstance(correlation_id, str) and correlation_id else work_id)
         elif message_type == BRAIN_STATE_UPDATED and isinstance(payload.get("active_work_ids"), (list, tuple)):
+            expected = {item for item in busy if item.startswith(RESULT_SPEECH_PREFIX)}
             busy &= {item for item in payload["active_work_ids"] if isinstance(item, str)}
+            busy |= expected
         elif message_type == BRAIN_INTENT_REVISED:
             for field in ("superseded_work_ids", "cancelled_work_ids"):
                 if isinstance(payload.get(field), (list, tuple)):
@@ -1902,6 +1918,34 @@ class SpeechScheduler:
         while len(busy) > 128:
             busy.pop()
         await self._set_busy_work(busy)
+
+    def _expect_result_speech(self, busy: set[str], correlation: str) -> None:
+        """Marquer « la parole du résultat de ce tour est attendue » dans l'ensemble du travail affiché."""
+
+        marker = RESULT_SPEECH_PREFIX + correlation[:200]
+        busy.add(marker)
+        previous = self._result_speech_timers.pop(marker, None)
+        if previous is not None:
+            previous.cancel()
+        loop = asyncio.get_running_loop()
+        self._result_speech_timers[marker] = loop.call_later(
+            self.result_speech_wait_s, lambda: asyncio.ensure_future(self._settle_result_speech(marker, "timeout")))
+
+    async def _settle_result_speech(self, marker: str | None, reason: str) -> None:
+        """La parole attendue a commencé (ou le délai est écoulé) : l'orbe peut quitter la réflexion."""
+
+        markers = [marker] if marker is not None else [item for item in self._busy_work
+                                                       if item.startswith(RESULT_SPEECH_PREFIX)]
+        markers = [item for item in markers if item in self._busy_work]
+        for item in markers:
+            timer = self._result_speech_timers.pop(item, None)
+            if timer is not None:
+                timer.cancel()
+        if not markers or self._stopping:
+            return
+        self._trace("voice.result_speech_settled", "Parole du résultat : l'attente affichée se termine",
+                    data={"conversation_id": self.conversation_id, "reason": reason, "count": len(markers)})
+        await self._set_busy_work(self._busy_work - set(markers))
 
     async def _set_busy_work(self, busy: set[str]) -> None:
         was_busy = bool(self._busy_work)
@@ -2179,6 +2223,13 @@ class SpeechScheduler:
         """
         if request.is_expired(self.clock.now()):
             return SpeechCandidateStatus.EXPIRED, "ttl"
+        if is_reflex_work_id(request.work_id):
+            # Un accusé sans contenu : la voix qui a déjà parlé (« Je m'en occupe » à la délégation) n'en redit pas.
+            wanted = getattr(self.session, "reflex_wanted", None)
+            if callable(wanted):
+                keep, why = wanted(request.work_id)
+                if not keep:
+                    return SpeechCandidateStatus.SUPERSEDED, why
         candidate = self._candidates.get(request.id)
         if candidate is not None and candidate.chunk.chain_id in self._blocked_chains:
             return SpeechCandidateStatus.SUPERSEDED, "interrupted_chain"
@@ -3050,6 +3101,8 @@ class SpeechScheduler:
                 started_recorded = bool(started_ref)
                 self._trace(SPEECH_STARTED, "Speech generation requested", data={
                     **self._fields(request), "output_id": output_id, **started_ref})
+                if not is_reflex_work_id(getattr(request, "work_id", None)):
+                    await self._settle_result_speech(None, "speech_started")
             await self._await_output(active)
         except asyncio.CancelledError:
             self._invalidate_presentation(active, "start_cancelled")

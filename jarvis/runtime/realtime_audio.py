@@ -492,15 +492,31 @@ class SoundDeviceRealtimeAudio:
             self.journal.emit(kind, "Audio device lifecycle", level=level,
                               data={"audio_instance_id": self.audio_instance_id, **data})
 
-    def _native(self, operation: str, fn, *args) -> asyncio.Task:
+    def _native(self, operation: str, fn, *args, recoverable: bool = False) -> asyncio.Task:
+        """Lancer une opération PortAudio hors boucle.
+
+        Un échec coupe la sortie (`_output_unavailable`), sauf si l'opération est
+        `recoverable` (drain Live, qui peut courir contre un abort de barge-in :
+        flux déjà arrêté). Là, la sortie n'est pas coupée : un abort sérialisé
+        remet le flux dans un état connu et rouvre la sortie (`_stop_owned`).
+        Sans cela, une seule exception muait la voix pour toute la session
+        (poste réel, 13/12/2026 : live-drain/PortAudioError juste après un barge-in).
+        """
         task = asyncio.create_task(asyncio.to_thread(fn, *args), name=f"jarvis-audio-{operation}")
         self._native_tasks.add(task)
         def finished(done):
             self._native_tasks.discard(done)
             if not done.cancelled() and (error := done.exception()) is not None:
-                self._output_unavailable = True
-                self._device_trace("audio.native_failed", level="error", code="audio_native_failed",
-                                   operation=operation, exception_type=type(error).__name__)
+                recover = recoverable and not self._closing
+                if not recover:
+                    self._output_unavailable = True
+                self._device_trace("audio.native_failed", level="warning" if recover else "error",
+                                   code="audio_native_failed", operation=operation,
+                                   exception_type=type(error).__name__, recovering=recover)
+                if recover:
+                    # Personne n'attend cette tâche : on consomme son exception.
+                    self._request_output_stop().add_done_callback(
+                        lambda t: t.cancelled() or t.exception())
         task.add_done_callback(finished)
         return task
 
@@ -1237,7 +1253,12 @@ class SoundDeviceRealtimeAudio:
         with self._output_lock:
             if self._output is not stream or self._closing or epochs != (self._output_epoch, self._playback_epoch):
                 return False
-            stream.stop(ignore_errors=False)
+            try:
+                stream.stop(ignore_errors=False)
+            except Exception as exc:
+                # Flux déjà arrêté/abandonné par un barge-in concurrent : l'état visé est atteint.
+                if not _is_stream_already_stopped(exc):
+                    raise
             self._output_stopped = True
             return True
 
@@ -1254,7 +1275,7 @@ class SoundDeviceRealtimeAudio:
             return False
         self._live_drain_token += 1
         token = self._live_drain_token
-        task = self._native("live-drain", self._checked_drain, stream, epochs)
+        task = self._native("live-drain", self._checked_drain, stream, epochs, recoverable=True)
         self._live_drain_task = task
         self._live_drain_epochs = epochs
         try:
@@ -1267,7 +1288,7 @@ class SoundDeviceRealtimeAudio:
         except asyncio.CancelledError:
             raise
         except Exception:
-            self._output_unavailable = True
+            # Récupération déjà demandée par `_native` (abort + réouverture paresseuse).
             return False
 
     @property
@@ -1290,7 +1311,7 @@ class SoundDeviceRealtimeAudio:
         except asyncio.CancelledError:
             raise
         except Exception:
-            self._output_unavailable = True
+            # Récupération déjà demandée par `_native` (abort + réouverture paresseuse).
             return False
         return bool(
             result and token == self._live_drain_token and not self._closing
@@ -1326,7 +1347,14 @@ class SoundDeviceRealtimeAudio:
     async def _stop_owned(self) -> bool:
         if self._start_task is not None:
             await asyncio.gather(asyncio.shield(self._start_task), return_exceptions=True)
-        stopped = await asyncio.shield(self._native("abort", self._abort_output))
+        was_unavailable = self._output_unavailable
+        try:
+            stopped = await asyncio.shield(self._native("abort", self._abort_output))
+        except Exception as exc:
+            # Irrécupérable : la sortie reste coupée, mais jamais en silence.
+            self._device_trace("audio.output_lost", level="error", code="audio_output_lost",
+                               operation="abort", exception_type=type(exc).__name__)
+            raise
         if not stopped:
             return False
         if self.capture is not None:
@@ -1335,6 +1363,9 @@ class SoundDeviceRealtimeAudio:
         if not self._closing:
             self._output_unavailable = False
         self._device_trace("audio.output_stopped", cleanup_pending=False)
+        if was_unavailable and not self._closing:
+            self._device_trace("audio.output_recovered", code="audio_output_recovered",
+                               cleanup_pending=False)
         return True
 
     def _abort_output(self) -> bool:

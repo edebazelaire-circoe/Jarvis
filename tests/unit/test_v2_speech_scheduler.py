@@ -1368,3 +1368,56 @@ async def test_brain_busy_follows_open_work_and_never_sticks():
     await work("started", "w4")
     await scheduler.handle_core_event(brain_envelope("brain.intent.revised", {"revision": 1, "cancelled_work_ids": ["w4"]}))
     assert seen == [True, False, True, False, True, False]
+
+
+async def test_brain_busy_holds_until_the_result_speech_when_speech_is_pending():
+    """Le PA a fini mais Speech n'a rien dit : l'orbe reste en réflexion, puis rend l'écoute au bout du délai."""
+
+    seen: list[bool] = []
+    scheduler = build_scheduler(FakeCore(), FakeVoiceSession())
+    scheduler.on_brain_busy = seen.append
+    scheduler.result_speech_wait_s = 0.05
+
+    await scheduler.handle_core_event(brain_envelope("brain.work.started", {"work_id": "w1"}))
+    await scheduler.handle_core_event(brain_envelope(
+        "brain.work.completed", {"work_id": "w1", "speech_pending": True}))
+    assert seen == [True], "la fin du tour ne rend pas l'écoute : la parole du résultat vient"
+    # Un état durable sans travail actif ne retire pas l'attente de la parole.
+    await scheduler.handle_core_event(brain_envelope("brain.state.updated", {"revision": 1, "active_work_ids": []}))
+    assert seen == [True]
+    await asyncio.sleep(0.15)
+    assert seen == [True, False], "délai borné : retour à l'écoute"
+
+
+async def test_brain_busy_ends_when_the_result_speech_starts():
+    seen: list[bool] = []
+    scheduler = build_scheduler(FakeCore(), FakeVoiceSession())
+    scheduler.on_brain_busy = seen.append
+
+    await scheduler.handle_core_event(brain_envelope("brain.work.started", {"work_id": "w1"}))
+    await scheduler.handle_core_event(brain_envelope(
+        "brain.work.completed", {"work_id": "w1", "speech_pending": True}))
+    await scheduler._settle_result_speech(None, "speech_started")
+    assert seen == [True, False]
+
+
+async def test_brain_busy_without_speech_pending_ends_with_the_work():
+    seen: list[bool] = []
+    scheduler = build_scheduler(FakeCore(), FakeVoiceSession())
+    scheduler.on_brain_busy = seen.append
+    await scheduler.handle_core_event(brain_envelope("brain.work.started", {"work_id": "w1"}))
+    await scheduler.handle_core_event(brain_envelope("brain.work.completed", {"work_id": "w1"}))
+    assert seen == [True, False]
+
+
+async def test_a_reflex_request_is_superseded_when_the_voice_says_it_is_not_wanted():
+    from jarvis.domain.speech_bridge import reflex_work_id
+    from jarvis.domain.speech_presentation import SpeechCandidateStatus
+
+    session = FakeVoiceSession()
+    session.reflex_wanted = lambda work_id: (False, "voice_already_acknowledged")
+    scheduler = build_scheduler(FakeCore(), session)
+    request = SpeechRequest(conversation_id="conv", text="Je m'en occupe.", kind=SpeechKind.ACK,
+                            correlation_id="c", work_id=reflex_work_id("c", 0))
+    status, reason = scheduler._eligibility(request)
+    assert (status, reason) == (SpeechCandidateStatus.SUPERSEDED, "voice_already_acknowledged")
