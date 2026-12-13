@@ -304,3 +304,40 @@ async def test_a_failed_output_open_does_not_leak_the_input_stream(monkeypatch):
         await audio.start()
 
     assert opened and opened[0].closed is True
+
+
+async def test_a_live_drain_failing_after_a_barge_in_does_not_mute_the_voice():
+    """13/12/2026 : barge-in puis live-drain/PortAudioError, et plus aucun son jusqu'à la fin de session."""
+
+    class PortAudioError(Exception):
+        pass
+
+    class DrainRacesAbort(FakeOutputStream):
+        def stop(self, *, ignore_errors=True) -> None:
+            raise PortAudioError("Error stopping stream: Unanticipated host error [PaErrorCode -9999]", -9999)
+
+    audio = SoundDeviceRealtimeAudio()
+    stream = DrainRacesAbort()
+    audio._output = stream
+
+    assert await audio.stop_output() is True  # le barge-in
+    assert await audio.confirm_live_output_quiescence() is False  # le drain échoue
+    await _until(lambda: not audio.cleanup_pending)  # récupération sérialisée
+
+    assert audio._output_unavailable is False
+    await audio.play_b64(pcm_b64(1))
+    assert len(stream.writes) == 1
+
+
+async def test_a_live_drain_on_an_already_stopped_stream_is_quiescent():
+    class PortAudioError(Exception):
+        pass
+
+    class Stopped(FakeOutputStream):
+        def stop(self, *, ignore_errors=True) -> None:
+            raise PortAudioError("Error stopping stream: Stream is stopped", -9983)
+
+    audio = SoundDeviceRealtimeAudio()
+    audio._output = Stopped()
+    assert await audio.confirm_live_output_quiescence() is True
+    assert audio._output_unavailable is False
