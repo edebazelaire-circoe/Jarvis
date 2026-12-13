@@ -360,10 +360,28 @@ async def test_a_repeated_delegation_event_is_one_pa_turn(maestro):
     assert len(live.journal.delegation("brain_turn_submitted")) == 1
 
 
-async def test_a_delegation_with_no_words_is_never_sent_and_gpt_live_is_told_once(maestro):
+async def test_a_delegation_before_any_words_is_dropped_without_a_notice(maestro):
     live = await open_live(maestro)
     try:
-        live.delegate("deleg-empty")  # aucune transcription : rien à transmettre
+        live.delegate("deleg-early")  # la personne n'a encore rien dit : rien à transmettre, rien à redemander
+        live.delegate("deleg-early")
+        await until(lambda: any(data["status"] == "empty_request_nothing_said"
+                                for data in live.journal.of("voice.live.delegation")))
+        await live.settle()
+        await asyncio.sleep(0.2)
+    finally:
+        await live.close()
+
+    assert dispatches(maestro.symphonia) == [] and live.appends() == []
+    assert [data["status"] for data in live.journal.of("voice.live.delegation")] == [
+        "offered", "duplicate", "empty_request_nothing_said"]
+
+
+async def test_a_delegation_with_lost_words_is_never_sent_and_gpt_live_is_told_once(maestro):
+    live = await open_live(maestro)
+    try:
+        live.session._user_spoke_since_delegation = True  # la personne a parlé, sa demande est perdue
+        live.delegate("deleg-empty")  # aucune transcription retenue : rien à transmettre
         live.delegate("deleg-empty")
         await until(lambda: live.appends())
         await live.settle()

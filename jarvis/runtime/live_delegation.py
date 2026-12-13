@@ -214,8 +214,18 @@ class LiveDelegationController:
             if self._stale(trigger):
                 return
             await self.session.flush_observations()
+            # Lu AVANT la prise : `take_pending_request` remet le drapeau à zéro. Séance sans le drapeau : on suppose
+            # que la personne a parlé (le doute garde l'avis « pas entendu »).
+            spoke_probe = getattr(self.session, "user_spoke_since_delegation", None)
+            user_spoke = bool(spoke_probe()) if callable(spoke_probe) else True
             take = getattr(self.session, "take_pending_request", None)
             text = take() if callable(take) else self.session.pending_request_text()
+            if not text and not user_spoke:
+                # Réveil à peine entendu : la personne n'a encore rien dit, il n'y a rien à lui redemander. La
+                # délégation tombe en silence (GPT-Live a pu dire « je m'en occupe » de lui-même, rien d'autre ne suit).
+                self._trace("empty_request_nothing_said", offset_ms=trigger.offset_ms,
+                            delegation_id=trigger.delegation_id)
+                return
             if not text:
                 # Aucun tour vide ne part : mieux vaut perdre une délégation
                 # qu'inventer une demande que l'utilisateur n'a pas faite.

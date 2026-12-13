@@ -46,7 +46,6 @@ from jarvis.protocol.server import LocalProtocolServer
 from jarvis.runtime import realtime_audio
 from jarvis.runtime import voice_profiles as vp
 from jarvis.runtime.journal import RuntimeJournal
-from jarvis.runtime.live_delegation import NOT_HEARD_NOTICE
 from jarvis.runtime.live_frontend_session import LiveFrontendSession
 from jarvis.runtime.live_voice_runtime import LiveVoiceRuntime
 from jarvis.runtime.realtime_frontend_session import RealtimeFrontendSession
@@ -320,9 +319,11 @@ async def run_duplex(tmp_path: Path) -> tuple[Ledger, Journal]:
         async def step(task: Task) -> None:
             before, spoken_before = len(dispatches(stack.symphonia)), len(driver.spoken())
             if task is SILENCE:
-                # GPT-Live délègue sur un bruit : aucune parole transcrite. Rien ne part au PA, GPT-Live le sait.
+                # GPT-Live délègue sur un bruit : aucune parole transcrite. Rien ne part au PA, et GPT-Live n'en dit rien
+                # (la personne n'a rien dit : aucun « je n'ai pas bien entendu »).
                 driver.delegate()
-                await until(lambda: len(driver.spoken()) > spoken_before)
+                await until(lambda: any(data["status"] == "empty_request_nothing_said"
+                                        for data in journal.of("voice.live.delegation")))
                 await driver.settle()
             elif not task.business:
                 for word in task.words:
@@ -661,8 +662,8 @@ async def test_the_same_french_task_list_converges_on_both_assistant_composition
         # La panne du PA est dite telle quelle, et rien d'autre sur cette tâche.
         assert ledger.spoken[PANNE.key] == [FAILURE_TEXT]
 
-    # Silence : rien au PA ; GPT-Live, qui avait délégué, est prévenu une fois ; le retour arrière se tait.
-    assert duplex.spoken["silence"] == [NOT_HEARD_NOTICE] and continuous.spoken["silence"] == []
+    # Silence : rien au PA, et personne n'est prévenu d'une demande que la personne n'a pas faite ; le retour arrière se tait.
+    assert duplex.spoken["silence"] == [] and continuous.spoken["silence"] == []
 
     # Parole simultanée : l'interjection n'atteint pas le PA et rien n'est redit. Duplex laisse le fournisseur gérer
     # la coupure (la réponse du PA reste donnée à GPT-Live, une fois) ; le retour arrière coupe sa lecture

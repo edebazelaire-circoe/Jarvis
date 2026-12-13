@@ -174,6 +174,19 @@ def is_reflex_work_id(work_id: object) -> bool:
     return isinstance(work_id, str) and work_id.startswith(REFLEX_WORK_PREFIX)
 
 
+def reflex_index(work_id: object) -> int | None:
+    """L'index (0 = accusé, 1 = « toujours dessus ») d'un `work_id` d'accusé réflexe, sinon `None`."""
+
+    if not is_reflex_work_id(work_id):
+        return None
+    head = str(work_id)[len(REFLEX_WORK_PREFIX):].split(":", 1)[0]
+    return int(head) if head.isdigit() else None
+
+
+#: Silence minimal de la voix avant le « toujours dessus » : un accusé sans contenu ne vient qu'après une longue attente.
+REFLEX_STILL_QUIET_S = 15.0
+
+
 def _sentence(text: str) -> str:
     text = " ".join(text.split())
     return text if text[-1:] in ".!?…" else text + "."
