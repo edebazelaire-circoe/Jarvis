@@ -2223,6 +2223,13 @@ class SpeechScheduler:
         """
         if request.is_expired(self.clock.now()):
             return SpeechCandidateStatus.EXPIRED, "ttl"
+        if is_reflex_work_id(request.work_id):
+            # Un accusé sans contenu : la voix qui a déjà parlé (« Je m'en occupe » à la délégation) n'en redit pas.
+            wanted = getattr(self.session, "reflex_wanted", None)
+            if callable(wanted):
+                keep, why = wanted(request.work_id)
+                if not keep:
+                    return SpeechCandidateStatus.SUPERSEDED, why
         candidate = self._candidates.get(request.id)
         if candidate is not None and candidate.chunk.chain_id in self._blocked_chains:
             return SpeechCandidateStatus.SUPERSEDED, "interrupted_chain"

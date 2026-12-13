@@ -1408,3 +1408,16 @@ async def test_brain_busy_without_speech_pending_ends_with_the_work():
     await scheduler.handle_core_event(brain_envelope("brain.work.started", {"work_id": "w1"}))
     await scheduler.handle_core_event(brain_envelope("brain.work.completed", {"work_id": "w1"}))
     assert seen == [True, False]
+
+
+async def test_a_reflex_request_is_superseded_when_the_voice_says_it_is_not_wanted():
+    from jarvis.domain.speech_bridge import reflex_work_id
+    from jarvis.domain.speech_presentation import SpeechCandidateStatus
+
+    session = FakeVoiceSession()
+    session.reflex_wanted = lambda work_id: (False, "voice_already_acknowledged")
+    scheduler = build_scheduler(FakeCore(), session)
+    request = SpeechRequest(conversation_id="conv", text="Je m'en occupe.", kind=SpeechKind.ACK,
+                            correlation_id="c", work_id=reflex_work_id("c", 0))
+    status, reason = scheduler._eligibility(request)
+    assert (status, reason) == (SpeechCandidateStatus.SUPERSEDED, "voice_already_acknowledged")

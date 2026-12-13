@@ -254,7 +254,7 @@ class SymphoniaTimings:
     #: Speech pour tout (réponses du Human, Q3) : sans briefing, UN accusé réflexe de Voice après ce délai, puis au plus
     #: un « toujours là-dessus » après le second. Réglages, jamais des constantes de logique ; 0 = pas d'accusé.
     reflex_ack_delay_s: float = 1.2
-    still_on_it_delay_s: float = 10.0
+    still_on_it_delay_s: float = 20.0
     #: Échéance dure du briefing (Q2 : 12 s) : la valeur par défaut ; le réglage de Speech `briefing_deadline_ms`, lu
     #: avec les rôles, la remplace. Ni accusé réflexe ni attente n'en dépassent la fin (+ `REFLEX_WINDOW_GRACE_S`).
     briefing_deadline_s: float = 12.0
@@ -1897,7 +1897,9 @@ class SymphoniaPersonalAssistantBrainBackend:
         delays = (timings.reflex_ack_delay_s, timings.still_on_it_delay_s)
         try:
             for index, delay in enumerate(delays):
-                if delay <= 0 or delay > window:
+                # La fenêtre du briefing borne l'accusé : le « toujours dessus » (index 1) est justement ce qui se dit
+                # quand le briefing tarde, après une longue attente (la voix en juge le silence, `reflex_wanted`).
+                if delay <= 0 or (index == 0 and delay > window):
                     self._emit("ack.suppressed", "accusé réflexe non prévu : délai nul ou hors de l'échéance du briefing",
                                data={**ids, "index": index, "reason": "not_configured"})
                     return

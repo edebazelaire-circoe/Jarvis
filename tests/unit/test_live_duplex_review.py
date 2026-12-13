@@ -597,3 +597,34 @@ async def test_per_word_deltas_rebuild_the_sentence_without_inserted_separators(
     finally:
         await asyncio.wait_for(session.close(), 3)
         await asyncio.wait_for(reader, 1)
+
+
+async def test_a_reflex_acknowledgement_is_wanted_only_when_the_voice_has_said_nothing():
+    """Au plus un accusé sans contenu par demande : GPT-Live a dit « Je m'en occupe » -> pas d'accusé 0 ;
+    le « toujours dessus » (1) seulement après un long silence de la voix."""
+    from jarvis.domain.speech_bridge import REFLEX_STILL_QUIET_S, reflex_work_id
+
+    wire, core = LiveWire(), BrainCore()
+    session = await live_session(wire, core)
+    reader = drain(session)
+    first, second = reflex_work_id("c", 0), reflex_work_id("c", 1)
+    clock = [1_000_000_000_000]
+    session._monotonic_ns = lambda: clock[0]
+    try:
+        user_says(wire, "i0", "Ouvre mon agenda", 0)
+        async with asyncio.timeout(1):
+            while session.input_observation_revision < 1:
+                await asyncio.sleep(0)
+        assert session.reflex_wanted(first) == (True, ""), "la voix n'a rien dit : l'accusé 0 reste permis"
+        model_says(wire, "o0", "Je m'en occupe.", 100)
+        async with asyncio.timeout(1):
+            while not session._model_spoke_since_user:
+                await asyncio.sleep(0)
+        assert session.reflex_wanted(first) == (False, "voice_already_acknowledged")
+        assert session.reflex_wanted(second) == (False, "voice_spoke_recently")
+        clock[0] += int((REFLEX_STILL_QUIET_S + 1) * 1e9)
+        assert session.reflex_wanted(second) == (True, ""), "longue attente sans parole : « toujours dessus » permis"
+        assert session.reflex_wanted("speech:other") == (True, ""), "ne vise que les accusés réflexes"
+    finally:
+        await asyncio.wait_for(session.close(), 3)
+        await asyncio.wait_for(reader, 1)

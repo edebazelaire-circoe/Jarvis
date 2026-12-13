@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import time
 from collections import OrderedDict, deque
 from dataclasses import replace
 import uuid
@@ -10,7 +11,8 @@ import uuid
 from jarvis.adapters.openai_live_frontend import OpenAILiveFrontend, aiohttp_live_connector
 from jarvis.domain.live_prompt import ASSISTANT_PROMPT_COMPATIBILITY
 from jarvis.domain.prompt_registry import PromptTarget
-from jarvis.domain.speech_bridge import live_commentary, parse_publication_work_id, is_reflex_work_id
+from jarvis.domain.speech_bridge import (REFLEX_STILL_QUIET_S, live_commentary, parse_publication_work_id,
+                                         is_reflex_work_id, reflex_index)
 from jarvis.domain.v2 import PlaybackCursor, ProtocolEnvelope, SpeechRequest
 from jarvis.domain.voice_architecture import DuplexVoiceConfig, VoiceModelRef
 from jarvis.domain.voice_events import (
@@ -136,6 +138,11 @@ class LiveFrontendSession:
         #: Une parole de la personne (même un fragment) a été transcrite depuis l'ouverture de la séance ou la
         #: dernière délégation : sans elle, une délégation vide n'a rien perdu (réveil, bruit), jamais un « pas entendu ».
         self._user_spoke_since_delegation = False
+        #: Voix de GPT-Live : a-t-il dit des mots depuis les derniers mots de la personne, et quand pour la dernière fois.
+        #: Sert à écarter un accusé réflexe sans contenu quand il a déjà parlé (`reflex_wanted`).
+        self._model_spoke_since_user = False
+        self._last_model_words_ns: int | None = None
+        self._monotonic_ns = time.monotonic_ns
         self.request_stale_gap_s = REQUEST_STALE_GAP_S
         self._brain_orchestration = brain_orchestration
         self._lifecycle_owner = lifecycle_owner
@@ -333,6 +340,27 @@ class LiveFrontendSession:
             })
         except Exception:
             pass
+
+    def _note_model_words(self, delta: str) -> None:
+        if delta.strip():
+            self._model_spoke_since_user = True
+            self._last_model_words_ns = self._monotonic_ns()
+
+    def reflex_wanted(self, work_id: object) -> tuple[bool, str]:
+        """Un accusé réflexe sans contenu a-t-il encore sa place ? (au plus UN accusé par demande, jamais sur des mots.)
+
+        Accusé 0 : non si GPT-Live a déjà dit des mots depuis ceux de la personne (« Je m'en occupe. » à la
+        délégation). « Toujours dessus » (1) : non si la voix a parlé depuis moins de `REFLEX_STILL_QUIET_S`."""
+
+        index = reflex_index(work_id)
+        if index is None:
+            return True, ""
+        if index == 0:
+            return (False, "voice_already_acknowledged") if self._model_spoke_since_user else (True, "")
+        last = self._last_model_words_ns
+        if last is not None and (self._monotonic_ns() - last) / 1e9 < REFLEX_STILL_QUIET_S:
+            return False, "voice_spoke_recently"
+        return True, ""
 
     def hold_pending_request(self) -> None:
         """Keep the accumulated request while a delegation is being dispatched.
@@ -601,12 +629,15 @@ class LiveFrontendSession:
 
     def _observe(self, event) -> None:
         self._observe_exchange(event)
+        if isinstance(event.payload, AssistantTranscriptDelta):
+            self._note_model_words(event.payload.delta)
         if isinstance(event.payload, UserTranscriptDelta):
             self.input_observation_revision += 1
             self._continue_request(event.observation.monotonic_ns)
             self._note_request_delta(event.payload.delta)
             if event.payload.delta.strip():
                 self._user_spoke_since_delegation = True
+                self._model_spoke_since_user = False
         elif isinstance(event.payload, AssistantTranscriptDelta) and not self._request_held and self._request_deltas:
             # Le modèle a parlé pendant la demande. Ce n'est pas une fin de
             # demande : un « mm » ou une relance pendant une pause de
