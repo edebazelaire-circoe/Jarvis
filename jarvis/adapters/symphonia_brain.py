@@ -1807,9 +1807,12 @@ class SymphoniaPersonalAssistantBrainBackend:
 
     async def _settle_success(self, turn: BrainTurnInput, work_id: str, answer: str,
                               emit: BrainEventSink, *, speech_owned: bool = False) -> BrainTurnResult:
+        owned = self._speech_owns(speech_owned, turn, outcome="done")
+        # `speech_pending` : la voix (l'orbe) attend la parole de Speech, elle ne repasse pas à l'attente à la fin du tour.
         await emit.emit(BrainEvent(kind=BrainEventKind.COMPLETED, conversation_id=turn.conversation_id,
-                                   correlation_id=turn.correlation_id, work_id=work_id, public_summary=answer))
-        if self._speech_owns(speech_owned, turn, outcome="done"):
+                                   correlation_id=turn.correlation_id, work_id=work_id, public_summary=answer,
+                                   speech_pending=owned))
+        if owned:
             # Speech pour tout (L1, L4) : le texte du PA est pour l'écran et l'historique (COMPLETED ci-dessus), jamais
             # une parole. La voix de ce tour est le briefing de Speech ; l'attente de Voice (accusés) continue jusque-là.
             self._emit("turn.speech_owned", "tour rendu sans parole de Core : le briefing de Speech le dira",
@@ -1849,7 +1852,7 @@ class SymphoniaPersonalAssistantBrainBackend:
             self._keep_voice_wait(turn.correlation_id)
             await emit.emit(BrainEvent(kind=BrainEventKind.FAILED, conversation_id=turn.conversation_id,
                                        correlation_id=turn.correlation_id, work_id=work_id, public_summary=speech,
-                                       error=failure.value))
+                                       error=failure.value, speech_pending=True))
             return BrainTurnResult(correlation_id=turn.correlation_id, status=BrainRunStatus.FAILED,
                                    error=failure.value)
         await emit.emit(BrainEvent(

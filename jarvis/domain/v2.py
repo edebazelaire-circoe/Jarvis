@@ -955,6 +955,9 @@ class BrainEvent:
     #: l'intention courante (Decision 48). Lien explicite : Core ne devine jamais
     #: une reemission d'apres le texte, et n'honore que ce qu'il a remis a ce tour.
     revalidates: tuple[str, ...] = ()
+    #: COMPLETED / FAILED seulement : le texte du PA n'est pas dit, Speech en publiera la parole plus tard. La voix
+    #: (l'orbe) reste « en réflexion » jusque-là, au lieu de revenir à l'attente à la fin du tour du PA.
+    speech_pending: bool = False
 
     def __post_init__(self) -> None:
         if not self.conversation_id or not self.correlation_id:

@@ -109,6 +109,7 @@ async def test_bound_and_owned_the_turn_has_no_speech_event_and_no_task_text_rea
     assert sink.kinds() == ["accepted", "completed"], "no SPEECH event: the briefing of Speech is the only voice"
     assert result.status is BrainRunStatus.COMPLETED and result.public_summary == ANSWER, "the screen keeps the text"
     assert sink.events[1].public_summary == ANSWER
+    assert sink.events[1].speech_pending is True, "the orb waits for the Speech briefing, not the end of the PA turn"
     (owned,) = journal.of("turn.speech_owned")
     assert owned["outcome"] == "done" and ANSWER not in repr(journal.rows)
     # What Voice receives while it waits carries nothing of Task: the fixed neutral acknowledgement, then reflexes.
@@ -128,6 +129,7 @@ async def test_owned_but_speech_not_bound_the_core_says_the_answer_as_before(sym
         await backend.close()
 
     assert sink.kinds() == ["accepted", "completed", "speech"] and sink.events[2].speech.text == ANSWER
+    assert sink.events[1].speech_pending is False, "Core says it itself: nothing more to wait for"
     assert not journal.of("turn.speech_owned")
     assert journal.of("turn.speech_owned_unbound") == [] or journal.of("turn.speech_owned_unbound")[0]["outcome"] == "done"
     assert notices == [], "Speech not bound: no neutral acknowledgement, no reflex (L7: today's path)"
