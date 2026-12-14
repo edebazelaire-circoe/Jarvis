@@ -42,7 +42,7 @@ SHELL_DOC = ROOT / "docs" / "control-center-shell.md"
 COSMOS = 'html[data-jarvis-theme="cosmos"]'
 #: Surfaces de la coque dont un thème ne peut pas changer la place ni le rang.
 SHELL_SURFACES = (
-    "#boardsHud", ".dock", ".bgpills", "#bgPills", ".panel", ".live-banner",
+    "#boardsHud", ".dock", ".bgpills", "#bgPills", ".panel", ".live-banner", ".voice-mutes", "#voiceMutes",
     ".voicehint", ".chat-tab", ".rail-dock", "#railDock", ".board-drop-tray", "#boardsPanel", ".toasts", "#toolWheel",
     "#barehandsHud", "#barehandsPalette", "#recIndicators", "#presentationRail",
 )

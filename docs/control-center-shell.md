@@ -67,7 +67,7 @@ wheel/dossier refactor), so neither skin styles it.
 | Zone | Surfaces today | Owner of the content |
 | --- | --- | --- |
 | `top-left` | `.dock` (global launcher, Slice 08: one row of 34 px buttons — four since the wheel/dossier refactor Slice 04 folded Réglages into « Plus d’outils » —, the « Plus d’outils » popover under it, left-aligned; moved here from the top-right on 2026-10-29; see [Global launcher](#global-launcher-dock)) | page |
-| `top-right` | since 2026-10-29 the GPT-Live chip `.live-banner`, only while a session is open (in Symphonia assistant mode the same place holds the Symphonia connection chip `#assistantBanner` while connecting, reconnecting or degraded — never both: the voice opens no Live session in that mode), and under it the recording indicators `#recIndicators` (red `REC` for the screen, audio cue), only while Core lists an open capture — see [capture.md](capture.md) › *Interface*; both stop left of the open right bands (`--shell-rails-open-w`) and of an open side panel; empty at rest | `control_center_capture_wheel.js`, page |
+| `top-right` | at the very corner, while Voice runs (local and assistant mode, chip shown or not), the two round buttons `#voiceMutes` « Couper le micro » / « Couper le son » (Slice 16, 2026-12-12: « comme dans Teams », next to the live indicator), the chips shifting left of them; since 2026-10-29 the GPT-Live chip `.live-banner`, only while a session is open (in Symphonia assistant mode the same place holds the Symphonia connection chip `#assistantBanner` while connecting, reconnecting or degraded — never both: the voice opens no Live session in that mode), and under it the recording indicators `#recIndicators` (red `REC` for the screen, audio cue), only while Core lists an open capture — see [capture.md](capture.md) › *Interface*; both stop left of the open right bands (`--shell-rails-open-w`) and of an open side panel; empty at rest | `control_center_capture_wheel.js`, page |
 | `left-edge` | `#toolWheel` anchor and orbital tool wheel (Slice 02; live by default since Slice 04; five categories since the wheel/dossier refactor Slice 03: Maestro (code slot `jarvis`, PM-D8), Sélection, Dossier, Capture, Paramètres); `#barehandsHud`, `#barehandsPalette` hosts stay declared but hidden while the wheel is visible (Slice 03) | their modules |
 | `left-low` | `#screenshotPreview` (Slice 05): preview of the last successful screenshot, right of the wheel anchor, its bottom 172 px above the page bottom so it clears the bottom-left context zone (Board card and scene notes stacked up to 162 px) | `control_center_screenshot_preview.js` |
 | `bottom-left` | Board card `#boardsHud` (its panel `#boardsPanel` opens above it, see [Board card](#board-card-boardshud)), `.sc-status` notes of the scene | `control_center_boards.js`, scene |
@@ -86,6 +86,12 @@ Placement rules that hold in both themes (measured by
   otherwise empty at rest (wheel/dossier refactor Slice 02: no Board selector,
   no permanent state badge); the tool wheel is centred on the left edge and
   the Board card is bottom-left, so nothing else lives there.
+- **Top-right corner** holds, while Voice runs, the two round `--shell-control` buttons `#voiceMutes`
+  (Slice 16, 2026-12-12): « Couper le micro » and « Couper le son », icon only, `aria-pressed`, crossed icon and red
+  ink when muted, `aria-busy` while Voice has not applied the request yet; their name and `title` say what a click
+  does (« Rendre le micro »…). Every chip of the zone (`.live-banner`, `#assistantBanner`) keeps its place left of
+  them (`margin-right` of two buttons and a gap) and the recording indicators go under their row. Behaviour and the
+  wire: [voice-lifecycle.md](voice-lifecycle.md) › *Mute buttons*.
 - **Top-right** holds the GPT-Live chip `.live-banner` while a session is open
   (user feedback 2026-10-29: the centred banner took too much room; moved from
   the top-left to the top-right with the right-side redesign): an animated
@@ -256,6 +262,7 @@ override native dialog inertness.
 | 34 | `#boardDropTray` | `control_center.html` | `.board-drop-tray` | drop tray, above the status centre |
 | 34 | `#jvStudioInspector` | `control_center_presentation_studio_inspector_core.js` | `#${PANEL_ID}` | Studio inspector side panel, above the panel it replaces (9120 while Variants is open, below) |
 | 35 | `.live-banner` | `control_center.html` | `.live-banner` | GPT-Live chip (top-right) over the controls |
+| 35 | `#voiceMutes` | `control_center.html` | `.voice-mutes` | « Couper le micro » / « Couper le son » (Slice 16, [voice-lifecycle.md](voice-lifecycle.md) › *Mute buttons*): two round buttons at the top-right corner, right of the chips, same rank as them |
 | 36 | `.bh-hud-pop` | `control_center_barehands_hud.js` | `#${DOM.hostId} .bh-hud-pop` | Bare Hands lifecycle selector |
 | 36 | `.dock[data-more-open]` | `control_center.html` | `.dock[data-more-open]` | launcher with its « Plus d’outils » popover open (Slice 08): the whole launcher rises to the choosers' rank, over the side panels and the banner it briefly covers |
 | 37 | `#toolWheel[data-open]` | `control_center.html` | `#toolWheel[data-open]` | open wheel and its curved submenu: above the choosers, the wheel is the user's latest focus; never open together with `#boardsPanel` ([Exclusive surfaces](#exclusive-surfaces-wheel-and-board-panel)) |
@@ -404,6 +411,7 @@ controls; the wheel and the indicators are placed by the sheet instead.)
 | `#bgPills` | bottom-centre (status centre) | page (host); content by `renderBackgroundPills` |
 | `#liveBanner` (class `.live-banner`) | top-right (2026-10-29; before: top-centre, then top-left) | page |
 | `#assistantBanner` (class `.live-banner`) | top-right: Symphonia assistant connection chip (assistant mode only, hidden when ready; red and persistent when degraded) — [symphonia-assistant-mode.md](symphonia-assistant-mode.md) § 8 | page; content by `control_center_assistant.js` |
+| `#voiceMutes` (class `.voice-mutes`) | top-right corner, right of the chips: mute microphone / mute sound (Slice 16), while Voice runs — [voice-lifecycle.md](voice-lifecycle.md) › *Mute buttons* | page |
 | `#panel`, `#chatPanel` | right (`#chatPanel` is a full-height band) | page |
 | `#barehandsHud`, `#barehandsPalette` | left-edge (hidden while the wheel is visible) | page (hosts) |
 | `#toolWheel` | left-edge | page |

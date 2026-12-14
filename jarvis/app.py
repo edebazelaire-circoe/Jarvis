@@ -1948,6 +1948,9 @@ async def _run_voice_v2() -> int:
     timeout_task = asyncio.create_task(
         _voice_timeout_loop(voice, signals, journal, switch_coordinator), name="jarvis-voice-timeout",
     )
+    # Boutons « couper le micro » / « couper le son » de la fenêtre (Slice 16, `docs/voice-lifecycle.md`).
+    from jarvis.runtime.voice_mute import voice_mute_loop
+    mute_task = asyncio.create_task(voice_mute_loop(voice, signals, journal), name="jarvis-voice-mute")
     # Maestro s'ouvre actif (§ 9.5, Slice 03 maestro-hands-welcome-open-pages) : en mode assistant, une tâche unique
     # active la Voix une fois Symphonia prête, puis demande l'accueil du PA. Jamais la pile qui en remplace une autre.
     opening_task = None
@@ -2009,6 +2012,7 @@ async def _run_voice_v2() -> int:
                          data={"reason": released, "code": released})
     finally:
         timeout_task.cancel(); await asyncio.gather(timeout_task, return_exceptions=True)
+        mute_task.cancel(); await asyncio.gather(mute_task, return_exceptions=True)
         if opening_task is not None:
             opening_task.cancel(); await asyncio.gather(opening_task, return_exceptions=True)
         try:
