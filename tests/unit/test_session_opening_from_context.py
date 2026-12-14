@@ -395,3 +395,16 @@ def test_the_opening_frame_asks_for_the_concrete_items_not_one_vague_sentence() 
     from jarvis.domain.speech_bridge import LIVE_OPENING_FRAME
 
     assert "rendez-vous à venir avec leur date" in LIVE_OPENING_FRAME and "en les nommant" in LIVE_OPENING_FRAME
+
+
+async def test_the_session_opening_briefing_counts_as_the_opening_context() -> None:
+    """In production nobody sets `opening_context`: the scheduler reads the briefing the Live session started with."""
+
+    scheduler, session, journal, queued = await _opened_scheduler(opening_context=None)
+    session.opening_briefing = "Contexte d'ouverture. " + _RICH_RECAP
+    try:
+        await _publish_recap(scheduler, _RICH_RECAP)
+    finally:
+        await scheduler.stop()
+    assert [row["code"] for row in journal.of("voice.speech.briefing_dropped")] == ["recap_already_in_opening_context"]
+    assert not [r for r in queued if str(r.work_id).startswith("speech_opening_recap:")]

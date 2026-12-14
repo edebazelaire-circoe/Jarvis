@@ -27,6 +27,7 @@ from jarvis.domain.voice_frontend import (
     ProviderDelegationId, VoiceOperation, VoiceOperationResult, VoiceOperationStatus, VoicePcmFormat,
     VoiceStopReason, VoiceTextUpdate,
 )
+from jarvis.domain.speech_bridge import CONTEXT_BRIEFING_KEY
 from jarvis.runtime.conversation_context import selected_voice_context
 from jarvis.runtime.live_delegation import LiveDelegationController, delegation_correlation_id
 from jarvis.runtime.live_exchange_trace import LiveExchangeTrace
@@ -163,6 +164,8 @@ class LiveFrontendSession:
         self.prompt_applications = [dict(prompt_evidence)] if isinstance(prompt_evidence, dict) else []
         #: Preuve sans contenu de la note d'interprétation vocale ajoutée aux instructions (`connect`), ou `None`.
         self.performance_note: dict[str, object] | None = None
+        #: Le briefing d'ouverture remis à GPT-Live au démarrage (posé par `create`), ou `None`.
+        self.opening_briefing: str | None = None
 
     @classmethod
     async def connect(cls, *, api_key: str, voice: str, context: dict[str, object],
@@ -200,6 +203,10 @@ class LiveFrontendSession:
         from jarvis.runtime.voice_profiles import with_performance_note
         instructions, session.performance_note = with_performance_note(
             prompt_channel(resolution, "session.instructions"), voice_description)
+        # Le briefing d'ouverture remis à la voix : l'ordonnanceur s'en sert pour ne pas redire un récapitulatif de
+        # Speech qui n'en dirait pas plus (`SpeechScheduler._recap_covered_by_opening`).
+        briefing = context.get(CONTEXT_BRIEFING_KEY) if isinstance(context, dict) else None
+        session.opening_briefing = briefing if isinstance(briefing, str) and briefing.strip() else None
         config = VoiceFrontendConfig(mode, initial_context=selected_voice_context(context),
                                      instructions=instructions,
                                      input_format=VoicePcmFormat(24000))

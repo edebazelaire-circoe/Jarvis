@@ -1974,8 +1974,9 @@ class SpeechScheduler:
     def _recap_covered_by_opening(self, text: str) -> bool:
         """Le récapitulatif ne dit rien de plus que le contexte d'ouverture (connu) : mêmes mots, à 90 % près."""
 
-        context = self.opening_context
-        if not context:
+        # Le briefing d'ouverture tel que la séance l'a reçu (`LiveFrontendSession.opening_briefing`), sauf contexte posé.
+        context = self.opening_context or getattr(self.session, "opening_briefing", None)
+        if not isinstance(context, str) or not context:
             return False
         words = re.findall(r"\w+", text.casefold())
         if not words:
