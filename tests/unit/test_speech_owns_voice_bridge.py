@@ -318,7 +318,9 @@ def test_no_second_path_carries_task_text_to_voice() -> None:
     assert settle_success.index("_speech_owns(") < settle_success.index("BrainEventKind.SPEECH")
     assert settle_failure.index("_speech_owns(") < settle_failure.index("BrainEventKind.SPEECH")
     # The notices handed to Core's speech: Speech's publications, the declared legacy prose, the content-free wait.
-    assert source.count('"kind": SpeechKind.RESULT.value') == 2  # `_legacy_report_notices` and `_spoken_notice`
+    # Plus the two Symphonia on-screen notices (Slices 13/15): an event settled on screen and a Board grill question,
+    # both Symphonia's own text, never a word of Task.
+    assert source.count('"kind": SpeechKind.RESULT.value') == 4  # + `_event_interrupt_notice`, `_question_notice`
     assert source.count("push_voice_wait(") == 3  # definition, neutral acknowledgement, reflex
 
 
