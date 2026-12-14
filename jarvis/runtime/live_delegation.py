@@ -23,6 +23,7 @@ import asyncio
 from collections import OrderedDict
 from dataclasses import dataclass
 import time
+import uuid
 
 from jarvis.domain.voice_events import VoiceDelegationRequested
 from jarvis.domain.voice_frontend import VoiceCorrelation, VoiceOperation, VoiceOperationStatus, VoiceTextUpdate
@@ -168,12 +169,40 @@ class LiveDelegationController:
             return False
         self._seen[key] = None
         trigger = _Trigger(*key, event.payload.context_revision, event.payload.offset_ms)
+        self._start(trigger, "offered")
+        return True
+
+    @property
+    def busy(self) -> bool:
+        """Une délégation est encore en cours d'envoi à Core."""
+
+        return bool(self._tasks)
+
+    def force_by_promise(self, *, context_revision: int = 0) -> bool:
+        """GPT-Live a promis du travail sans déléguer : la Voix délègue la demande en attente, par le même chemin.
+
+        Identifiant synthétique (`forced-…`) : le fournisseur ne le connaît pas, donc aucun append ne lui est scopé
+        (le résultat revient en contexte de séance, comme en Speech pour tout). Trace `forced_by_promise`.
+        """
+
+        if self._closed or not self.brain_orchestration:
+            return False
+        if len(self._tasks) >= self.max_pending or len(self._seen) >= 128:
+            self._trace("capacity")
+            return False
+        delegation = f"forced-{uuid.uuid4().hex[:12]}"
+        key = (str(self.session.session_id), delegation)
+        self._seen[key] = None
+        self._start(_Trigger(*key, context_revision, None), "forced_by_promise")
+        return True
+
+    def _start(self, trigger: _Trigger, status: str) -> None:
         if self.brain_orchestration:
             correlation_id = self._correlation(trigger.delegation_id)
             self._timings[correlation_id] = _Timing(trigger.delegation_id, self._clock_ns())
             while len(self._timings) > 128:
                 self._timings.popitem(last=False)
-            self._trace("offered", delegation_id=trigger.delegation_id, correlation_id=correlation_id,
+            self._trace(status, delegation_id=trigger.delegation_id, correlation_id=correlation_id,
                         offset_ms=trigger.offset_ms)
         if self.brain_orchestration:
             # La demande accumulée doit survivre à la réponse réflexe du modèle,
@@ -182,10 +211,9 @@ class LiveDelegationController:
             if callable(hold):
                 hold()
         runner = self._dispatch_brain_turn if self.brain_orchestration else self._submit_and_poll
-        task = asyncio.create_task(runner(trigger), name=f"jarvis-live-delegation-{delegation}")
+        task = asyncio.create_task(runner(trigger), name=f"jarvis-live-delegation-{trigger.delegation_id}")
         self._tasks.add(task)
         task.add_done_callback(self._finished)
-        return True
 
     def _finished(self, task: asyncio.Task) -> None:
         self._tasks.discard(task)

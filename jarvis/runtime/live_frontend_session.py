@@ -18,7 +18,7 @@ from jarvis.domain.speech_bridge import (
 from jarvis.domain.v2 import PlaybackCursor, ProtocolEnvelope, SpeechRequest
 from jarvis.domain.voice_architecture import DuplexVoiceConfig, VoiceModelRef
 from jarvis.domain.voice_events import (
-    AssistantAudioChunk, AssistantPlaybackEvidence, AssistantTranscriptDelta,
+    AssistantAudioChunk, AssistantGenerationFinished, AssistantPlaybackEvidence, AssistantTranscriptDelta,
     UserTranscriptDelta, VoiceDelegationRequested,
     VoiceFrontendFailed, VoicePlaybackStatus, VoiceUsageSource, VoiceUsageUpdated,
 )
@@ -31,6 +31,7 @@ from jarvis.runtime.conversation_context import selected_voice_context
 from jarvis.runtime.live_delegation import LiveDelegationController, delegation_correlation_id
 from jarvis.runtime.live_exchange_trace import LiveExchangeTrace
 from jarvis.runtime.live_primary_owner import DurableLiveSessionOwner
+from jarvis.runtime.live_promise_guard import PROMISE_GRACE_S, promises_work
 from jarvis.runtime.voice_observations import VoiceObservationDispatcher
 from jarvis.v2_config import DEFAULT_LIVE_MODEL
 
@@ -144,6 +145,12 @@ class LiveFrontendSession:
         #: Sert à écarter un accusé réflexe sans contenu quand il a déjà parlé (`reflex_wanted`).
         self._model_spoke_since_user = False
         self._last_model_words_ns: int | None = None
+        #: Filet « promesse sans délégation » (`live_promise_guard`) : mots du modèle depuis ceux de la personne, délégation
+        #: (réelle ou forcée) déjà faite pour cette demande, tâche du filet en attente.
+        self._model_text_since_user: deque[str] = deque(maxlen=64)
+        self._delegated_since_user = False
+        self._promise_task: asyncio.Task | None = None
+        self.promise_grace_s = PROMISE_GRACE_S
         self._monotonic_ns = time.monotonic_ns
         self.request_stale_gap_s = REQUEST_STALE_GAP_S
         self._brain_orchestration = brain_orchestration
@@ -346,6 +353,7 @@ class LiveFrontendSession:
     def _note_model_words(self, delta: str) -> None:
         if delta.strip():
             self._model_spoke_since_user = True
+            self._model_text_since_user.append(delta)
             self._last_model_words_ns = self._monotonic_ns()
 
     def reflex_wanted(self, work_id: object) -> tuple[bool, str]:
@@ -643,6 +651,8 @@ class LiveFrontendSession:
             if event.payload.delta.strip():
                 self._user_spoke_since_delegation = True
                 self._model_spoke_since_user = False
+                self._model_text_since_user.clear()
+                self._delegated_since_user = False
         elif isinstance(event.payload, AssistantTranscriptDelta) and not self._request_held and self._request_deltas:
             # Le modèle a parlé pendant la demande. Ce n'est pas une fin de
             # demande : un « mm » ou une relance pendant une pause de
@@ -675,8 +685,54 @@ class LiveFrontendSession:
                 pass
         if self._dispatcher is not None:
             self._dispatcher.observe(event)
+        if isinstance(event.payload, VoiceDelegationRequested):
+            self._delegated_since_user = True
         if isinstance(event.payload, VoiceDelegationRequested) and self._delegations is not None:
             self._delegations.offer(event)
+        if isinstance(event.payload, AssistantGenerationFinished):
+            self._schedule_promise_guard()
+
+    def _schedule_promise_guard(self) -> None:
+        """Fin d'une réponse de GPT-Live : si elle promet du travail sans délégation, la Voix délègue (après un court délai)."""
+
+        if (self._delegations is None or self._closed or self._delegated_since_user
+                or not self.pending_request_text()
+                or not promises_work(" ".join("".join(self._model_text_since_user).split()))):
+            return
+        if self._promise_task is not None and not self._promise_task.done():
+            return
+        revision = self.input_observation_revision
+        try:
+            self._promise_task = asyncio.get_running_loop().create_task(self._promise_guard(revision),
+                                                                        name="jarvis-live-promise-guard")
+        except RuntimeError:
+            self._promise_task = None
+
+    async def _promise_guard(self, revision: int) -> None:
+        try:
+            await asyncio.sleep(self.promise_grace_s)
+            controller = self._delegations
+            # Rien n'a changé depuis : la personne n'a pas repris la parole, aucune délégation (réelle ou en cours
+            # d'envoi) n'est apparue, la demande est toujours là, et les mots du modèle promettent toujours.
+            if (controller is None or self._closed or revision != self.input_observation_revision
+                    or self._delegated_since_user or controller.busy or not self.pending_request_text()
+                    or not promises_work(" ".join("".join(self._model_text_since_user).split()))):
+                return
+            self._delegated_since_user = True  # une seule fois par demande
+            promised = " ".join("".join(self._model_text_since_user).split())
+            if controller.force_by_promise():
+                self.exchanges.delegation("forced_by_promise")
+                if self.journal is not None:
+                    try:
+                        self.journal.emit("voice.live.promise_guard", "Live promise without delegation: delegated by Voice",
+                                          data={"session_id": self.session_id, "conversation_id": self.conversation_id,
+                                                "promised": promised[:200], "request": (self.pending_request_text() or "")[:500]})
+                    except Exception:
+                        pass
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - argued: a safety net, never a cause of failure for the voice
+            pass
 
     def _observe_exchange(self, event) -> None:
         """Q3 : nourrir la trace locale de l'échange (réflexe ou délégué) ; jamais une cause de panne."""
@@ -778,6 +834,8 @@ class LiveFrontendSession:
     async def _close(self, reason: VoiceStopReason) -> VoiceOperationResult:
         if self._closed:
             return self.stop_result
+        if self._promise_task is not None:
+            self._promise_task.cancel()
         if self._delegations is not None:
             await self._delegations.close()
         if self._lifecycle_owner is not None:
