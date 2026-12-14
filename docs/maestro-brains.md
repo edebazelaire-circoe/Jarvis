@@ -132,7 +132,7 @@ vide, puis les éléments permanents ; `selected_voice_context` le sert en premi
 récents gardent le reste du budget de 8192). Speech lié et contexte reçu (`opens_by_voice`) : la garde d'accueil de Core ouvre un
 tour système `OPENING_BY_VOICE_TURN_TEXT` (issue `opened_by_voice`) ; le backend n'envoie RIEN au PA et émet la seule parole
 `speech_opening:<launch_id>` (`OPENING_TEXT`, cadre `LIVE_OPENING_FRAME` sur GPT-Live) : la voix accueille aussitôt, puis évoque le
-point « à évoquer » s'il y en a un (règle du prompt `maestro.live.assistant.v2.3`). Journal : `voice.launch_opening.greeted`
+point « à évoquer » s'il y en a un (règle du prompt `maestro.live.assistant.v2.4`). Journal : `voice.launch_opening.greeted`
 (`bind_to_request_ms` ; le premier son se lit à `voice.latency.output_first_write` du même `work_id`). Speech non lié, séance
 non ouverte ou demande de la page : l'accueil du PA d'aujourd'hui (L7). Raison de disponibilité ajoutée :
 `session_openings_not_subscribed` (Speech sans réveil actif sur `maestro.session.opened.v1`).
@@ -140,7 +140,7 @@ Le récapitulatif n'est dit qu'une fois (correctif du 2026-12-12, trace `jvl_c51
 un contexte discret dont tous les candidats sont `recap:*` n'est pas réinjecté (`voice.speech.briefing_dropped`, code
 `recap_already_in_opening_context`) ; GPT-Live le prenait pour un tour et répondait seul (« Je prends note… Je regarde ça »). Le
 fournisseur n'a aucun indicateur « sans réponse » sur `session.thinking.append` : la règle « un ajout discret est une note, jamais
-un tour » est au prompt `maestro.live.assistant.v2.3` (prouvée par un test de texte seulement ; la preuve vocale reste à faire).
+un tour » est au prompt `maestro.live.assistant.v2.4` (prouvée par un test de texte seulement ; la preuve vocale reste à faire).
 
 ### Speech pour tout : aucun contenu de Brain sans briefing (tâche `maestro-speech-owns-voice`, Slices 05 et 07) — [construit] [éprouvé sur un vrai Core et un vrai Symphonia, GPT-Live simulé]
 
@@ -174,7 +174,7 @@ Un Symphonia qui ne reçoit pas l'en-tête n'envoie pas le drapeau.
    (`fallback: speech_deadline`) est faite par l'hôte Symphonia (Q4 = C), arrive comme n'importe quelle publication :
    Jarvis n'invente jamais un contenu.
 
-**Règles de Live** (`live_prompt.py`, `maestro.live.assistant.v2.3`, un seul endroit) : le contenu d'une réponse n'arrive
+**Règles de Live** (`live_prompt.py`, `maestro.live.assistant.v2.4`, un seul endroit) : le contenu d'une réponse n'arrive
 que par un briefing de Speech ; sans lui, aucun résultat, rien deviné, au plus « j'attends » ; un commentary « Accusé de
 réception » = UNE phrase très courte, sans fait.
 

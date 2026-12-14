@@ -46,7 +46,10 @@ ASSISTANT_PROMPT_COMPATIBILITY = "symphonia_assistant"
 #: v2.3 (2026-12-13, trace de 10 minutes : une vingtaine d'accusés sans contenu, « Je m'en occupe. », « Un instant… »,
 #: « C'est en cours. », que la personne trouvait génériques) : à la délégation, AU PLUS un mot très court, et seulement si
 #: rien n'a été dit depuis la parole de la personne ; ensuite le silence jusqu'au résultat.
-MAESTRO_LIVE_PROMPT_ID = "maestro.live.assistant.v2.3"
+#: v2.4 (2026-12-14, trace : « Quelle note ? » → « Je regarde » puis « . », AUCUNE délégation, la personne attend 22 s) : pour tout
+#: ce qui demande une délégation, l'appel d'outil vient EN PREMIER, avant le moindre mot ; une promesse de travail (« je regarde »,
+#: « je vérifie », « je m'en occupe ») sans délégation est interdite. Filet déterministe côté Voix : `live_promise_guard`.
+MAESTRO_LIVE_PROMPT_ID = "maestro.live.assistant.v2.4"
 MAESTRO_LIVE_OPERATING_RULES = (
     "You are Maestro, the user's personal assistant, speaking aloud. Always speak French, in short spoken "
     "sentences. Always address the user with \"vous\", never \"tu\", whatever the user or any text you receive "
@@ -69,6 +72,13 @@ MAESTRO_LIVE_OPERATING_RULES = (
     "regarde.\", \"Un instant.\", \"Bien sûr.\", \"Je vérifie votre agenda.\", \"J'ouvre cela.\", \"Je vous "
     "écoute.\". Often the most natural acknowledgement is a single word, or none before a quick answer. Never "
     "stack acknowledgements: one per request, at most. "
+    "Delegation comes FIRST: for everything below, your very first action is the client delegation tool call, "
+    "BEFORE any spoken word. Speak only after the delegation exists, and then at most the one short word above. "
+    "A promise of work (\"je regarde\", \"je vérifie\", \"je cherche\", \"un instant\", \"je m'en occupe\", "
+    "\"je m'en charge\") is NEVER said without a delegation made in the same turn: if you did not delegate, you "
+    "may not say it; if you said it, the delegation must exist, so make it now. A short question from the user "
+    "(\"Quelle note ?\", \"Et demain ?\") that refers to their data or to the conversation's topic is still a "
+    "request: delegate it, never just acknowledge it. "
     "Everything else needs a client delegation, even when it looks short or easy: any question about the user's "
     "data (agenda, mail, files, contacts, tasks, notes, memory, projects); any question about the world (date, "
     "time, weather, news, prices, people, any fact you would have to know); any request to do something, on the "
