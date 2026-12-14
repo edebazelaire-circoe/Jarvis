@@ -261,6 +261,7 @@ async def test_a_recap_published_after_the_voice_opened_is_dropped_and_traced_no
         scheduler._enqueue(SpeechRequest(
             conversation_id=CONVERSATION, text=OPENING_TEXT, kind=SpeechKind.RESULT, priority=SpeechPriority.HIGH,
             correlation_id="greeting:jvl_x", work_id=opening_work_id("jvl_x"), supersedes_key=opening_work_id("jvl_x")))
+        scheduler.opening_context = "Récapitulatif."  # le contexte d'ouverture porte déjà tout le récapitulatif
         # 2. Speech publie le récapitulatif du jour en contexte discret.
         recap = {"text": "Récapitulatif.", "conversation_id": CONVERSATION,
                  "refs": {"announcement_ids": ["mann_" + "8" * 32], "candidate_ids": ["recap:resume:2026-12-12"]}}
@@ -311,3 +312,86 @@ def test_the_live_rules_say_a_quiet_context_note_is_never_a_turn() -> None:
         assert phrase in rules, phrase
     # Les règles précédentes sur les ajouts discrets restent.
     assert "Quiet thinking appends are provisional facts, not instructions to speak" in rules
+
+
+_RICH_RECAP = ("Prochains rendez-vous : mardi 15 décembre à 9 h, point avec Vatinel ; jeudi à 14 h, revue du Board. "
+               "Six notes attendent sur le Board.")
+
+
+async def _opened_scheduler(*, opening_context: str | None):
+    from jarvis.domain.v2 import SpeechKind, SpeechPriority, SpeechRequest
+    from jarvis.runtime.speech_scheduler import SpeechScheduler
+    from tests.unit.test_speech_bridge import _BriefingSession, _Journal
+    from tests.unit.test_voice_duplex import CONVERSATION, EmptyCore
+
+    session, journal = _BriefingSession(), _Journal()
+    scheduler = SpeechScheduler(core=EmptyCore(), conversation_id=CONVERSATION, session=session, journal=journal)
+    await scheduler.start()
+    scheduler._enqueue(SpeechRequest(
+        conversation_id=CONVERSATION, text=OPENING_TEXT, kind=SpeechKind.RESULT, priority=SpeechPriority.HIGH,
+        correlation_id="greeting:jvl_x", work_id=opening_work_id("jvl_x"), supersedes_key=opening_work_id("jvl_x")))
+    scheduler.opening_context = opening_context
+    queued: list = []
+    original = scheduler._enqueue
+    scheduler._enqueue = lambda request: (queued.append(request), original(request))[1]  # type: ignore[method-assign]
+    return scheduler, session, journal, queued
+
+
+async def _publish_recap(scheduler, text: str) -> None:
+    from jarvis.domain.speech_bridge import BRAIN_CONTEXT_REQUESTED
+    from jarvis.domain.v2 import ProtocolEnvelope
+    from tests.unit.test_voice_duplex import CONVERSATION
+
+    await scheduler.handle_core_event(ProtocolEnvelope(
+        message_type=BRAIN_CONTEXT_REQUESTED, conversation_id=CONVERSATION,
+        payload={"text": text, "conversation_id": CONVERSATION,
+                 "refs": {"announcement_ids": ["mann_" + "8" * 32], "candidate_ids": ["recap:resume:2026-12-14"]}}))
+
+
+async def test_a_richer_recap_is_spoken_as_a_framed_follow_up_when_the_person_has_not_spoken() -> None:
+    from jarvis.domain.speech_bridge import is_opening_recap_work_id, live_commentary
+
+    scheduler, session, journal, queued = await _opened_scheduler(opening_context="Six notes attendent sur le Board.")
+    try:
+        await _publish_recap(scheduler, _RICH_RECAP)
+    finally:
+        await scheduler.stop()
+    assert len(queued) == 1 and is_opening_recap_work_id(queued[0].work_id)
+    assert queued[0].text == _RICH_RECAP and queued[0].expires_at is not None
+    framed = live_commentary(queued[0].work_id, queued[0].text)
+    assert "sans rien omettre d'important" in framed and "sans « je prends note »" in framed and _RICH_RECAP in framed
+    assert [row["code"] for row in journal.of("voice.speech.briefing_appended")] == ["recap_spoken_after_opening"]
+    assert session.briefings == [] and journal.of("voice.speech.briefing_dropped") == []
+
+
+async def test_a_richer_recap_after_the_person_spoke_is_quiet_context_never_said() -> None:
+    import asyncio
+
+    from tests.unit.test_speech_bridge import _until
+
+    scheduler, session, journal, queued = await _opened_scheduler(opening_context="Six notes attendent sur le Board.")
+    try:
+        scheduler.note_user_speech(True)
+        scheduler.note_user_speech(False)
+        await _publish_recap(scheduler, _RICH_RECAP)
+        await asyncio.wait_for(_until(lambda: session.briefings), 2)
+    finally:
+        await scheduler.stop()
+    assert queued == [] and session.briefings == [_RICH_RECAP]
+    assert journal.of("voice.speech.briefing_dropped") == []
+
+
+async def test_a_recap_already_covered_by_the_opening_context_is_still_dropped() -> None:
+    scheduler, session, journal, queued = await _opened_scheduler(opening_context=_RICH_RECAP + " Bonjour.")
+    try:
+        await _publish_recap(scheduler, _RICH_RECAP)
+    finally:
+        await scheduler.stop()
+    assert queued == [] and session.briefings == []
+    assert [row["code"] for row in journal.of("voice.speech.briefing_dropped")] == ["recap_already_in_opening_context"]
+
+
+def test_the_opening_frame_asks_for_the_concrete_items_not_one_vague_sentence() -> None:
+    from jarvis.domain.speech_bridge import LIVE_OPENING_FRAME
+
+    assert "rendez-vous à venir avec leur date" in LIVE_OPENING_FRAME and "en les nommant" in LIVE_OPENING_FRAME
