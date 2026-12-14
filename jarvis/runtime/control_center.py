@@ -1716,6 +1716,8 @@ class ControlCenter:
             # Cycle de vie produit de la voix (Off / Sleep / Active, `docs/voice-lifecycle.md`).
             web.get("/api/voice/lifecycle", self.get_voice_lifecycle),
             web.post("/api/voice/lifecycle", self.save_voice_lifecycle),
+            # Boutons « couper le micro » / « couper le son » de la fenêtre (Slice 16, `docs/voice-lifecycle.md`).
+            web.post("/api/voice/mute", self.save_voice_mute),
             # Mode support des Réglages (V1.2 Slice 06, `docs/settings/support-mode.md`) : navigation seulement.
             web.get("/api/support-mode", self.get_support_mode),
             web.post("/api/support-mode", self.save_support_mode),
@@ -3087,6 +3089,8 @@ class ControlCenter:
             # Cycle de vie produit de la voix (Off / Sleep / Active, `docs/voice-lifecycle.md`) : projection des faits
             # (préférence, lanceur, battement de Voice), jamais d'état optimiste.
             "voice_lifecycle": self._voice_lifecycle_view(settings, voice_online=voice_online),
+            # Coupures micro / son telles que Voice les applique (Slice 16) ; `available` faux sans Voice.
+            "voice_mute": self._voice_mute_view(voice_online=voice_online),
             # Mode support des Réglages (V1.2 Slice 06) : ce que la navigation montre, rien d'autre.
             "support_mode": support_mode.inspect(settings),
             # Mode d'interaction (Slice 01b) : la valeur **effective** que Core
@@ -4516,6 +4520,56 @@ class ControlCenter:
                               data={"state": seen[0], "code": seen[1], "preference": view.get("preference"),
                                     "problem": view.get("problem")})
         return view
+
+    def _voice_mute_view(self, *, voice_online: bool) -> dict[str, Any]:
+        """Ce que Voice applique (`.voice_mute`), jamais l'état voulu présenté comme acquis. Ne lève pas.
+
+        `pending` : une demande de la fenêtre n'est pas encore appliquée (`wanted` la dit). `available` faux : Voice
+        ne bat pas, ou c'est une Voice d'avant les boutons (aucun fichier publié) — la fenêtre n'en montre aucun.
+        """
+
+        bus = VisualSignalBus(self.runtime_root)
+        state = bus.read_voice_mute() if voice_online else None
+        if state is None:
+            return {"available": False, "microphone": False, "sound": False, "pending": False, "wanted": None}
+        request = bus.read_voice_mute_request()
+        pending = isinstance(request, dict) and request.get("request_id") != state.get("request_id")
+        return {"available": True, "microphone": state.get("microphone") is True, "sound": state.get("sound") is True,
+                "pending": pending,
+                "wanted": {target: request.get(target) is True for target in VisualSignalBus.MUTE_TARGETS}
+                if pending else None}
+
+    async def save_voice_mute(self, request: web.Request) -> web.Response:
+        """Couper / rendre le micro ou le son de Maestro : `{"microphone": bool}` et/ou `{"sound": bool}`.
+
+        Écrit l'état voulu ; Voice l'applique en moins d'une seconde et le publie. La réponse est la vue relue
+        (`pending` vrai jusque-là). Voice hors ligne ou d'avant les boutons : 409, rien n'est écrit.
+        """
+
+        try:
+            payload = await request.json()
+        except ValueError:
+            payload = None
+        changes = ({key: value for key, value in payload.items() if key in VisualSignalBus.MUTE_TARGETS}
+                   if isinstance(payload, dict) else {})
+        if (not changes or not isinstance(payload, dict) or set(payload) - set(VisualSignalBus.MUTE_TARGETS)
+                or not all(isinstance(value, bool) for value in changes.values())):
+            self.journal.emit("voice.mute.refused", "Coupure refusée : demande illisible", level="warning",
+                              data={"code": "voice_mute_invalid"})
+            return web.json_response({"ok": False, "code": "voice_mute_invalid",
+                                      "error": "Attendu : {\"microphone\": true|false} et/ou {\"sound\": true|false}."},
+                                     status=400)
+        view = self._voice_mute_view(voice_online=self._voice_online())
+        if not view["available"]:
+            self.journal.emit("voice.mute.refused", "Coupure refusée : la voix de Maestro ne tourne pas",
+                              level="warning", data={"code": "voice_mute_unavailable", **changes})
+            return web.json_response({"ok": False, "code": "voice_mute_unavailable",
+                                      "error": "La voix de Maestro ne tourne pas : rien à couper.",
+                                      "voice_mute": view}, status=409)
+        wanted = VisualSignalBus(self.runtime_root).request_voice_mute(changes)
+        self.journal.emit("voice.mute.requested", "Coupure demandée depuis la fenêtre",
+                          data={"request_id": wanted["request_id"], **changes})
+        return web.json_response({"ok": True, "voice_mute": self._voice_mute_view(voice_online=True)})
 
     async def get_voice_lifecycle(self, request: web.Request) -> web.Response:
         del request

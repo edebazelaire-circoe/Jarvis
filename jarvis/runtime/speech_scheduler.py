@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import OrderedDict
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 import time
@@ -13,6 +13,7 @@ from jarvis.core.interaction_mode import INTERACTION_MODE_CHANGED
 from jarvis.core.speech_authority import BOARD_VOICE_BINDING_CHANGED
 from jarvis.core.latency import FIRST_BRAIN_AUDIO as LATENCY_FIRST_BRAIN_AUDIO, LatencyTracker
 from jarvis.core.v2_services import SystemClock
+from jarvis.domain.speech_bridge import EVENT_INTERRUPT_REASON, parse_event_interrupt_work_id
 from jarvis.domain.v2 import (
     SPEECH_DELIVERY_PARTIAL,
     TRANSIENT_SPEECH_KINDS,
@@ -86,6 +87,10 @@ SPEECH_BRIEFING_DROPPED = "voice.speech.briefing_dropped"
 RECAP_CANDIDATE_PREFIX = "recap:"
 #: Borne d'un contexte discret accepté (même borne qu'un `VoiceTextUpdate`).
 MAX_BRIEFING_TEXT = 8192
+# Évènement de l'écran qui interrompt Maestro (Slice 13 agent-delegation-module-v1, `docs/symphonia-assistant-mode.md`
+# § 7 ter) : la parole de prise d'acte (`work_id` `event_interrupt:…`) coupe d'abord Maestro, puis passe.
+SPEECH_EVENT_INTERRUPT = "voice.event_interrupt"
+SPEECH_EVENT_INTERRUPT_FAILED = "voice.event_interrupt_failed"
 
 # Télémétrie de livraison (docs/05, section « Voice delivery telemetry »).
 # Journal local uniquement : Core n'a pas besoin de savoir ce que le
@@ -461,6 +466,12 @@ class SpeechScheduler:
         #: La Voix s'est ouverte d'elle-même depuis le « Contexte d'ouverture » (`speech_opening:<launch_id>` mise en
         #: file dans cette séance) : le récapitulatif est déjà dans sa tête et dans sa bouche.
         self._opened_by_voice = False
+        #: Prises d'acte d'un évènement de l'écran en cours (Slice 13) : attendre que la personne se taise, couper
+        #: Maestro, puis mettre la parole en file. Une à la fois, dans l'ordre d'arrivée (`_event_lock`).
+        self._event_tasks: set[asyncio.Task] = set()
+        self._event_lock = asyncio.Lock()
+        #: Identités des prises d'acte déjà prises en charge : une remise répétée du flux ne coupe pas deux fois.
+        self._event_ids: OrderedDict[str, None] = OrderedDict()
         # Mode d'interaction (Slice 02) : cet ordonnanceur est le **seul**
         # abonné de `/v1/events` du processus Voice, donc le seul endroit où
         # `interaction.mode.changed` peut arriver. Il ne décide rien avec — il
@@ -612,6 +623,9 @@ class SpeechScheduler:
         #: Sur une surface sans fin de sortie (Live), le bridge dit si du son est encore en lecture ici : l'identifiant
         #: réservé de la parole n'est pas celui du fournisseur, `output_alive` ne peut donc pas le savoir.
         self.live_output_busy: Callable[[], bool] | None = None
+        #: Posé par le runtime quand le bridge existe : LA séquence d'arrêt du barge-in, ouverte à un évènement de
+        #: l'écran (`RealtimeConversationBridge.interrupt_for_event`, Slice 13). Rend True si une parole a été coupée.
+        self.interrupt_output: Callable[[str], Awaitable[bool]] | None = None
         self._user_speaking = False
         self._user_quiet = asyncio.Event()
         self._user_quiet.set()
@@ -683,6 +697,8 @@ class SpeechScheduler:
         addressed, self._addressed_tasks = self._addressed_tasks, set()
         addressed |= self._briefing_tasks  # un briefing en vol vise la séance qui s'arrête : la suivante l'a au démarrage
         self._briefing_tasks = set()
+        addressed |= self._event_tasks  # une prise d'acte en attente vise la séance qui s'arrête : rien à couper
+        self._event_tasks = set()
         for task in addressed:
             task.cancel()
         if addressed:
@@ -1775,7 +1791,11 @@ class SpeechScheduler:
                 # l'attente du silence et le tri des demandes font partie du
                 # délai que l'utilisateur subit, ils ne s'en retranchent pas.
                 self._latency.mark(LATENCY_FIRST_BRAIN_AUDIO, request.id)
-                self._enqueue(request)
+                if (parse_event_interrupt_work_id(request.work_id) is not None
+                        and request.id not in self._seen_speech_ids and request.id not in self._event_ids):
+                    self._start_event_interrupt(request)
+                else:
+                    self._enqueue(request)
         elif message_type == BRAIN_TURN_ACCEPTED:
             current = self._reflex or self._live_reflex
             if current is not None and current.correlation_id != payload.get("correlation_id"):
@@ -1840,6 +1860,70 @@ class SpeechScheduler:
         # (Décision 13) ; en fabriquer une ici remettrait de la politique de
         # parole dans la surface.
         await self._track_busy_work(message_type, payload, correlation_id=envelope.correlation_id)
+
+    def _start_event_interrupt(self, request: SpeechRequest) -> None:
+        """La personne vient de régler à l'écran ce dont Maestro parle peut-être (Slice 13) : la prise d'acte passe
+        par une tâche à part, pour que le fil des évènements ne s'arrête pas pendant qu'on attend qu'elle se taise."""
+
+        self._remember(self._event_ids, request.id, None)
+        task = asyncio.create_task(self._event_interrupt(request), name="jarvis-speech-event-interrupt")
+        self._event_tasks.add(task)
+        task.add_done_callback(self._event_tasks.discard)
+
+    async def _event_interrupt(self, request: SpeechRequest) -> None:
+        """Couper Maestro (la séquence du barge-in, jamais une autre), puis mettre la prise d'acte en file.
+
+        1. Jamais pendant que la personne parle : on attend qu'elle se taise (elle a la parole ; ce qu'elle dit part
+           au PA comme d'habitude, et la prise d'acte suit).
+        2. Si Maestro parle : `interrupt_output(EVENT_INTERRUPT_REASON)` — `_barge_in` du bridge, gel de la bouche
+           compris, la phrase coupée abandonnée (rien ne reprend de soi-même). Le gel que CETTE coupure a posé est levé
+           aussitôt (`event_interrupt`) : personne n'a pris la parole, aucune décision d'adressage ne viendra.
+        3. La parole entre en file : elle part dès que la sortie est libre, encadrée pour GPT-Live
+           (`live_commentary` : il prend acte avec ses mots et enchaîne).
+
+        Ne lève pas : une coupure impossible est tracée et la prise d'acte part quand même, après la phrase en cours.
+        """
+
+        ref = parse_event_interrupt_work_id(request.work_id)
+        data = {"conversation_id": self.conversation_id, "speech_id": request.id, "ref": ref}
+        async with self._event_lock:
+            waited = self._user_speaking
+            self._trace(SPEECH_EVENT_INTERRUPT, "Évènement de l'écran : Maestro va en prendre acte",
+                        data={**data, "phase": "received", "user_speaking": waited})
+            while self._user_speaking and not self._stopping and not request.is_expired(self.clock.now()):
+                # Borné par l'échéance de la prise d'acte : une voix qui ne finit jamais ne la retient pas pour
+                # toujours (passée l'échéance, la mise en file la solde `expired`, tracée).
+                try:
+                    await asyncio.wait_for(self._user_quiet.wait(), timeout=1.0)
+                except asyncio.TimeoutError:
+                    continue
+                await asyncio.sleep(0)  # une reprise de parole immédiate repose `_user_speaking`
+            if self._stopping:
+                return
+            if self._user_speaking:
+                self._trace(SPEECH_EVENT_INTERRUPT, "Prise d'acte échue pendant que la personne parlait",
+                            level="warning", data={**data, "phase": "expired", "code": "event_interrupt_expired"})
+                self._enqueue(request)
+                return
+            cut, floor_before = False, self._floor
+            interrupt = self.interrupt_output
+            if interrupt is not None:
+                try:
+                    cut = bool(await interrupt(EVENT_INTERRUPT_REASON))
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:  # noqa: BLE001 - captured: the acknowledgement still goes after the sentence
+                    self._trace(SPEECH_EVENT_INTERRUPT_FAILED, "Coupure pour un évènement de l'écran impossible",
+                                level="error", data={**data, "code": "event_interrupt_failed",
+                                                     "exception_type": type(exc).__name__, "error": str(exc)[:300]})
+            floor = self._floor
+            if cut and floor is not None and floor is not floor_before:
+                self._release_floor(EVENT_INTERRUPT_REASON)
+            self._trace(SPEECH_EVENT_INTERRUPT, "Prise d'acte de l'évènement mise en file",
+                        data={**data, "phase": "queued", "cut": cut, "waited_for_user": waited,
+                              "interrupt_wired": interrupt is not None})
+            self._enqueue(request)
+            self._wakeup.set()
 
     def _start_briefing(self, payload: dict) -> None:
         """Injecter un contexte discret de Speech dans la séance, hors du fil des évènements (un append Live attend son

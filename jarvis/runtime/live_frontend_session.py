@@ -11,8 +11,10 @@ import uuid
 from jarvis.adapters.openai_live_frontend import OpenAILiveFrontend, aiohttp_live_connector
 from jarvis.domain.live_prompt import ASSISTANT_PROMPT_COMPATIBILITY
 from jarvis.domain.prompt_registry import PromptTarget
-from jarvis.domain.speech_bridge import (REFLEX_STILL_QUIET_S, live_commentary, parse_publication_work_id,
-                                         is_reflex_work_id, reflex_index)
+from jarvis.domain.speech_bridge import (
+    REFLEX_STILL_QUIET_S, is_reflex_work_id, live_commentary, parse_event_interrupt_work_id,
+    parse_publication_work_id, parse_question_opened_work_id, reflex_index,
+)
 from jarvis.domain.v2 import PlaybackCursor, ProtocolEnvelope, SpeechRequest
 from jarvis.domain.voice_architecture import DuplexVoiceConfig, VoiceModelRef
 from jarvis.domain.voice_events import (
@@ -454,10 +456,13 @@ class LiveFrontendSession:
         # rattache au dernier tour de la personne (sa source courante), qui peut parler d'autre chose -- en E2E, le
         # rapport d'une facture partait comme « mise à jour » de la délégation « sucre vanillé ». Elle part donc en
         # contexte de session (`null`), comme les annonces du PA, et ne compte pas comme résultat de délégation.
-        publication = parse_publication_work_id(request.work_id) is not None
         # Un accusé réflexe (Speech pour tout, L6) n'est pas non plus la réponse d'une délégation : sans contenu, il part
-        # en contexte de session et ne compte pas comme résultat (`pa_result`).
-        publication = publication or is_reflex_work_id(request.work_id)
+        # en contexte de session et ne compte pas comme résultat (`pa_result`). La prise d'acte d'un évènement de l'écran
+        # (Slice 13) non plus, ni une question du grill à poser (Slice 15) : elles ne sont la réponse d'aucune délégation.
+        publication = (parse_publication_work_id(request.work_id) is not None
+                       or is_reflex_work_id(request.work_id)
+                       or parse_event_interrupt_work_id(request.work_id) is not None
+                       or parse_question_opened_work_id(request.work_id) is not None)
         delegation = None if publication else self._delegation_of(request.correlation_id)
         if self._delegations is not None and not publication:
             self._delegations.note_result(request.correlation_id, kind=getattr(request.kind, "value", None),

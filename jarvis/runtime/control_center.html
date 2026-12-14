@@ -26,7 +26,7 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:15px 
    @shell-layer 32: .dock, #railDock, #barehandsHud, #boardsHud, #barehandsRemote
    @shell-layer 33: .panel
    @shell-layer 34: .board-drop-card, #boardDropTray, #jvStudioInspector
-   @shell-layer 35: .live-banner
+   @shell-layer 35: .live-banner, #voiceMutes
    @shell-layer 36: .bh-hud-pop, .dock[data-more-open]
    @shell-layer 37: #toolWheel[data-open]
    @shell-layer 38: #screenshotPreview
@@ -105,6 +105,24 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:15px 
 .live-stop:hover{background:color-mix(in srgb,var(--live-ink) 30%,transparent)}.live-stop:disabled{opacity:.45;cursor:wait}
 .live-ack{height:var(--shell-control);border:1px solid var(--warn);background:#2a1a05;color:#fff;padding:0 12px;border-radius:var(--shell-radius);font-family:inherit;font-size:11px;font-weight:700;letter-spacing:.06em;cursor:pointer}.live-ack:hover{background:#3d2707}.live-ack.confirm{background:var(--warn);color:#1b1004}.live-ack:disabled{opacity:.6;cursor:wait}
 @media(forced-colors:active){.live-chip{border-color:CanvasText}.live-led i,.live-stop::after{forced-color-adjust:none;background:Highlight}}
+/* Couper le micro / couper le son (Slice 16, docs/voice-lifecycle.md › Mute buttons ; « comme dans Teams ») : deux
+   boutons ronds, collés à droite de la puce GPT-Live / Symphonia, tout au bord haut-droit, tant que la voix de Maestro
+   tourne (mode local comme assistant, puce visible ou non). Coupé : encre rouge et icône barrée, `aria-pressed`.
+   En attente de Voice : `aria-busy`, curseur d'attente. Les puces s'écartent d'eux (marge droite), les indicateurs
+   d'enregistrement passent sous leur rangée. */
+.voice-mutes{position:absolute;z-index:35;top:var(--shell-gutter);right:calc(var(--shell-gutter) + max(var(--shell-rails-open-w),var(--shell-panel-open-w)));display:flex;gap:6px;pointer-events:auto}
+.voice-mutes[hidden]{display:none}
+.voice-mute{--mute-ink:var(--text);flex:none;display:inline-grid;place-items:center;width:var(--shell-control);height:var(--shell-control);padding:0;border-radius:50%;border:1px solid var(--shell-stroke);background:var(--shell-glass-strong);backdrop-filter:blur(12px);color:var(--mute-ink);cursor:pointer;transition:background var(--shell-dur-fast) var(--shell-ease),border-color var(--shell-dur-fast) var(--shell-ease)}
+.voice-mute svg{width:var(--shell-icon-sm);height:var(--shell-icon-sm);fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.voice-mute .slash{display:none}
+.voice-mute:hover{border-color:var(--shell-stroke-active)}
+.voice-mute[aria-pressed="true"]{--mute-ink:var(--danger);border-color:color-mix(in srgb,var(--danger) 60%,transparent);background:color-mix(in srgb,var(--danger) 16%,var(--shell-glass-strong))}
+.voice-mute[aria-pressed="true"] .slash{display:inline}
+.voice-mute[aria-busy="true"]{cursor:wait;opacity:.7}
+@media(forced-colors:active){.voice-mute{border-color:CanvasText}.voice-mute[aria-pressed="true"]{border-color:Highlight;border-width:2px}}
+body:has(#voiceMutes:not([hidden])) .live-banner{margin-right:calc(2 * var(--shell-control) + 12px);max-width:calc(100vw - 2 * var(--shell-gutter) - var(--shell-launcher-w) - 12px - 2 * var(--shell-control) - 12px - max(var(--shell-rails-open-w),var(--shell-panel-open-w)))}
+body:has(#voiceMutes:not([hidden])) .assistant-banner{max-width:min(520px,calc(100vw - 2 * var(--shell-gutter) - var(--shell-launcher-w) - 12px - 2 * var(--shell-control) - 12px))}
+body:has(#voiceMutes:not([hidden])) #recIndicators{top:calc(var(--shell-gutter) + var(--shell-control) + 6px)}
 /* Puce affichée : les indicateurs d'enregistrement descendent d'une rangée. */
 body:has(#liveBanner:not([hidden])) #recIndicators{top:calc(var(--shell-gutter) + var(--shell-control) + 6px)}
 /* Mode assistant Symphonia (docs/symphonia-assistant-mode.md § 8) : la connexion au PA, même puce et même place que
@@ -703,6 +721,8 @@ html:root .panel.chat-panel{top:0;bottom:0;right:0;left:auto;width:var(--shell-c
    vont de `--shell-panel-top` à `--shell-panel-bottom`, et la puce, les enregistrements et le centre d'état n'ont plus à s'écarter d'elles. */
 @media(max-width:700px){html:root .panel.chat-panel{top:var(--shell-panel-top);bottom:var(--shell-panel-bottom)}
   .live-banner,#recIndicators{right:var(--shell-gutter);max-width:calc(100vw - 2 * var(--shell-gutter) - var(--shell-launcher-w) - 12px)}
+  .voice-mutes{right:var(--shell-gutter)}
+  body:has(#voiceMutes:not([hidden])) .live-banner{max-width:calc(100vw - 2 * var(--shell-gutter) - var(--shell-launcher-w) - 12px - 2 * var(--shell-control) - 12px)}
   .status-centre{left:calc(var(--shell-gutter) + 64px);right:calc(var(--shell-gutter) + 64px)}}
 /* Aperçu de capture d'écran (orbital-ui Slice 05, `control_center_screenshot_preview.js`) : zone
    `left-low`, à droite de l'ancre de la roue et AU-DESSUS du contexte bas-gauche (carte Board et
@@ -2794,6 +2814,12 @@ button.wsp-ename:hover{color:var(--accent)}
          bloquée jusqu'à l'expiration d'une heure. Deux clics, sans dialogue. -->
     <button class="live-ack" id="liveAck" type="button" hidden title="La session est terminée de votre côté : Core la clôt sans relevé d'usage final et la voix peut rouvrir.">CONSIDÉRER COMME FERMÉE</button>
   </section>
+  <!-- Couper le micro / couper le son de Maestro (Slice 16, docs/voice-lifecycle.md › Mute buttons). Montrés tant que
+       la voix tourne (bloc `voice_mute` de /api/status, `available`) ; l'état affiché est celui que Voice applique. -->
+  <div class="voice-mutes" id="voiceMutes" role="group" aria-label="Micro et son de Maestro" data-shell-control hidden>
+    <button class="voice-mute" id="muteMicrophone" type="button" data-mute-target="microphone" aria-pressed="false" aria-label="Couper le micro" title="Couper le micro"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/><path class="slash" d="M4 4l16 16"/></svg></button>
+    <button class="voice-mute" id="muteSound" type="button" data-mute-target="sound" aria-pressed="false" aria-label="Couper le son" title="Couper le son"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/><path class="slash" d="M4 4l16 16"/></svg></button>
+  </div>
   <!-- Mode assistant Symphonia (docs/symphonia-assistant-mode.md § 8) : connexion au PA telle que Core la publie (bloc
        `assistant` de /api/status, `control_center_assistant.js`). Cachée en mode local et quand le PA est prêt. -->
   <section class="live-banner assistant-banner" id="assistantBanner" role="status" aria-live="polite" aria-label="Connexion à l’assistant Symphonia" data-shell-control hidden>
@@ -3209,6 +3235,36 @@ function resetLiveAck(){const ack=$('#liveAck');clearTimeout(LIVE_ACK.timer);LIV
 async function acknowledgeLive(){const ack=$('#liveAck');if(!LIVE_ACK.armed){LIVE_ACK.armed=true;ack.classList.add('confirm');ack.textContent='CONFIRMER : SESSION FERMÉE';LIVE_ACK.timer=setTimeout(resetLiveAck,6000);return}clearTimeout(LIVE_ACK.timer);ack.disabled=true;ack.textContent='CLÔTURE…';try{const result=await api('/api/live/acknowledge-closed',{method:'POST'});resetLiveAck();renderLive(result.live)}catch(e){resetLiveAck();toast({title:'GPT-Live : clôture refusée',sub:e.message,kind:'bad'})}}
 async function stopLive(){const button=$('#liveStop');button.disabled=true;setLiveStop('DEMANDE…');try{const result=await api('/api/live/stop',{method:'POST'});renderLive(result.live)}catch(e){button.disabled=false;setLiveStop('RÉESSAYER L’ARRÊT');toast({title:'GPT-Live : arrêt impossible',sub:e.message,kind:'bad'})}}
 $('#liveStop').addEventListener('click',stopLive);
+/* Couper le micro / couper le son (Slice 16, docs/voice-lifecycle.md › Mute buttons). L'état montré est celui que Voice
+   applique (`voice_mute` de /api/status) ; une demande pas encore appliquée montre l'état voulu, en attente
+   (`aria-busy`), jamais comme acquis. Chaque bascule et chaque refus vont à la console ; un refus est dit par un toast. */
+const VOICE_MUTE={block:null,inFlight:false};
+const VOICE_MUTE_LABELS={microphone:['Couper le micro','Rendre le micro'],sound:['Couper le son','Rendre le son']};
+function renderVoiceMute(block){
+  const host=$('#voiceMutes'),available=!!(block&&block.available===true);
+  VOICE_MUTE.block=available?block:null;
+  if(!available){if(!host.hidden){host.hidden=true;console.info('[voice-mute] voice_mute.hidden')}return}
+  if(host.hidden){host.hidden=false;console.info('[voice-mute] voice_mute.shown '+JSON.stringify({microphone:block.microphone,sound:block.sound}))}
+  const pending=block.pending===true&&block.wanted&&typeof block.wanted==='object';
+  host.querySelectorAll('[data-mute-target]').forEach(button=>{
+    const target=button.dataset.muteTarget,applied=block[target]===true,shown=pending?block.wanted[target]===true:applied,busy=VOICE_MUTE.inFlight||(pending&&shown!==applied);
+    const label=VOICE_MUTE_LABELS[target][shown?1:0]+(busy?' (en cours…)':'');
+    button.setAttribute('aria-pressed',shown?'true':'false');button.setAttribute('aria-busy',busy?'true':'false');
+    button.setAttribute('aria-label',label);button.title=label;
+  });
+}
+async function toggleVoiceMute(event){
+  const button=event.currentTarget,target=button.dataset.muteTarget,block=VOICE_MUTE.block;
+  if(!block||VOICE_MUTE.inFlight)return;
+  const muted=button.getAttribute('aria-pressed')!=='true';
+  VOICE_MUTE.inFlight=true;renderVoiceMute(block);
+  console.info('[voice-mute] voice_mute.requested '+JSON.stringify({target,muted}));
+  try{const result=await api('/api/voice/mute',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({[target]:muted})});VOICE_MUTE.inFlight=false;renderVoiceMute(result.voice_mute)}
+  catch(e){VOICE_MUTE.inFlight=false;renderVoiceMute(block);console.warn('[voice-mute] voice_mute.refused '+JSON.stringify({target,muted,error:e.message}));toast({title:target==='microphone'?'Micro de Maestro : bascule refusée':'Son de Maestro : bascule refusée',sub:e.message,kind:'bad'})}
+  /* Voice applique en moins d'une seconde : relire tôt plutôt qu'attendre le battement suivant. */
+  setTimeout(()=>{refreshStatus().catch(()=>{})},300);
+}
+document.querySelectorAll('#voiceMutes [data-mute-target]').forEach(button=>button.addEventListener('click',toggleVoiceMute));
 $('#liveAck').addEventListener('click',acknowledgeLive);
 let errorsView='active';
 /* =====================================================================
@@ -3639,7 +3695,7 @@ async function renderErrors(){const archived=errorsView==='archived';title.textC
    qui tarde ne s'empile pas sous le suivant — et une échéance de 4 s, au-delà de laquelle la lecture est abandonnée
    et la page passe en « statut perdu » au lieu de rester figée sur le dernier état. */
 const STATUS_BEAT={inFlight:false,timeoutMs:4000};
-async function refreshStatus(){if(STATUS_BEAT.inFlight)return;STATUS_BEAT.inFlight=true;const statusAbort=typeof AbortController==='function'?new AbortController():null;const statusTimer=setTimeout(()=>{if(statusAbort)statusAbort.abort()},STATUS_BEAT.timeoutMs);try{const s=await api('/api/status',statusAbort?{signal:statusAbort.signal}:undefined),online=s.voice_online===true;renderLive(s.live);try{renderAssistant(s.assistant);applyAssistantContainment(s.assistant_containment)}catch(assistantError){console.error('[assistant] assistant_banner_failed',assistantError)}try{if(window.JarvisRuntimeWheel)JarvisRuntimeWheel.gate(s)}catch(jarvisError){console.error('[jarvis] jarvis_wheel_gate_failed',jarvisError)}try{settingsSupportGate(s.support_mode)}catch(supportError){console.error('[settings] support_mode.gate_failed',supportError)}$('.face').style.visibility=online?'visible':'hidden';const b=$('#errorBadge');b.textContent=s.error_count;b.style.display=s.error_count?'flex':'none';renderBackgroundPills(s.background,s.boards);try{if(window.JarvisPresentationAttentionControl)JarvisPresentationAttentionControl.gate(s.background)}catch(attentionError){console.error('[attention] presentation_attention_gate_failed',attentionError)}try{if(window.JarvisScene)JarvisScene.gate(s.scene,s.scene_limits)}catch(sceneError){console.error('[scène] scene.gate_failed',sceneError)}try{if(window.JarvisBarehandsCommandChannel)JarvisBarehandsCommandChannel.gate(s.barehands)}catch(handsError){console.error('[barehands] command_gate_failed',handsError)}try{if(window.JarvisBarehands)JarvisBarehands.gate(s.barehands)}catch(switchError){console.error('[barehands] switch_gate_failed',switchError)}try{if(window.JarvisProductEdition&&JarvisProductEdition.instance)JarvisProductEdition.instance.gate(s.boards)}catch(editionError){console.error('[edition] edition.gate_failed',editionError)}try{if(window.JarvisBoardsControl)JarvisBoardsControl.gate(s.boards,s.interaction_mode,s.presentation)}catch(boardsError){console.error('[boards] boards_gate_failed',boardsError)}try{if(window.JarvisDossier)JarvisDossier.gate(s.boards,s.dossier_navigation)}catch(dossierError){console.error('[dossier] dossier_gate_failed',dossierError)}try{if(window.JarvisPresentationRail)JarvisPresentationRail.gate(s)}catch(railError){console.error('[presentation-rail] gate_failed',railError)}AG.agent=s.agent||null;AG.cli=s.agent_cli||'';if(!(current==='agents'&&coreOk()))updateSubagentBadge(s.subagents,false);watchSubagents(s.subagents)}catch(e){try{markBackgroundUnconfirmed()}catch(_pillsError){/* les pastilles non plus */}try{if(window.JarvisScene)JarvisScene.statusLost()}catch(_sceneError){/* la scène ne doit pas casser le statut */}try{if(window.JarvisBarehandsCommandChannel)JarvisBarehandsCommandChannel.statusLost()}catch(_handsError){/* le canal de commandes non plus */}try{if(window.JarvisBoardsControl)JarvisBoardsControl.statusLost()}catch(_boardsError){/* la carte Board non plus : elle doit cesser d'afficher un Board et une séance que plus rien ne confirme */}try{if(window.JarvisDossier)JarvisDossier.statusLost()}catch(_dossierError){/* le Dossier non plus : il dit « Core ne répond pas » et suspend ses écritures */}try{if(window.JarvisPresentationAttentionControl)JarvisPresentationAttentionControl.statusLost()}catch(_attentionError){/* l'avertissement de vérification non plus : les cartes déjà posées décrivent un fait constaté, elles ne prétendent pas à un état vivant */}try{if(window.JarvisRuntimeWheel)JarvisRuntimeWheel.statusLost()}catch(_jarvisError){/* le sous-menu JARVIS non plus : il dit « état inconnu », jamais le dernier état connu */}$('.face').style.visibility='hidden';updateSubagentBadge(null)}finally{clearTimeout(statusTimer);STATUS_BEAT.inFlight=false}}
+async function refreshStatus(){if(STATUS_BEAT.inFlight)return;STATUS_BEAT.inFlight=true;const statusAbort=typeof AbortController==='function'?new AbortController():null;const statusTimer=setTimeout(()=>{if(statusAbort)statusAbort.abort()},STATUS_BEAT.timeoutMs);try{const s=await api('/api/status',statusAbort?{signal:statusAbort.signal}:undefined),online=s.voice_online===true;renderLive(s.live);try{renderVoiceMute(s.voice_mute)}catch(muteError){console.error('[voice-mute] voice_mute_render_failed',muteError)}try{renderAssistant(s.assistant);applyAssistantContainment(s.assistant_containment)}catch(assistantError){console.error('[assistant] assistant_banner_failed',assistantError)}try{if(window.JarvisRuntimeWheel)JarvisRuntimeWheel.gate(s)}catch(jarvisError){console.error('[jarvis] jarvis_wheel_gate_failed',jarvisError)}try{settingsSupportGate(s.support_mode)}catch(supportError){console.error('[settings] support_mode.gate_failed',supportError)}$('.face').style.visibility=online?'visible':'hidden';const b=$('#errorBadge');b.textContent=s.error_count;b.style.display=s.error_count?'flex':'none';renderBackgroundPills(s.background,s.boards);try{if(window.JarvisPresentationAttentionControl)JarvisPresentationAttentionControl.gate(s.background)}catch(attentionError){console.error('[attention] presentation_attention_gate_failed',attentionError)}try{if(window.JarvisScene)JarvisScene.gate(s.scene,s.scene_limits)}catch(sceneError){console.error('[scène] scene.gate_failed',sceneError)}try{if(window.JarvisBarehandsCommandChannel)JarvisBarehandsCommandChannel.gate(s.barehands)}catch(handsError){console.error('[barehands] command_gate_failed',handsError)}try{if(window.JarvisBarehands)JarvisBarehands.gate(s.barehands)}catch(switchError){console.error('[barehands] switch_gate_failed',switchError)}try{if(window.JarvisProductEdition&&JarvisProductEdition.instance)JarvisProductEdition.instance.gate(s.boards)}catch(editionError){console.error('[edition] edition.gate_failed',editionError)}try{if(window.JarvisBoardsControl)JarvisBoardsControl.gate(s.boards,s.interaction_mode,s.presentation)}catch(boardsError){console.error('[boards] boards_gate_failed',boardsError)}try{if(window.JarvisDossier)JarvisDossier.gate(s.boards,s.dossier_navigation)}catch(dossierError){console.error('[dossier] dossier_gate_failed',dossierError)}try{if(window.JarvisPresentationRail)JarvisPresentationRail.gate(s)}catch(railError){console.error('[presentation-rail] gate_failed',railError)}AG.agent=s.agent||null;AG.cli=s.agent_cli||'';if(!(current==='agents'&&coreOk()))updateSubagentBadge(s.subagents,false);watchSubagents(s.subagents)}catch(e){try{markBackgroundUnconfirmed()}catch(_pillsError){/* les pastilles non plus */}try{if(window.JarvisScene)JarvisScene.statusLost()}catch(_sceneError){/* la scène ne doit pas casser le statut */}try{if(window.JarvisBarehandsCommandChannel)JarvisBarehandsCommandChannel.statusLost()}catch(_handsError){/* le canal de commandes non plus */}try{if(window.JarvisBoardsControl)JarvisBoardsControl.statusLost()}catch(_boardsError){/* la carte Board non plus : elle doit cesser d'afficher un Board et une séance que plus rien ne confirme */}try{if(window.JarvisDossier)JarvisDossier.statusLost()}catch(_dossierError){/* le Dossier non plus : il dit « Core ne répond pas » et suspend ses écritures */}try{if(window.JarvisPresentationAttentionControl)JarvisPresentationAttentionControl.statusLost()}catch(_attentionError){/* l'avertissement de vérification non plus : les cartes déjà posées décrivent un fait constaté, elles ne prétendent pas à un état vivant */}try{if(window.JarvisRuntimeWheel)JarvisRuntimeWheel.statusLost()}catch(_jarvisError){/* le sous-menu JARVIS non plus : il dit « état inconnu », jamais le dernier état connu */}$('.face').style.visibility='hidden';try{renderVoiceMute(null)}catch(_muteError){/* les boutons de coupure non plus : sans battement, l'état de la voix est inconnu */}updateSubagentBadge(null)}finally{clearTimeout(statusTimer);STATUS_BEAT.inFlight=false}}
 async function openPanel(name){if(window.JarvisChat)window.JarvisChat.close();if(window.JarvisRelationBoard)window.JarvisRelationBoard.close();current=name;document.querySelectorAll('.dock button[data-panel]').forEach(b=>b.classList.toggle('active',b.dataset.panel===name));panel.classList.add('open');title.textContent={errors:'Errors',trace:'Trace',agents:'Agents'}[name];closeMenu(false);if(name==='agents'){openAgentsPanel();return}stopAgentsPolling();body.innerHTML='<div class="empty">Chargement…</div>';try{if(name==='errors')await renderErrors();if(name==='trace')body.innerHTML=entries(await api('/api/trace'))}catch(e){body.innerHTML=`<div class="entry error">${esc(e.message)}</div>`}}
 /* Un seul panneau latéral : fermer `#panel` ferme aussi le Chat (Échap, inspecteur du Studio). */
 function closePanel(){if(window.JarvisChat)window.JarvisChat.close();if(window.JarvisRelationBoard)window.JarvisRelationBoard.close();current=null;panel.classList.remove('open');document.querySelectorAll('.dock button[data-panel]').forEach(b=>b.classList.remove('active'));closeMenu(false);stopAgentsPolling()}
