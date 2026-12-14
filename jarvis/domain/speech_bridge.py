@@ -221,10 +221,30 @@ OPENING_WORK_PREFIX = "speech_opening:"
 OPENING_TEXT = "Bonjour, comment allez-vous ?"
 #: Cadre d'une parole d'ouverture sur GPT-Live : accueillir tout de suite, court, depuis le « Contexte d'ouverture » reçu
 #: au début de la séance ; rien d'inventé. Consigne à l'infinitif : elle ne s'adresse à personne en « tu ».
-LIVE_OPENING_FRAME = ("Ouverture de la session : accueillir la personne MAINTENANT, en une ou deux phrases courtes, à la "
-                      "première personne et en la vouvoyant. Si le « Contexte d'ouverture » reçu au début de la séance "
-                      "contient un point « à évoquer », le dire ensuite, brièvement. N'inventer aucun fait ni aucun "
-                      "résultat, ne nommer personne d'autre. Idée de départ : ")
+LIVE_OPENING_FRAME = ("Ouverture de la session : accueillir la personne MAINTENANT, à la première personne et en la "
+                      "vouvoyant : une salutation, puis, parlé et bref mais complet, les éléments concrets du « Contexte "
+                      "d'ouverture » reçu au début de la séance qui comptent (rendez-vous à venir avec leur date, décisions "
+                      "ou notes qui attendent, projet à créer) en les nommant au lieu de les résumer d'un mot vague. Si "
+                      "le contexte contient un point « à évoquer », le dire. N'inventer aucun fait ni aucun résultat, ne "
+                      "nommer personne d'autre. Idée de départ : ")
+#: Le récapitulatif de la séance de Speech, arrivé APRÈS l'accueil dit par la voix et plus riche que le contexte d'ouverture :
+#: dit en complément, une fois, tant que la personne n'a pas pris la parole.
+OPENING_RECAP_WORK_PREFIX = "speech_opening_recap:"
+LIVE_OPENING_RECAP_FRAME = ("Compléter l'accueil : dire maintenant, brièvement mais sans rien omettre d'important, ce qui "
+                            "suit (rendez-vous à venir avec leur date, ce qui attend la personne, notes), à la première "
+                            "personne et en la vouvoyant, comme la suite naturelle de ton accueil, sans redire la salutation, "
+                            "sans « je prends note » ni « je regarde ». N'inventer aucun fait. Contenu : ")
+
+
+def opening_recap_work_id(candidate_id: str) -> str:
+    """Le `work_id` du complément d'accueil (récapitulatif de Speech dit après l'accueil) : borné, sans texte."""
+
+    digest = hashlib.sha256(str(candidate_id).encode("utf-8")).hexdigest()[:16]
+    return f"{OPENING_RECAP_WORK_PREFIX}{digest}"
+
+
+def is_opening_recap_work_id(work_id: object) -> bool:
+    return isinstance(work_id, str) and work_id.startswith(OPENING_RECAP_WORK_PREFIX) and len(work_id) > len(OPENING_RECAP_WORK_PREFIX)
 
 
 def opening_work_id(launch_id: str) -> str:
@@ -348,6 +368,8 @@ def live_commentary(work_id: object, text: str) -> str:
         return LIVE_REFLEX_FRAME + text
     if is_opening_work_id(work_id):
         return LIVE_OPENING_FRAME + text
+    if is_opening_recap_work_id(work_id):
+        return LIVE_OPENING_RECAP_FRAME + text
     if parse_event_interrupt_work_id(work_id) is not None:
         return LIVE_EVENT_FRAME + text
     if parse_question_opened_work_id(work_id) is not None:
@@ -532,7 +554,7 @@ class PublicationInbox:
 
 __all__ = [
     "BRAIN_CONTEXT_REQUESTED", "BridgeItem", "CONTEXT_BRIEFING_KEY", "Delivery", "EVENT_INTERRUPT_REASON",
-    "EVENT_INTERRUPT_WORK_PREFIX", "LIVE_EVENT_FRAME", "LIVE_OPENING_FRAME", "LIVE_QUESTION_FRAME",
+    "EVENT_INTERRUPT_WORK_PREFIX", "LIVE_EVENT_FRAME", "LIVE_OPENING_FRAME", "LIVE_OPENING_RECAP_FRAME", "OPENING_RECAP_WORK_PREFIX", "is_opening_recap_work_id", "opening_recap_work_id", "LIVE_QUESTION_FRAME",
     "LIVE_REFLEX_FRAME", "LIVE_SPEAK_FRAME", "LIVE_VERBATIM_FRAME", "MAX_BRIEFING_CHARS", "NEUTRAL_ACK_TEXT",
     "NOTICE_CHANNEL_KEY", "NOTICE_CHANNEL_QUIET", "OPENING_BY_VOICE_TURN_TEXT", "OPENING_TEXT", "OPENING_WORK_PREFIX",
     "PublicationInbox", "QUESTION_OPENED_WORK_PREFIX", "QUESTION_SLOT_PREFIX", "QUIET_HEADER", "REFLEX_TEXTS",

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from collections import OrderedDict
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
@@ -24,7 +25,7 @@ from jarvis.domain.v2 import (
     SpeechProvenance,
     SpeechRequest,
 )
-from jarvis.domain.speech_bridge import is_opening_work_id, is_reflex_work_id
+from jarvis.domain.speech_bridge import is_opening_work_id, is_reflex_work_id, opening_recap_work_id
 from jarvis.domain.reflex_policy import ReflexAction, ReflexDecision, decide_reflex
 from jarvis.domain.voice_frontend import VoiceReflexRequest
 from jarvis.domain.speech_presentation import (
@@ -87,6 +88,8 @@ SPEECH_BRIEFING_DROPPED = "voice.speech.briefing_dropped"
 RECAP_CANDIDATE_PREFIX = "recap:"
 #: Borne d'un contexte discret accepté (même borne qu'un `VoiceTextUpdate`).
 MAX_BRIEFING_TEXT = 8192
+#: Un complément d'accueil non commencé après ce délai n'est plus dit (la conversation a avancé).
+OPENING_RECAP_TTL_S = 45.0
 # Évènement de l'écran qui interrompt Maestro (Slice 13 agent-delegation-module-v1, `docs/symphonia-assistant-mode.md`
 # § 7 ter) : la parole de prise d'acte (`work_id` `event_interrupt:…`) coupe d'abord Maestro, puis passe.
 SPEECH_EVENT_INTERRUPT = "voice.event_interrupt"
@@ -466,6 +469,11 @@ class SpeechScheduler:
         #: La Voix s'est ouverte d'elle-même depuis le « Contexte d'ouverture » (`speech_opening:<launch_id>` mise en
         #: file dans cette séance) : le récapitulatif est déjà dans sa tête et dans sa bouche.
         self._opened_by_voice = False
+        #: La personne a pris la parole depuis l'accueil dit par la voix : un récapitulatif tardif ne se dit plus, il
+        #: entre en contexte discret. Le texte du contexte d'ouverture (s'il est connu) sert à reconnaître un récapitulatif
+        #: qu'il couvre déjà.
+        self._user_spoke_since_opening = False
+        self.opening_context: str | None = None
         #: Prises d'acte d'un évènement de l'écran en cours (Slice 13) : attendre que la personne se taise, couper
         #: Maestro, puis mettre la parole en file. Une à la fois, dans l'ordre d'arrivée (`_event_lock`).
         self._event_tasks: set[asyncio.Task] = set()
@@ -1189,6 +1197,8 @@ class SpeechScheduler:
         """Le VAD du fournisseur entend l'utilisateur, ou ne l'entend plus."""
 
         self._user_speaking = bool(active)
+        if active and self._opened_by_voice:
+            self._user_spoke_since_opening = True
         if self._floor is not None:
             # Le filet du gel court depuis la fin de la parole de l'utilisateur.
             self._arm_floor_deadline()
@@ -1940,12 +1950,17 @@ class SpeechScheduler:
         candidate_ids = refs.get("candidate_ids")
         if (self._opened_by_voice and isinstance(candidate_ids, list) and candidate_ids
                 and all(isinstance(item, str) and item.startswith(RECAP_CANDIDATE_PREFIX) for item in candidate_ids)):
-            # Le récapitulatif d'ouverture a déjà été remis à la Voix (`voice_context` au démarrage) et elle s'est ouverte
-            # dessus. Le lui redonner en `session.thinking` n'ajoute rien, et GPT-Live le prend pour un tour : il y
-            # répondait de lui-même (« D'accord. Je prends note de ces points. Je regarde ça. », trace du 2026-12-12).
-            self._trace(SPEECH_BRIEFING_DROPPED, "Récapitulatif déjà porté par le contexte d'ouverture : non réinjecté",
-                        data={**data, "code": "recap_already_in_opening_context"})
-            return
+            # Le récapitulatif d'ouverture a déjà pu être remis à la Voix (`voice_context` au démarrage). Le lui
+            # redonner en `session.thinking` la fait répondre d'elle-même (« D'accord. Je prends note… », trace du
+            # 2026-12-12) : jamais en contexte discret avant qu'elle n'ait parlé. Trois issues, toutes tracées :
+            # déjà couvert → écarté ; plus riche et la personne n'a rien dit → dit en complément d'accueil ; sinon →
+            # contexte discret (la voix s'en sert si on lui demande).
+            if self._recap_covered_by_opening(text):
+                self._trace(SPEECH_BRIEFING_DROPPED, "Récapitulatif déjà porté par le contexte d'ouverture : non réinjecté",
+                            data={**data, "code": "recap_already_in_opening_context"})
+                return
+            if not self._user_spoke_since_opening and self._speak_recap_followup(text, candidate_ids[0], data):
+                return
         append = getattr(self.session, "append_briefing", None)
         if not callable(append):
             # Jamais `send_context` à la place : sur Realtime il demande une réponse, le briefing serait dit.
@@ -1955,6 +1970,35 @@ class SpeechScheduler:
         task = asyncio.create_task(self._append_briefing(append, text, data), name="jarvis-speech-briefing")
         self._briefing_tasks.add(task)
         task.add_done_callback(self._briefing_tasks.discard)
+
+    def _recap_covered_by_opening(self, text: str) -> bool:
+        """Le récapitulatif ne dit rien de plus que le contexte d'ouverture (connu) : mêmes mots, à 90 % près."""
+
+        context = self.opening_context
+        if not context:
+            return False
+        words = re.findall(r"\w+", text.casefold())
+        if not words:
+            return True
+        known = set(re.findall(r"\w+", context.casefold()))
+        return sum(word in known for word in words) / len(words) >= 0.9
+
+    def _speak_recap_followup(self, text: str, candidate_id: str, data: dict[str, object]) -> bool:
+        """Dire le récapitulatif de la séance en complément de l'accueil (parole cadrée `speech_opening_recap:`)."""
+
+        try:
+            request = SpeechRequest(
+                conversation_id=self.conversation_id, text=text[:MAX_BRIEFING_TEXT], kind=SpeechKind.RESULT,
+                priority=SpeechPriority.NORMAL, correlation_id=f"opening_recap:{self.conversation_id}"[:200],
+                work_id=opening_recap_work_id(candidate_id), supersedes_key=opening_recap_work_id(candidate_id),
+                expires_at=self.clock.now() + timedelta(seconds=OPENING_RECAP_TTL_S))
+        except ValueError:
+            return False
+        self._trace(SPEECH_BRIEFING_APPENDED, "Récapitulatif plus riche que l'accueil : dit en complément",
+                    data={**data, "code": "recap_spoken_after_opening"})
+        self._enqueue(request)
+        self._wakeup.set()
+        return True
 
     async def _append_briefing(self, append: Callable[[str], object], text: str, data: dict[str, object]) -> None:
         async with self._briefing_lock:
