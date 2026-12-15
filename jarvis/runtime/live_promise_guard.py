@@ -1,7 +1,7 @@
 """Filet déterministe : GPT-Live promet du travail (« je regarde ») sans avoir délégué.
 
 Trace du 2026-12-14 : « Quelle note ? » → « Je regarde » puis « . », aucun appel de délégation ; la personne a attendu
-22 s. Le prompt (`maestro.live.assistant.v2.4`) demande la délégation en premier, mais un prompt est probabiliste. Quand,
+22 s. Le prompt (`maestro.live.assistant.v3`, comme la v2.4) demande la délégation en premier, mais un prompt est probabiliste. Quand,
 pour une demande réellement dite (texte en attente non vide), les mots du modèle promettent du travail et qu'aucune
 délégation n'existe à la fin de sa réponse (plus un court délai), la Voix délègue elle-même la demande par le chemin de
 toute délégation (`LiveDelegationController.force_by_promise`). Une réponse sans promesse n'est jamais touchée : GPT-Live

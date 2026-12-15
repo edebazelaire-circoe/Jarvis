@@ -174,9 +174,31 @@ Un Symphonia qui ne reçoit pas l'en-tête n'envoie pas le drapeau.
    (`fallback: speech_deadline`) est faite par l'hôte Symphonia (Q4 = C), arrive comme n'importe quelle publication :
    Jarvis n'invente jamais un contenu.
 
-**Règles de Live** (`live_prompt.py`, `maestro.live.assistant.v2.4`, un seul endroit) : le contenu d'une réponse n'arrive
-que par un briefing de Speech ; sans lui, aucun résultat, rien deviné, au plus « j'attends » ; un commentary « Accusé de
-réception » = UNE phrase très courte, sans fait.
+**Règles de Live** (`live_prompt.py`, `maestro.live.assistant.v3`, un seul endroit) : voir § *Voix conversationnelle (S4)*
+ci-dessous ; la règle « le contenu d'une réponse n'arrive que par un briefing de Speech » (v2) est remplacée par F2/F3
+(task `maestro-fluid-conversation`). Un commentary « Accusé de réception » = toujours UNE phrase très courte, sans fait.
+
+### Voix conversationnelle (S4, task `maestro-fluid-conversation`, F3-F5)
+
+- **Prompt v3** : la voix EST la conversation. Elle répond seule à tout ce que la conversation et son contexte permettent
+  (bavardage, relance, reformulation, question dont la réponse est dans les notes de contexte), répond d'abord puis pose au plus
+  une question, ne délègue que pour lire une donnée qu'elle n'a pas, agir, ou corriger/compléter un travail en cours. Délégation
+  d'abord, au plus UN mot, aucune promesse de travail sans délégation (`live_promise_guard`) : inchangés. Pendant le travail la
+  conversation continue ; un commentary est la réponse OU un point d'étape, dit tel quel, sans rien ajouter.
+- **Filtre des acquiescements** (`jarvis/domain/backchannel.py`, appliqué dans `LiveDelegationController._dispatch_brain_turn`) :
+  une demande qui n'est QUE faite de mots de la liste (ouais, oui, ok, allô, mm, hum, d'accord, vas-y, voilà, merci, bonjour…,
+  au plus 5 mots, expressions comprises) n'est jamais déléguée ; trace `voice.live.delegation status=backchannel_not_delegated`
+  et une note discrète (`thinking`) à la voix. Un mot hors liste (« non », « et », « annule », « ouvre… ») rend la phrase délégable.
+- **F4, la suite arrive au PA** (`adapters/symphonia_followups.py`) : le PA Home n'accepte qu'un tour à la fois (barrière
+  `assistant_turn_running`) et Symphonia n'a pas de message de suite livré au tour en cours pour le Home. Un tour de la personne qui
+  arrive pendant un tour du PA attend donc (`followup_queued`) et part, fusionné avec ceux qui le suivent dans l'ordre
+  (`followup_merged` / `followup_started`), dès que le tour en cours est rendu. Rien n'est perdu ; la réponse du tour fusionné est
+  dite une seule fois.
+- **Accusés** : le « toujours dessus » sans contenu (`REFLEX_TEXTS[1]`) n'est plus jamais dit (`reflex_wanted` →
+  `still_on_it_retired`) ; il ne reste que le mot de la voix et, si elle n'a rien dit, l'accusé 0. La Slice 06 les remplace par de
+  vrais points d'étape.
+- **Mesure** : `voice.live.turn_first_audio` (fin de parole du fournisseur, `input_audio_buffer.speech_stopped` → premier audio ;
+  `kind` = `chit_chat` | `delegated` | `relayed`) ; le banc `scripts/maestro_conversation_report.py` en tire la cible « bavardage < 1,5 s ».
 
 **Ce que la délégation reçoit (F9).** Elle n'attend aucun résultat d'outil : fire-and-forget, ouverte jusqu'à ce qu'un
 commentary porte son `delegation_id`. Avec Speech propriétaire, rien n'est ajouté sur ce `delegation_id` (ni réponse du

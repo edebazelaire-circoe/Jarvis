@@ -62,6 +62,10 @@ def build_trace() -> list[dict]:
     rows.append(ev(220, "live.lifecycle.stopped", session_id="s2"))
     # Échanges de bavardage sans délégation.
     rows.append(ev(300, "voice.live.exchange", session_id="s1", kind="relayed", delegated=False, user_text="Tu vas bien ?", model_text="Très bien, merci.", response_ms=400, first_audio_ms=520))
+    # Fin de parole -> premier audio (Slice 04) : deux bavardages (0,9 s, 2,1 s) et une demande déléguée (ignorée du bavardage).
+    rows.append(ev(301, "voice.live.turn_first_audio", session_id="s1", kind="chit_chat", delegated=False, speech_end_to_first_audio_ms=900))
+    rows.append(ev(310, "voice.live.turn_first_audio", session_id="s1", kind="chit_chat", delegated=False, speech_end_to_first_audio_ms=2100))
+    rows.append(ev(311, "voice.live.turn_first_audio", session_id="s1", kind="delegated", delegated=True, speech_end_to_first_audio_ms=600))
     rows.append(ev(5000, "voice.output_started"))
     rows.sort(key=lambda row: row["ts"])
     return rows
@@ -124,6 +128,15 @@ def test_exchange_rows_cover_the_person_to_voice_latency(tmp_path):
     assert report["summary"]["speech_end_to_first_audio_s"]["n"] == 4
     delegated = report["summary"]["delegated_speech_end_to_first_audio_s"]
     assert delegated["n"] == 3 and delegated["p50"] == 0.6
+
+
+def test_chit_chat_first_audio_is_measured_from_the_end_of_the_turn_event(tmp_path):
+    summary = report_for(tmp_path)["summary"]
+    chat = summary["chit_chat_speech_end_to_first_audio_s"]
+    assert chat["n"] == 2 and chat["max"] == 2.1  # la demande déléguée n'est pas du bavardage
+    assert summary["chit_chat_over_target"] == 1  # 2,1 s >= 1,5 s ; 0,9 s est dans la cible
+    rendered = report_module.render_markdown(report_for(tmp_path), "fenêtre")
+    assert "Bavardage : fin de parole -> premier audio" in rendered and "au-dessus de la cible" in rendered
 
 
 def test_acknowledgement_detector():
