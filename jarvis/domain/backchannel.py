@@ -49,3 +49,24 @@ def is_backchannel(text: str | None) -> bool:
         return False
     rest = _PHRASE_RE.sub(" ", normalised).split()
     return all(word in BACKCHANNEL_WORDS for word in rest)
+
+
+#: Formules d'offre ou de question, pour une transcription sans point d'interrogation.
+_OFFER_RE = re.compile(
+    r"\b(?:souhaitez vous|voulez vous|desirez vous|dois je|puis je|si vous voulez|si vous le souhaitez|je peux vous|"
+    r"je vous detaille|je vous propose|on y va)\b")
+
+
+def is_open_offer(text: str | None) -> bool:
+    """La dernière parole de l'assistant attend-elle un oui ? (finit par une question, ou propose / offre quelque chose).
+
+    Seul endroit de cette heuristique : un « oui », « vas-y », « d'accord » qui répond à une offre EST une demande
+    (confirmation), jamais un simple acquiescement (`LiveDelegationController`, trace `backchannel_confirms_offer`)."""
+
+    raw = " ".join(str(text or "").split())
+    if not raw:
+        return False
+    if raw.rstrip(" \"»)").endswith("?"):
+        return True
+    last = [part for part in re.split(r"(?<=[.!?])\s+", raw) if part][-1]
+    return _OFFER_RE.search(_normalise(last).replace("'", " ")) is not None

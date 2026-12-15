@@ -250,6 +250,9 @@ class LiveDelegationController:
             # que la personne a parlé (le doute garde l'avis « pas entendu »).
             spoke_probe = getattr(self.session, "user_spoke_since_delegation", None)
             user_spoke = bool(spoke_probe()) if callable(spoke_probe) else True
+            # Lu AVANT la prise (elle efface l'offre) : la dernière parole de la voix attendait-elle un oui ?
+            offer_probe = getattr(self.session, "assistant_offer_open", None)
+            offer_open = bool(offer_probe()) if callable(offer_probe) else False
             take = getattr(self.session, "take_pending_request", None)
             text = take() if callable(take) else self.session.pending_request_text()
             if not text and not user_spoke:
@@ -258,7 +261,11 @@ class LiveDelegationController:
                 self._trace("empty_request_nothing_said", offset_ms=trigger.offset_ms,
                             delegation_id=trigger.delegation_id)
                 return
-            if text and is_backchannel(text):
+            if text and is_backchannel(text) and offer_open:
+                # « oui », « vas-y » après « Je vous détaille ? » : une confirmation, donc une demande, déléguée.
+                self._trace("backchannel_confirms_offer", offset_ms=trigger.offset_ms,
+                            delegation_id=trigger.delegation_id, text=text[:80])
+            elif text and is_backchannel(text):
                 # F3 : « ouais », « allô », « mm »… ne sont jamais une demande. Aucun tour PA ne part ; la voix répond seule.
                 self._trace("backchannel_not_delegated", offset_ms=trigger.offset_ms,
                             delegation_id=trigger.delegation_id, text=text[:80])

@@ -61,6 +61,7 @@ def test_v3_makes_the_voice_the_conversation_and_keeps_the_delegation_rules():
         "Answer BY YOURSELF",
         "You delegate ONLY in these cases",
         "is NEVER a request and is never delegated",  # acquiescements
+        "a yes to your own question or offer",  # confirmation d'une offre = on agit
         "the conversation goes on: you stay available",  # F4
         "it reaches the work in progress",
         "a progress point",  # F5

@@ -1,7 +1,7 @@
 """Filtre des acquiescements (Slice 04, F3) : jamais une demande, jamais déléguée."""
 import pytest
 
-from jarvis.domain.backchannel import BACKCHANNEL_PHRASES, BACKCHANNEL_WORDS, MAX_WORDS, is_backchannel
+from jarvis.domain.backchannel import BACKCHANNEL_PHRASES, BACKCHANNEL_WORDS, MAX_WORDS, is_backchannel, is_open_offer
 
 
 @pytest.mark.parametrize("text", [
@@ -25,3 +25,15 @@ def test_the_word_list_never_contains_a_correction_or_a_command():
         assert word not in BACKCHANNEL_WORDS
     assert not any("non" in phrase.split() for phrase in BACKCHANNEL_PHRASES)
     assert MAX_WORDS == 5
+
+
+@pytest.mark.parametrize("text", [
+    "Je crée la carte ?", "Je vous détaille ?", "Voilà la liste. Souhaitez-vous que je vous détaille", "Vous avez deux notes. Je peux vous les lire",
+])
+def test_an_open_question_or_offer_is_recognised(text):
+    assert is_open_offer(text)
+
+
+@pytest.mark.parametrize("text", ["", None, "Bonjour.", "Il y a six notes sur le Board.", "C'est fait, la carte est créée."])
+def test_a_plain_statement_is_not_an_open_offer(text):
+    assert not is_open_offer(text)

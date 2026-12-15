@@ -455,6 +455,53 @@ async def test_an_acknowledgement_is_never_delegated_and_leaves_a_quiet_note(tmp
     assert [m for m in wire.sent if m["type"] == "session.commentary.append"] == [], "rien n'est dit à sa place"
 
 
+async def test_a_yes_to_an_offer_of_the_voice_is_delegated_as_a_confirmation(tmp_path):
+    """Revue S4 : « oui vas-y » après « Je vous détaille ? » est une demande, pas un acquiescement."""
+    wire, core = LiveWire(), BrainCore()
+    journal = RuntimeJournal(tmp_path)
+    session = await live_session(wire, core, journal=journal)
+    reader = drain(session)
+    try:
+        model_says(wire, "o0", "Vous avez six notes. Je vous détaille ?", 0)
+        async with asyncio.timeout(1):
+            while not session._model_spoke_since_user:
+                await asyncio.sleep(0)
+        user_says(wire, "i0", "Oui vas-y", 800)
+        delegate(wire, "d1", "item-yes", 1000)
+        await wait_turns(session, core)
+        assert core.turns[0][1]["content"] == "Oui vas-y"
+        assert not session.assistant_offer_open(), "l'offre a reçu sa réponse"
+    finally:
+        await asyncio.wait_for(session.close(), 3)
+        await asyncio.wait_for(reader, 1)
+    statuses = [row["data"]["status"] for row in read_jsonl_tail(journal.trace_path) if row["kind"] == "voice.live.delegation"]
+    assert "backchannel_confirms_offer" in statuses and "backchannel_not_delegated" not in statuses
+
+
+async def test_an_acknowledgement_after_a_plain_statement_is_still_not_delegated(tmp_path):
+    wire, core = LiveWire(), BrainCore()
+    journal = RuntimeJournal(tmp_path)
+    session = await live_session(wire, core, journal=journal)
+    reader = drain(session)
+    try:
+        model_says(wire, "o0", "Il y a six notes sur le Board.", 0)
+        async with asyncio.timeout(1):
+            while not session._model_spoke_since_user:
+                await asyncio.sleep(0)
+        user_says(wire, "i0", "Ouais", 800)
+        delegate(wire, "d1", "item-ack2", 1000)
+        async with asyncio.timeout(2):
+            while not session._delegations._seen or session._delegations._tasks:
+                await asyncio.sleep(0)
+        await asyncio.sleep(.05)
+        assert core.turns == []
+    finally:
+        await asyncio.wait_for(session.close(), 3)
+        await asyncio.wait_for(reader, 1)
+    statuses = [row["data"]["status"] for row in read_jsonl_tail(journal.trace_path) if row["kind"] == "voice.live.delegation"]
+    assert "backchannel_not_delegated" in statuses
+
+
 async def test_a_request_that_merely_starts_with_an_acknowledgement_is_still_delegated():
     wire, core = LiveWire(), BrainCore()
     session = await live_session(wire, core)
