@@ -161,3 +161,22 @@ def test_percentile_interpolates():
     assert report_module.percentile([1, 2, 3, 4], 0.5) == 2.5
     assert report_module.percentile([10], 0.95) == 10
     assert report_module.percentile([], 0.5) is None
+
+
+def test_a_short_real_progress_point_is_never_counted_as_an_empty_ack(tmp_path):
+    """Slice 06 (F5) : un point d'étape réel est court mais a du contenu ; seul son genre (`progress_appends`) le dit."""
+
+    rows = build_trace()
+    first = correlation("item_a")
+    rows.append(ev(22, "core.brain.symphonia.progress.said", correlation_id=first, seq=7, n=1, chars=24))
+    rows.append(ev(22.5, "voice.live.exchange", session_id="s1", kind="relayed", delegated=False, user_text="",
+                   model_text="Je lis votre agenda.", close_reason="commentary", commentary_appends=1, progress_appends=1))
+    rows.sort(key=lambda row: row["ts"])
+    path = tmp_path / "trace.jsonl"
+    path.write_text("\n".join(json.dumps(row, ensure_ascii=False) for row in rows) + "\n", encoding="utf-8")
+    report = report_module.build_report(list(report_module.read_events(path)))
+    first_request = report["requests"][0]
+    assert first_request["backchannel_texts"] == ["J'y travaille."], "only the contentless one is a backchannel"
+    assert first_request["empty_acks"] == 2 and first_request["progress_updates"] == 1
+    assert report["summary"]["progress_updates_total"] == 1 and report["summary"]["delegated_backchannels"] == 1
+    assert "Points d'étape réels" in report_module.render_markdown(report, "fenêtre")

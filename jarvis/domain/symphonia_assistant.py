@@ -1368,6 +1368,35 @@ class TurnStatus(StrEnum):
 TURN_STOPPED_CODE = "assistant_turn_stopped"
 
 
+#: Longueur gardée du libellé d'un point d'étape (une courte phrase).
+PROGRESS_LABEL_MAX = 200
+
+
+@dataclass(frozen=True, slots=True)
+class TurnProgress:
+    """Le point d'étape RÉEL d'un tour en cours (`progress` du sondage `pending`, Symphonia S6 / F5) : la phrase que le PA a
+    écrite pour son action (ou le mot de l'hôte pour la ressource lue), jamais un appel de modèle. `seq` grandit à chaque
+    nouvelle étape : la même n'est dite qu'une fois. Jamais bloquant : un `progress` illisible est ignoré (`parse`)."""
+
+    seq: int
+    label: str
+    steps: int = 0
+
+    @classmethod
+    def parse(cls, value: object) -> TurnProgress | None:
+        if not isinstance(value, dict):
+            return None
+        seq, label, steps = value.get("seq"), value.get("label"), value.get("steps", 0)
+        if (isinstance(seq, bool) or not isinstance(seq, int) or seq < 0 or not isinstance(label, str)
+                or isinstance(steps, bool) or not isinstance(steps, int)):
+            return None
+        label = " ".join(label.split())[:PROGRESS_LABEL_MAX]
+        return cls(seq, label, max(0, steps)) if label else None
+
+    def to_payload(self) -> dict[str, Any]:
+        return {"seq": self.seq, "label": self.label, "steps": self.steps}
+
+
 @dataclass(frozen=True, slots=True)
 class TurnOutcome:
     """Le sondage `GET …/messages/<turn_id>` : Jarvis ne lit que `status`, `message.content`, `error.code/message`."""
@@ -1380,6 +1409,8 @@ class TurnOutcome:
     #: Speech pour tout (Slice 02 côté Symphonia) : la voix de ce tour appartient à Speech ; le texte n'est que pour
     #: l'écran et l'historique, jamais une parole. Absent = `False` (un Symphonia d'avant, ou Speech non lié).
     speech_owned: bool = False
+    #: Le point d'étape réel d'un tour `pending` (Slice 06, F5) ; absent = rien de nouveau à dire.
+    progress: TurnProgress | None = None
 
     def __post_init__(self) -> None:
         _text(self.turn_id, "turn_id", 128)
@@ -1404,6 +1435,8 @@ class TurnOutcome:
         payload: dict[str, Any] = {"ok": True, "status": self.status.value, "turn_id": self.turn_id}
         if self.speech_owned:
             payload["speech_owned"] = True
+        if self.progress is not None and self.status is TurnStatus.PENDING:
+            payload["progress"] = self.progress.to_payload()
         if self.status is TurnStatus.DONE:
             payload["message"] = {"role": "assistant", "content": self.answer}
         if self.status is TurnStatus.FAILED:
@@ -1430,7 +1463,7 @@ class TurnOutcome:
             message = error.get("message")
             return cls(data["turn_id"], status, error_code=error["code"],
                        error_message=message if isinstance(message, str) else None, speech_owned=owned)
-        return cls(data["turn_id"], status)
+        return cls(data["turn_id"], status, progress=TurnProgress.parse(data.get("progress")))
 
 
 @dataclass(frozen=True, slots=True)

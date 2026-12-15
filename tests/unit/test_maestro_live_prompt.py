@@ -20,13 +20,13 @@ def test_the_rules_are_versioned_past_the_third_party_v1():
 
 
 def test_the_speech_texts_given_to_voice_keep_one_entity_and_vous():
-    from jarvis.domain.speech_bridge import LIVE_REFLEX_FRAME, NEUTRAL_ACK_TEXT
+    from jarvis.domain.speech_bridge import LIVE_PROGRESS_FRAME, NEUTRAL_ACK_TEXT
 
     rules = MAESTRO_LIVE_OPERATING_RULES
     assert "at most say that you are waiting" not in rules
     speech_rule = rules[rules.index("Speech keeps your context"):]
     assert "assistant" not in speech_rule.split("At the very start")[0] and "never naming Speech" in speech_rule
-    for text in (NEUTRAL_ACK_TEXT, LIVE_REFLEX_FRAME):
+    for text in (NEUTRAL_ACK_TEXT, LIVE_PROGRESS_FRAME):
         assert "assistant" not in text and not TUTOIEMENT.search(text), text
 
 

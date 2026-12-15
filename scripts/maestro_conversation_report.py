@@ -25,7 +25,8 @@ Correspondance des événements (traces réelles de Maestro, vérifiée le 2026-
                         `kind=chit_chat` = ni délégation ni compte rendu entre les deux ; cible < 1,5 s ;
 * accusés vides       : voix (`delegated` + `model_text` court), `voice.speech.started kind=ack`,
                         points d'étape creux (`relayed`, sans `user_text`, <= 60 caractères, pendant
-                        qu'une demande attend) ;
+                        qu'une demande attend) ; un VRAI point d'étape (`progress.said`, échange `relayed` avec
+                        `progress_appends` > 0) a du contenu : il n'est jamais compté vide, quelle que soit sa longueur ;
 * séance fermée       : `live.lifecycle.stopped` (par `session_id`).
 
 Toutes les durées sont en secondes. Les agrégats : médiane et p95 (interpolation linéaire).
@@ -199,6 +200,7 @@ def build_report(events: list[dict[str, Any]]) -> dict[str, Any]:
             if candidate["kind"] == "voice.speech.started" and candidate["data"].get("kind") == "ack" and candidate["_t"] >= started_t
         ]
         reflex_said = [c for c in related if c["kind"] == "core.brain.symphonia.ack.reflex_said"]
+        progress_said = [c for c in related if c["kind"] == "core.brain.symphonia.progress.said"]
         session_id = str(data.get("session_id") or "")
         closed = next((moment for moment in sorted(stopped.get(session_id, [])) if moment >= started_t), None)
         # Dernière chose connue de la demande : réponse dite, sinon fermeture de séance, sinon fin de fenêtre.
@@ -218,6 +220,7 @@ def build_report(events: list[dict[str, Any]]) -> dict[str, Any]:
         backchannels = [
             ex for ex in exchanges
             if not ex["data"].get("delegated")
+            and not ex["data"].get("progress_appends")  # a real progress point (Slice 06, F5) has content: not empty
             and not ex["data"].get("user_text")
             and ex["data"].get("model_text")
             and len(str(ex["data"]["model_text"])) <= CONTENTLESS_MAX_CHARS
@@ -270,6 +273,7 @@ def build_report(events: list[dict[str, Any]]) -> dict[str, Any]:
                 "answer_after_close": late_after_close,
                 "session_closed_before_answer": bool(closed and (answer is None or answer["_t"] >= closed)),
                 "empty_acks": voice_ack + len(ack_started) + len(backchannels),
+                "progress_updates": len(progress_said),
                 "empty_ack_detail": {
                     "voice_ack": voice_ack,
                     "reflex_said": len(reflex_said),
@@ -322,6 +326,7 @@ def build_report(events: list[dict[str, Any]]) -> dict[str, Any]:
         "empty_acks_total": sum(request["empty_acks"] for request in requests),
         "empty_acks_per_request": round(sum(request["empty_acks"] for request in requests) / len(requests), 2) if requests else 0.0,
         "requests_with_more_than_one_empty_ack": sum(1 for request in requests if request["empty_acks"] > 1),
+        "progress_updates_total": sum(request["progress_updates"] for request in requests),
         "delegated_backchannels": sum(request["empty_ack_detail"]["backchannels"] for request in requests),
         "acknowledgements_delegated": sum(1 for request in requests if request["acknowledgement_delegated"]),
     }
@@ -383,6 +388,7 @@ def render_markdown(report: dict[str, Any], window: str) -> str:
         f"- Réponses jamais dites : **{summary['answers_lost']}** ; réponses publiées après fermeture de séance : {summary['answers_after_close']}.",
         f"- Accusés sans contenu : **{summary['empty_acks_total']}** au total, {summary['empty_acks_per_request']} par demande "
         f"({summary['requests_with_more_than_one_empty_ack']} demandes en ont plus d'un).",
+        f"- Points d'étape réels dits (avec contenu, jamais comptés vides) : **{summary['progress_updates_total']}**.",
         f"- Points d'étape creux délégués (rétro-canaux « j'y travaille ») : **{summary['delegated_backchannels']}**.",
         f"- Bavardage au-dessus de la cible ({CHIT_CHAT_TARGET_S} s) : **{summary['chit_chat_over_target']}** sur "
         f"{summary['chit_chat_speech_end_to_first_audio_s']['n']}.",
