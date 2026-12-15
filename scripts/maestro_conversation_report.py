@@ -21,6 +21,8 @@ Correspondance des événements (traces réelles de Maestro, vérifiée le 2026-
 * échange vocal       : `voice.live.exchange` (`user_text`, `model_text`, `delegated`, `response_ms` =
                         fin de parole -> début de réponse du modèle, `first_audio_ms` = fin de parole ->
                         premier audio) ;
+* bavardage           : `voice.live.turn_first_audio` (fin de parole du fournisseur -> premier audio, Slice 04),
+                        `kind=chit_chat` = ni délégation ni compte rendu entre les deux ; cible < 1,5 s ;
 * accusés vides       : voix (`delegated` + `model_text` court), `voice.speech.started kind=ack`,
                         points d'étape creux (`relayed`, sans `user_text`, <= 60 caractères, pendant
                         qu'une demande attend) ;
@@ -43,6 +45,9 @@ import unicodedata
 from typing import Any, Iterable, Iterator
 
 DEFAULT_TRACE = Path(__file__).resolve().parents[1] / "runtime" / "trace.jsonl"
+
+#: Cible de la Task : premier mot du bavardage, en secondes après la fin de la parole.
+CHIT_CHAT_TARGET_S = 1.5
 
 #: Longueur au-delà de laquelle une parole de la voix pendant l'attente porte du contenu.
 CONTENTLESS_MAX_CHARS = 60
@@ -151,6 +156,7 @@ def build_report(events: list[dict[str, Any]]) -> dict[str, Any]:
     stopped: dict[str, list[datetime]] = defaultdict(list)
     exchanges: list[dict[str, Any]] = []
     boundaries: list[dict[str, Any]] = []
+    first_audio_events: list[dict[str, Any]] = []
     by_correlation: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for event in events:
         data = event["data"]
@@ -158,6 +164,8 @@ def build_report(events: list[dict[str, Any]]) -> dict[str, Any]:
             stopped[str(data.get("session_id") or "")].append(event["_t"])
         elif event["kind"] == "voice.live.exchange":
             exchanges.append(event)
+        elif event["kind"] == "voice.live.turn_first_audio":
+            first_audio_events.append(event)
         elif event["kind"] == "voice.live.request_boundary" and data.get("text"):
             boundaries.append(event)
         correlation = data.get("correlation_id")
@@ -287,6 +295,9 @@ def build_report(events: list[dict[str, Any]]) -> dict[str, Any]:
         for event in exchanges
     ]
 
+    chit_chat = [_ms(e["data"].get("speech_end_to_first_audio_ms")) for e in first_audio_events
+                 if e["data"].get("kind") == "chit_chat"]
+    chit_chat = [value for value in chit_chat if value is not None]
     answered = [request for request in requests if not request["answer_lost"]]
     heard = [row for row in exchange_rows if row["user_text"]]
     summary = {
@@ -297,6 +308,8 @@ def build_report(events: list[dict[str, Any]]) -> dict[str, Any]:
         "delegated_speech_end_to_model_response_s": summarise(row["response_s"] for row in heard if row["delegated"]),
         "speech_end_to_first_audio_s": summarise(row["first_audio_s"] for row in heard),
         "speech_end_to_model_response_s": summarise(row["response_s"] for row in heard),
+        "chit_chat_speech_end_to_first_audio_s": summarise(chit_chat),
+        "chit_chat_over_target": sum(1 for value in chit_chat if value >= CHIT_CHAT_TARGET_S),
         "ack_audio_after_delegation_s": summarise(request["ack_first_audio_s"] for request in requests),
         "pa_dispatch_s": summarise(request["pa_dispatch_s"] for request in requests),
         "pa_turn_s": summarise(request["pa_turn_s"] for request in requests),
@@ -351,6 +364,7 @@ def render_markdown(report: dict[str, Any], window: str) -> str:
         ("delegated_speech_end_to_model_response_s", "Fin de parole -> début de réponse du modèle, échanges délégués (fiable)"),
         ("speech_end_to_first_audio_s", "Idem, tous échanges avec parole (fragmentaire : bribes de parole, indicatif seulement)"),
         ("speech_end_to_model_response_s", "Idem, début de réponse du modèle (fragmentaire, indicatif seulement)"),
+        ("chit_chat_speech_end_to_first_audio_s", f"Bavardage : fin de parole -> premier audio (cible < {CHIT_CHAT_TARGET_S} s)"),
         ("ack_audio_after_delegation_s", "Délégation -> premier audio d'accusé"),
         ("pa_dispatch_s", "Soumission -> tour transmis au PA"),
         ("pa_turn_s", "Tour du PA (transmis -> réponse reçue)"),
@@ -370,6 +384,8 @@ def render_markdown(report: dict[str, Any], window: str) -> str:
         f"- Accusés sans contenu : **{summary['empty_acks_total']}** au total, {summary['empty_acks_per_request']} par demande "
         f"({summary['requests_with_more_than_one_empty_ack']} demandes en ont plus d'un).",
         f"- Points d'étape creux délégués (rétro-canaux « j'y travaille ») : **{summary['delegated_backchannels']}**.",
+        f"- Bavardage au-dessus de la cible ({CHIT_CHAT_TARGET_S} s) : **{summary['chit_chat_over_target']}** sur "
+        f"{summary['chit_chat_speech_end_to_first_audio_s']['n']}.",
         f"- Acquiescements / relances délégués : **{summary['acknowledgements_delegated']}**.",
         "",
         "## Échanges",

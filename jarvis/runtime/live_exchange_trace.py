@@ -54,6 +54,11 @@ class LiveExchangeTrace:
         self._current: _Exchange | None = None
         self.reflex_count = 0
         self.exchange_count = 0
+        #: Fin de parole de la personne (VAD du fournisseur) dont le premier audio est encore attendu, et ce qui s'est passé
+        #: depuis : `voice.live.turn_first_audio` (Slice 04 maestro-fluid-conversation).
+        self._speech_end_ns: int | None = None
+        self._delegated_since_end = False
+        self._commentary_since_end = False
 
     def user_delta(self, text: str) -> None:
         now = self._clock_ns()
@@ -78,19 +83,46 @@ class LiveExchangeTrace:
         current.model.append(text)
         current.last_model_ns = now
 
+    def speech_stopped(self) -> None:
+        """The provider's VAD says the person stopped speaking: start the end-of-turn -> first-audio clock."""
+        self._speech_end_ns = self._clock_ns()
+        self._delegated_since_end = self._commentary_since_end = False
+
+    def speech_started(self) -> None:
+        """The person spoke again before any audio: the previous end of turn is void."""
+        self._speech_end_ns = None
+
+    def _emit_turn_first_audio(self, now: int) -> None:
+        ended, self._speech_end_ns = self._speech_end_ns, None
+        if ended is None:
+            return
+        kind = "delegated" if self._delegated_since_end else "relayed" if self._commentary_since_end else "chit_chat"
+        journal = self._journal_of()
+        if journal is None:
+            return
+        try:
+            journal.emit("voice.live.turn_first_audio", "End of the person's turn to the voice's first audio",
+                         level="info", data={**self._ids(), "kind": kind, "delegated": self._delegated_since_end,
+                                             "speech_end_to_first_audio_ms": max(0, (now - ended) // 1_000_000)})
+        except Exception:  # noqa: BLE001 - argued: evidence only, never stops the voice
+            pass
+
     def model_audio(self) -> None:
         """First audible output chunk of the exchange (silent PCM is filtered by the caller)."""
+        self._emit_turn_first_audio(self._clock_ns())
         current = self._current
         if current is not None and current.first_audio_ns is None:
             current.first_audio_ns = self._clock_ns()
 
     def delegation(self, delegation_id: str) -> None:
+        self._delegated_since_end = True
         current = self._current or self._open(self._clock_ns())
         if delegation_id not in current.delegations:
             current.delegations.append(delegation_id)
 
     def commentary(self) -> None:
         """A commentary append is about to be spoken: the model's own answer, if any, is over."""
+        self._commentary_since_end = True
         current = self._current
         if current is not None and current.model:
             self.close("commentary")

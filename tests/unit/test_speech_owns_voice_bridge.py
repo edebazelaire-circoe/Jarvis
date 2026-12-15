@@ -292,8 +292,8 @@ def test_what_voice_said_as_a_reflex_goes_back_to_speech_like_any_output() -> No
 def test_the_live_rules_state_the_briefing_rule_and_the_prompt_id_moved() -> None:
     from jarvis.domain.live_prompt import MAESTRO_LIVE_OPERATING_RULES, MAESTRO_LIVE_PROMPT_ID
 
-    assert MAESTRO_LIVE_PROMPT_ID == "maestro.live.assistant.v2.4"
-    for phrase in ("ONLY as a Speech briefing", "NO result", "Accusé de réception", "never invent, guess or pre-announce"):
+    assert MAESTRO_LIVE_PROMPT_ID == "maestro.live.assistant.v3"
+    for phrase in ("Speech keeps your context", "NO result", "Accusé de réception", "pre-announce"):
         assert phrase in MAESTRO_LIVE_OPERATING_RULES
     assert MAESTRO_LIVE_OPERATING_RULES.count("ONE very short phrase") == 1  # one place, said once
 

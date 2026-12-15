@@ -63,6 +63,7 @@ import aiohttp
 import jarvis
 from jarvis.adapters.control_center_brain import public_answer_kind
 from jarvis.adapters.symphonia_capabilities import BarehandsControl, CoreTools, LocalCapabilityExecutor
+from jarvis.adapters.symphonia_followups import TurnFollowUps
 from jarvis.core.speech_observations import SpeechObservationFeed
 from jarvis.domain.maestro_brains import BRAINS_PATH, BrainsSnapshot, SpeechAnnouncement, observations_request
 from jarvis.domain.speech_bridge import (
@@ -1409,6 +1410,8 @@ class SymphoniaPersonalAssistantBrainBackend:
         self._no_turn_in_flight.set()
         #: Attente de Voice par tour (clé : corrélation), tant que Speech n'a pas parlé (`_VoiceWait`).
         self._voice_waits: dict[str, _VoiceWait] = {}
+        #: F4 : les tours de la personne arrivés pendant un tour du PA (`symphonia_followups`).
+        self._followups = TurnFollowUps()
 
     # -- capacités optionnelles de Core -------------------------------------------------------------------
 
@@ -1634,8 +1637,35 @@ class SymphoniaPersonalAssistantBrainBackend:
     async def run_turn(self, turn: BrainTurnInput, state: BrainWorkingState, emit: BrainEventSink) -> BrainTurnResult:
         """Un tour complet chez le PA (§ 5) ; l'état de travail de Core ne part pas en V1 (§ 7).
 
-        Compté « en vol » jusqu'à son issue (réponse émise comprise) : une annonce du PA attend derrière (§ 6.5).
+        F4 (maestro-fluid-conversation S4, `symphonia_followups`) : un tour de la personne qui arrive pendant qu'un autre
+        tourne chez le PA attend et part, fusionné avec ceux qui le suivent, dès que le tour en cours est rendu : le PA
+        Home n'accepte qu'un tour à la fois, et ce que la personne ajoute n'est jamais perdu. Les tours de Core
+        (accueil, réveil) et d'adressage incertain ne passent pas par la file.
         """
+
+        if turn.source is BrainTurnSource.SYSTEM or turn.addressing is AddressingDecision.UNCERTAIN:
+            return await self._run_turn_counted(turn, state, emit)
+        ids = {"conversation_id": turn.conversation_id, "correlation_id": turn.correlation_id}
+        if not self._followups.begin(turn):
+            self._emit("followup_queued", "tour de la personne reçu pendant un tour du PA : il part derrière lui",
+                       data={**ids, "running_correlation_id": self._followups.active_correlation(turn.conversation_id),
+                             "waiting": self._followups.waiting_count(turn.conversation_id) + 1})
+            verdict, value = await self._followups.park(turn)
+            if verdict == "merged":
+                self._emit("followup_merged", "tour fusionné avec le suivant : une seule demande part au PA",
+                           data={**ids, "into_correlation_id": value})
+                return BrainTurnResult(correlation_id=turn.correlation_id, status=BrainRunStatus.COMPLETED)
+            turn = value
+            self._emit("followup_started", "tour mis en attente parti au PA (fusionné avec ce qui l'a suivi)",
+                       data={**ids, "chars": len(turn.text)})
+        try:
+            return await self._run_turn_counted(turn, state, emit)
+        finally:
+            self._followups.release(turn.conversation_id, turn.correlation_id)
+
+    async def _run_turn_counted(self, turn: BrainTurnInput, state: BrainWorkingState, emit: BrainEventSink) -> BrainTurnResult:
+        """Le tour lui-même, compté « en vol » jusqu'à son issue (réponse émise comprise) : une annonce du PA attend
+        derrière (§ 6.5)."""
 
         self._turns_in_flight += 1
         self._no_turn_in_flight.clear()
