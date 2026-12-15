@@ -427,6 +427,10 @@ class LocalProtocolServer:
         # Briefing permanent de Speech (maestro-brains-v1, Slice 03) : une séance vocale neuve démarre en le sachant.
         briefing = getattr(self.core, "speech_briefing", None)
         text = briefing() if callable(briefing) else None
+        # Réponses directes du PA que la voix n'a pas dites (séance close à la réponse) : redites une fois à l'ouverture.
+        replay = getattr(self.core, "arm_direct_answer_replay", None)
+        if callable(replay):
+            replay()
         if text:
             context = {**context, CONTEXT_BRIEFING_KEY: text}
         return web.json_response(context)

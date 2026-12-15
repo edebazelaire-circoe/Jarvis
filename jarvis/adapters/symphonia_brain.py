@@ -68,9 +68,10 @@ from jarvis.core.speech_observations import SpeechObservationFeed
 from jarvis.domain.maestro_brains import BRAINS_PATH, BrainsSnapshot, SpeechAnnouncement, observations_request
 from jarvis.domain.speech_bridge import (
     NEUTRAL_ACK_TEXT, NOTICE_CHANNEL_KEY, NOTICE_CHANNEL_QUIET, OPENING_BY_VOICE_TURN_TEXT, OPENING_TEXT, REFLEX_TEXTS,
-    BridgeItem, PublicationInbox, event_interrupt_work_id, opening_work_id, question_opened_work_id,
-    question_slot_key, quiet_context_texts, reflex_slot, reflex_work_id,
+    BridgeItem, PublicationInbox, direct_answer_work_id, event_interrupt_work_id, opening_work_id,
+    question_opened_work_id, question_slot_key, quiet_context_texts, reflex_slot, reflex_work_id,
 )
+from jarvis.domain.direct_answers import DirectAnswerKeeper
 from jarvis.domain.brain_notice import MAX_NOTICE_TTL_S, MIN_NOTICE_TTL_S
 from jarvis.runtime.tool_brain_ownership import UiBrainView, write_ui_brain
 from jarvis.domain.symphonia_assistant import (
@@ -172,6 +173,8 @@ DISTRIBUTION = "jarvis-local-v1"
 #: En-tête d'annonce de capacité (protocole 1 inchangé, aucune version de fil neuve) : cette Maestro honore le drapeau
 #: `speech_owned` d'une réponse de tour. Un Symphonia qui ne le reçoit pas ne l'envoie pas ; un Symphonia qui l'envoie à
 #: une Maestro d'avant la tâche `maestro-speech-owns-voice` la voit ne pas l'annoncer.
+#: En-tête, dans le briefing d'ouverture, des réponses du PA jamais entendues et trop anciennes pour être redites (Slice 03).
+DIRECT_ANSWERS_STALE_HEADER = "Réponses du PA que la personne n'a pas entendues (anciennes : à ne mentionner que si elle les demande) :"
 FEATURES_HEADER = "X-Maestro-Features"
 FEATURES = "speech_owned"
 #: Après l'échéance du briefing, l'attente de Voice s'éteint : le repli publié par l'hôte (ou la vraie publication) a eu
@@ -402,10 +405,14 @@ class SymphoniaConnection:
         #: Notices d'attente de Voice (acquittement neutre, accusés réflexes), rendues AUSSITÔT par `next_notices` —
         #: même pendant un tour en vol : c'est précisément pour l'attente qu'elles existent.
         self._voice_waits: deque[dict[str, object]] = deque()
+        #: Réponses directes du PA dites tout de suite par la voix (Slice 03, F2) : gardées jusqu'à ce que la voix les ait
+        #: dites (registre vocal) ; rejouées une fois à la séance suivante si la voix était close, sinon en contexte.
+        self.direct_answers = DirectAnswerKeeper()
         self.speech_feed = SpeechObservationFeed(
             session_id=lambda: self._session.session_id if self._session is not None else None,
             enabled=lambda: self._speech_bound is True, candidate_of=self.speech_inbox.candidate_of,
-            on_confirmed_spoken=self.speech_inbox.note_confirmed_spoken, clock=self._clock_utc)
+            on_confirmed_spoken=self.speech_inbox.note_confirmed_spoken, clock=self._clock_utc,
+            on_direct_said=self.direct_answers.said)
         self._observations_ready = asyncio.Event()
         self._observation_task: asyncio.Task[None] | None = None
         self.identity = ClientIdentity(CLIENT_NAME, _client_version(), INSTANCE_PREFIX + secrets.token_hex(8),
@@ -895,10 +902,23 @@ class SymphoniaConnection:
 
         recap = self.voice_recap if self._speech_bound is not False else None
         standing = self.speech_inbox.standing(now)
+        # Réponses du PA jamais entendues et trop vieilles pour être redites (Slice 03) : du contexte, une seule fois.
+        stale = self.direct_answers.stale(now)
+        if stale:
+            lines = "\n".join(f"- {item.text}" for item in stale)
+            self._emit("direct_answer.stale_as_context", "réponse du PA jamais entendue, trop ancienne : donnée en contexte",
+                       data={"count": len(stale), "ages_s": [round(item.age_s(now)) for item in stale]})
+            standing = f"{DIRECT_ANSWERS_STALE_HEADER}\n{lines}" if standing is None else f"{standing}\n\n{DIRECT_ANSWERS_STALE_HEADER}\n{lines}"
         if recap is None:
             return standing
         head = "\n".join(line.strip() for line in recap.text.splitlines() if line.strip())
         return head if standing is None else f"{head}\n\n{standing}"
+
+    def fresh_direct_answers(self, now: datetime) -> list[tuple[str, str]]:
+        """`(corrélation, texte)` des réponses directes récentes jamais entendues : à rejouer pour une séance qui s'ouvre
+        (lu par Core au démarrage de la séance, `direct_answers_pending`). Ne les solde pas : seule la voix qui les dit le fait."""
+
+        return [(item.correlation_id, item.text) for item in self.direct_answers.fresh(now)]
 
     def opens_by_voice(self) -> bool:
         """Speech tient la voix et a remis un contexte d'ouverture : la voix accueille d'elle-même (décision D2). Sans
@@ -1571,6 +1591,15 @@ class SymphoniaPersonalAssistantBrainBackend:
 
         return self.connection.opening_briefing(self.connection.now())
 
+    def direct_answers_pending(self) -> list[tuple[str, str]]:
+        """Capacité optionnelle lue par Core à l'ouverture d'une séance vocale (Slice 03) : les réponses directes du PA
+        récentes que la voix n'a pas dites (séance close au moment de la réponse), `(corrélation, texte)`."""
+
+        return self.connection.fresh_direct_answers(self.connection.now())
+
+    def count_direct_answer_replay(self, correlation_id: str) -> None:
+        self.connection.direct_answers.count_replay(correlation_id)
+
     def opens_by_voice(self) -> bool:
         """Capacité optionnelle lue par la garde d'accueil de Core : la voix accueille-t-elle sans le PA ?"""
 
@@ -1963,12 +1992,22 @@ class SymphoniaPersonalAssistantBrainBackend:
             return BrainTurnResult(correlation_id=turn.correlation_id, status=BrainRunStatus.COMPLETED,
                                    public_summary=answer)
         if answer:
+            # Réponse directe (Slice 03, F2) : un tour de la voix, Speech liée — la voix la dit tout de suite avec ses mots
+            # (`direct_answer:<corrélation>`, cadre `LIVE_DIRECT_FRAME`) ; Speech la reçoit après coup en contexte. Gardée
+            # jusqu'à ce que la voix l'ait dite (séance close → rejouée à l'ouverture suivante). Sinon, le chemin d'avant.
+            direct = turn.source is BrainTurnSource.REALTIME and self.connection.speech_brain_bound is True
+            speech_work = direct_answer_work_id(turn.correlation_id) if direct else work_id
+            if direct:
+                self.connection.direct_answers.hold(turn.correlation_id, answer, self.connection.now())
+                self._emit("turn.direct_answer", "réponse du PA remise à la voix, dite tout de suite",
+                           data={"conversation_id": turn.conversation_id, "correlation_id": turn.correlation_id,
+                                 "answer_chars": len(answer), "work_id": speech_work})
             await emit.emit(BrainEvent(
                 kind=BrainEventKind.SPEECH, conversation_id=turn.conversation_id, correlation_id=turn.correlation_id,
                 work_id=work_id,
                 speech=SpeechRequest(conversation_id=turn.conversation_id, text=answer, kind=public_answer_kind(answer),
                                      priority=SpeechPriority.HIGH, correlation_id=turn.correlation_id,
-                                     work_id=work_id, supersedes_key=work_id)))
+                                     work_id=speech_work, supersedes_key=work_id)))
         return BrainTurnResult(correlation_id=turn.correlation_id, status=BrainRunStatus.COMPLETED,
                                public_summary=answer)
 
