@@ -293,6 +293,8 @@ def build_report(events: list[dict[str, Any]]) -> dict[str, Any]:
         "requests": len(requests),
         "exchanges": len(exchange_rows),
         "exchanges_with_person_speech": len(heard),
+        "delegated_speech_end_to_first_audio_s": summarise(row["first_audio_s"] for row in heard if row["delegated"]),
+        "delegated_speech_end_to_model_response_s": summarise(row["response_s"] for row in heard if row["delegated"]),
         "speech_end_to_first_audio_s": summarise(row["first_audio_s"] for row in heard),
         "speech_end_to_model_response_s": summarise(row["response_s"] for row in heard),
         "ack_audio_after_delegation_s": summarise(request["ack_first_audio_s"] for request in requests),
@@ -345,8 +347,10 @@ def render_markdown(report: dict[str, Any], window: str) -> str:
         )
     lines += ["", "## Synthèse", "", "| Mesure | n | p50 (s) | p95 (s) | max (s) |", "|---|---|---|---|---|"]
     labels = [
-        ("speech_end_to_first_audio_s", "Fin de parole de la personne -> premier audio de la voix (tous échanges)"),
-        ("speech_end_to_model_response_s", "Fin de parole -> début de réponse du modèle (tous échanges)"),
+        ("delegated_speech_end_to_first_audio_s", "Fin de parole -> premier audio de la voix, échanges délégués (fiable)"),
+        ("delegated_speech_end_to_model_response_s", "Fin de parole -> début de réponse du modèle, échanges délégués (fiable)"),
+        ("speech_end_to_first_audio_s", "Idem, tous échanges avec parole (fragmentaire : bribes de parole, indicatif seulement)"),
+        ("speech_end_to_model_response_s", "Idem, début de réponse du modèle (fragmentaire, indicatif seulement)"),
         ("ack_audio_after_delegation_s", "Délégation -> premier audio d'accusé"),
         ("pa_dispatch_s", "Soumission -> tour transmis au PA"),
         ("pa_turn_s", "Tour du PA (transmis -> réponse reçue)"),

@@ -122,6 +122,8 @@ def test_exchange_rows_cover_the_person_to_voice_latency(tmp_path):
     chat = [row for row in report["exchanges"] if row["user_text"] == "Tu vas bien ?"]
     assert chat and chat[0]["first_audio_s"] == 0.52 and not chat[0]["delegated"]
     assert report["summary"]["speech_end_to_first_audio_s"]["n"] == 4
+    delegated = report["summary"]["delegated_speech_end_to_first_audio_s"]
+    assert delegated["n"] == 3 and delegated["p50"] == 0.6
 
 
 def test_acknowledgement_detector():
