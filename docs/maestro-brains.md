@@ -202,6 +202,27 @@ repli ; bascule en cours de tour dans les deux sens : dite exactement une fois ;
 dans l'ordre, une fois chacun ; bavardage : rien envoyé à Live. **Non éprouvé** : la tenue du vrai GPT-Live face à une
 délégation jamais « répondue » (F9), l'audio réel, la latence avec un vrai modèle de Speech (recette Windows).
 
+### Réponse directe : dite tout de suite (tâche `maestro-fluid-conversation`, Slice 03, F2) — [construit]
+
+**Décision (Human, 2026-12-15)** : pour un tour de la voix, la réponse du PA est dite **tout de suite** par la voix, avec ses
+mots ; elle ne repasse plus par la publication de Speech (46 s médiane demande → réponse, dont 14 s d'attente de Speech après la
+fin du PA). Speech la reçoit après coup en contexte (`answer_spoken` du compte rendu) et ne la republie pas. Remplace L4 pour
+cette voie ; les accueils, annonces de fond et réveils restent à Speech.
+
+- **Chemin** : Symphonia ne pose plus `speech_owned` sur une réponse directe terminée (elle l'écrit pour la voix). `_settle_success`
+  (Speech liée, tour `REALTIME`) émet le `SPEECH` habituel avec le `work_id` `direct_answer:<corrélation>` (`supersedes_key` de
+  l'emplacement du tour, inchangé). Sur GPT-Live, `live_commentary` l'encadre (`LIVE_DIRECT_FRAME` : « dis-la maintenant avec tes
+  mots, l'essentiel d'abord, sans préambule ») ; la parole reste rattachée à la délégation de la séance (c'est sa réponse).
+  Speech non liée, tour tapé, ancien Symphonia (drapeau `speech_owned` posé) : le chemin d'avant, octet pour octet.
+- **Rien dit deux fois** : `DirectAnswerKeeper` (`jarvis/domain/direct_answers.py`) garde la réponse jusqu'à ce que le registre vocal
+  la montre dite ou coupée (`SpeechObservationFeed._note_direct_answer`) ; une parole jamais commencée (`UNSPOKEN`) reste gardée.
+- **Séance close** : à l'ouverture suivante, Core (`arm_direct_answer_replay`, appelé par la route du contexte de conversation)
+  attend un NOUVEL abonné à `/v1/events` (Core ne rejoue rien), laisse 1,5 s à l'accueil, puis redit chaque réponse récente par
+  `announce_notice` (même `work_id`, donc même cadre et même solde). **N = 10 min** (`STALE_AFTER_S`) : plus ancienne, ou déjà
+  redite 2 fois sans être entendue, elle n'est plus dite mais donnée UNE fois en contexte dans le briefing d'ouverture
+  (`DIRECT_ANSWERS_STALE_HEADER`). Journal : `turn.direct_answer`, `core.brain.direct_replayed`, `direct_answer.stale_as_context`.
+- **Réponse longue** : le PA écrit l'essentiel et propose le reste (consigne `HOME_DIRECT_TASK_NOTE`, Symphonia) ; le détail va à l'écran.
+
 ### Migration (historique → Speech)
 
 - Speech **non lié** : Symphonia produit la prose `delegated_mission_report`, dite telle quelle par la voie de

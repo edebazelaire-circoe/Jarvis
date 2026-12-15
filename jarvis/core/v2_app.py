@@ -778,6 +778,11 @@ class JarvisCoreApplication:
         if callable(attach_voice_ledger):
             attach_voice_ledger(self.voice_ledger)
         self._speech_briefing = getattr(brain_backend, "speech_briefing", None)
+        # Réponses directes du PA que la voix n'a pas dites (séance close à la réponse, Slice 03 maestro-fluid-conversation) :
+        # rejouées une fois à l'ouverture suivante. Capacités optionnelles du backend Symphonia.
+        self._direct_answers_pending = getattr(brain_backend, "direct_answers_pending", None)
+        self._count_direct_answer_replay = getattr(brain_backend, "count_direct_answer_replay", None)
+        self._direct_replay_task: asyncio.Task[None] | None = None
         observe_mode = getattr(brain_backend, "observe_interaction_mode", None)
         if callable(observe_mode):
             self.interaction_mode.add_listener(observe_mode)
@@ -1214,6 +1219,61 @@ class JarvisCoreApplication:
                                    level="error", data={"reason": "announce_failed", "code": "announce_failed",
                                                         "exception_type": type(exc).__name__, "error": str(exc)[:300]})
 
+    #: Attente (au plus) d'un nouvel abonné à `/v1/events` après l'ouverture d'une séance : la voix de la séance neuve.
+    DIRECT_REPLAY_SUBSCRIBE_TIMEOUT_S = 30.0
+    #: Laisse l'accueil de la séance partir avant la réponse rejouée.
+    DIRECT_REPLAY_GRACE_S = 1.5
+
+    def arm_direct_answer_replay(self) -> None:
+        """Une séance vocale s'ouvre : rejouer, une fois la voix abonnée, les réponses du PA qu'elle n'a pas dites.
+
+        Appelé par la route du contexte de conversation (le démarrage d'une séance). Core ne rejoue rien aux abonnés
+        (Décision 31) : la parole n'est donc publiée qu'après l'arrivée d'un nouvel abonné. Une réponse déjà dite n'est
+        plus gardée ; une rejouée sans succès deux fois devient du contexte (`DirectAnswerKeeper`). Ne lève jamais."""
+
+        pending = self._direct_answers_pending
+        if not callable(pending) or (self._direct_replay_task is not None and not self._direct_replay_task.done()):
+            return
+        try:
+            if not pending():
+                return
+        except Exception as exc:  # noqa: BLE001 - optional capability: captured, nothing is replayed
+            self._diagnostics.emit("core.brain.direct_replay_failed", "réponses du PA en attente illisibles", level="error",
+                                   data={"exception_type": type(exc).__name__, "error": str(exc)[:300]})
+            return
+        baseline = self.events.subscriber_count
+        self._direct_replay_task = asyncio.create_task(self._replay_direct_answers(baseline), name="jarvis-direct-replay")
+
+    async def _replay_direct_answers(self, baseline: int) -> None:
+        from jarvis.domain.speech_bridge import direct_answer_work_id
+
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.DIRECT_REPLAY_SUBSCRIBE_TIMEOUT_S
+        while self.events.subscriber_count <= baseline:
+            if loop.time() >= deadline:
+                self._diagnostics.emit("core.brain.direct_replay_skipped", "voix pas abonnée à temps : réponses du PA gardées",
+                                       level="warning", data={"reason": "not_subscribed"})
+                return
+            await asyncio.sleep(0.2)
+        await asyncio.sleep(self.DIRECT_REPLAY_GRACE_S)
+        try:
+            answers = self._direct_answers_pending()
+        except Exception:  # noqa: BLE001 - same capability, same capture as above
+            return
+        for correlation_id, text in answers:
+            if callable(self._count_direct_answer_replay):
+                self._count_direct_answer_replay(correlation_id)
+            self._diagnostics.emit("core.brain.direct_replayed", "réponse du PA non entendue : redite à l'ouverture",
+                                   data={"correlation_id": correlation_id, "chars": len(text)})
+            try:
+                await self.brain.announce_notice(text, kind="result", work_id=direct_answer_work_id(correlation_id))
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - one answer must not block the next
+                self._diagnostics.emit("core.brain.direct_replay_failed", "réponse du PA non redite", level="error",
+                                       data={"correlation_id": correlation_id, "exception_type": type(exc).__name__,
+                                             "error": str(exc)[:300]})
+
     def speech_briefing(self) -> str | None:
         """Le briefing permanent de Speech pour une séance vocale neuve (Slice 03) ; `None` sans Speech.
 
@@ -1231,6 +1291,10 @@ class JarvisCoreApplication:
         return text if isinstance(text, str) and text.strip() else None
 
     async def _stop_brain_notice_loop(self) -> None:
+        replay, self._direct_replay_task = self._direct_replay_task, None
+        if replay is not None:
+            replay.cancel()
+            await asyncio.gather(replay, return_exceptions=True)
         task, self._brain_notice_task = self._brain_notice_task, None
         if task is not None:
             task.cancel()
