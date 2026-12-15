@@ -12,14 +12,14 @@ from jarvis.adapters.openai_live_frontend import OpenAILiveFrontend, aiohttp_liv
 from jarvis.domain.live_prompt import ASSISTANT_PROMPT_COMPATIBILITY
 from jarvis.domain.prompt_registry import PromptTarget
 from jarvis.domain.speech_bridge import (
-    REFLEX_STILL_QUIET_S, is_reflex_work_id, live_commentary, parse_event_interrupt_work_id,
+    is_reflex_work_id, live_commentary, parse_event_interrupt_work_id,
     parse_publication_work_id, parse_question_opened_work_id, reflex_index,
 )
 from jarvis.domain.v2 import PlaybackCursor, ProtocolEnvelope, SpeechRequest
 from jarvis.domain.voice_architecture import DuplexVoiceConfig, VoiceModelRef
 from jarvis.domain.voice_events import (
     AssistantAudioChunk, AssistantGenerationFinished, AssistantPlaybackEvidence, AssistantTranscriptDelta,
-    UserTranscriptDelta, VoiceDelegationRequested,
+    UserSpeechActivity, UserTranscriptDelta, VoiceDelegationRequested, VoiceSpeechPhase,
     VoiceFrontendFailed, VoicePlaybackStatus, VoiceUsageSource, VoiceUsageUpdated,
 )
 from jarvis.domain.voice_frontend import (
@@ -367,17 +367,16 @@ class LiveFrontendSession:
         """Un accusé réflexe sans contenu a-t-il encore sa place ? (au plus UN accusé par demande, jamais sur des mots.)
 
         Accusé 0 : non si GPT-Live a déjà dit des mots depuis ceux de la personne (« Je m'en occupe. » à la
-        délégation). « Toujours dessus » (1) : non si la voix a parlé depuis moins de `REFLEX_STILL_QUIET_S`."""
+        délégation). « Toujours dessus » (1) : retiré (S4), jamais dit."""
 
         index = reflex_index(work_id)
         if index is None:
             return True, ""
         if index == 0:
             return (False, "voice_already_acknowledged") if self._model_spoke_since_user else (True, "")
-        last = self._last_model_words_ns
-        if last is not None and (self._monotonic_ns() - last) / 1e9 < REFLEX_STILL_QUIET_S:
-            return False, "voice_spoke_recently"
-        return True, ""
+        # S4 (maestro-fluid-conversation F5) : plus de « toujours dessus » sans contenu ; Slice 06 le remplace par de vrais
+        # points d'étape. Il ne reste que le mot de la voix elle-même (et l'accusé 0 quand elle n'a rien dit).
+        return False, "still_on_it_retired"
 
     def hold_pending_request(self) -> None:
         """Keep the accumulated request while a delegation is being dispatched.
@@ -746,7 +745,13 @@ class LiveFrontendSession:
 
         payload = event.payload
         try:
-            if isinstance(payload, UserTranscriptDelta):
+            if isinstance(payload, UserSpeechActivity):
+                # S4 : la fin de parole du fournisseur (VAD), repère du « premier mot < 1,5 s » (`voice.live.turn_first_audio`).
+                if payload.phase is VoiceSpeechPhase.STOPPED:
+                    self.exchanges.speech_stopped()
+                else:
+                    self.exchanges.speech_started()
+            elif isinstance(payload, UserTranscriptDelta):
                 self.exchanges.user_delta(payload.delta)
             elif isinstance(payload, AssistantTranscriptDelta):
                 self.exchanges.model_delta(payload.delta)

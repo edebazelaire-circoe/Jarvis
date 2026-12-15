@@ -158,7 +158,7 @@ def test_plain_words_are_not_promises(text):
 
 def test_the_prompt_puts_the_delegation_first_and_forbids_a_promise_without_one():
     rules = MAESTRO_LIVE_OPERATING_RULES
-    assert MAESTRO_LIVE_PROMPT_ID == "maestro.live.assistant.v2.4"
+    assert MAESTRO_LIVE_PROMPT_ID == "maestro.live.assistant.v3"
     assert "your very first action is the client delegation tool call, BEFORE any spoken word" in rules
     assert "is NEVER said without a delegation made in the same turn" in rules
     assert "at most ONE very short first-person word" in rules

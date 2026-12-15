@@ -15,8 +15,8 @@ TUTOIEMENT = re.compile(r"\b(tu|te|toi|ton|ta|tes|t')\b|t'écoute", re.IGNORECAS
 
 
 def test_the_rules_are_versioned_past_the_third_party_v1():
-    # v2 (maestro-speech-owns-voice) = v1.1 + la règle du briefing de Speech.
-    assert MAESTRO_LIVE_PROMPT_ID == "maestro.live.assistant.v2.4"
+    # v3 (maestro-fluid-conversation S4) : la voix converse ; v2 = v1.1 + briefing de Speech.
+    assert MAESTRO_LIVE_PROMPT_ID == "maestro.live.assistant.v3"
 
 
 def test_the_speech_texts_given_to_voice_keep_one_entity_and_vous():
@@ -24,8 +24,8 @@ def test_the_speech_texts_given_to_voice_keep_one_entity_and_vous():
 
     rules = MAESTRO_LIVE_OPERATING_RULES
     assert "at most say that you are waiting" not in rules
-    speech_rule = rules[rules.index("When Speech prepares"):]
-    assert "assistant" not in speech_rule and "never name Speech" in speech_rule
+    speech_rule = rules[rules.index("Speech keeps your context"):]
+    assert "assistant" not in speech_rule.split("At the very start")[0] and "never naming Speech" in speech_rule
     for text in (NEUTRAL_ACK_TEXT, LIVE_REFLEX_FRAME):
         assert "assistant" not in text and not TUTOIEMENT.search(text), text
 
@@ -51,3 +51,23 @@ def test_the_notices_speak_in_maestro_first_person_with_vous():
         assert "assistant" not in notice and "transmis" not in notice
         assert not TUTOIEMENT.search(notice), notice
         assert len(notice.encode("utf-8")) < 500
+
+
+def test_v3_makes_the_voice_the_conversation_and_keeps_the_delegation_rules():
+    """S4 (maestro-fluid-conversation F3-F5) : la voix converse seule, ne délègue que pour lire ou agir."""
+    rules = MAESTRO_LIVE_OPERATING_RULES
+    for phrase in (
+        "You are the conversation",
+        "Answer BY YOURSELF",
+        "You delegate ONLY in these cases",
+        "is NEVER a request and is never delegated",  # acquiescements
+        "the conversation goes on: you stay available",  # F4
+        "it reaches the work in progress",
+        "a progress point",  # F5
+        "your very first action is the client delegation tool call",  # reste de v2.4
+        "is NEVER said without a delegation made in the same turn",
+        "at most ONE very short first-person",
+    ):
+        assert phrase in rules, phrase
+    assert "ONLY in these cases" in rules and "Everything else needs a client delegation" not in rules  # v2.4 retirée
+    assert "If you hesitate, delegate" not in rules

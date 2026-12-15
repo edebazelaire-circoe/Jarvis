@@ -25,6 +25,7 @@ from dataclasses import dataclass
 import time
 import uuid
 
+from jarvis.domain.backchannel import is_backchannel
 from jarvis.domain.voice_events import VoiceDelegationRequested
 from jarvis.domain.voice_frontend import VoiceCorrelation, VoiceOperation, VoiceOperationStatus, VoiceTextUpdate
 
@@ -46,6 +47,9 @@ UNCERTAIN_NOTICE = ("La liaison a été coupée pendant que je prenais votre dem
 #: to the assistant, and without this notice GPT-Live would wait for an answer that never comes. A speakable fact; the
 #: Maestro prompt tells GPT-Live to ask the person to repeat.
 NOT_HEARD_NOTICE = "Je n'ai pas bien entendu votre demande, rien n'a été fait : pourriez-vous la répéter ?"
+#: Quiet context (never a turn to speak) appended on a delegation that carried only an acknowledgement (« ouais »,
+#: « allô »…): nothing is sent to the PA (`backchannel_not_delegated`); the voice answers it by itself.
+BACKCHANNEL_NOTICE = "La personne n'a fait qu'acquiescer ou relancer : ce n'est pas une demande, rien à faire."
 
 
 def delegation_correlation_id(conversation_id: str, delegation_id: str) -> str:
@@ -253,6 +257,17 @@ class LiveDelegationController:
                 # délégation tombe en silence (GPT-Live a pu dire « je m'en occupe » de lui-même, rien d'autre ne suit).
                 self._trace("empty_request_nothing_said", offset_ms=trigger.offset_ms,
                             delegation_id=trigger.delegation_id)
+                return
+            if text and is_backchannel(text):
+                # F3 : « ouais », « allô », « mm »… ne sont jamais une demande. Aucun tour PA ne part ; la voix répond seule.
+                self._trace("backchannel_not_delegated", offset_ms=trigger.offset_ms,
+                            delegation_id=trigger.delegation_id, text=text[:80])
+                try:
+                    await self._append("thinking", BACKCHANNEL_NOTICE, trigger)
+                except asyncio.CancelledError:
+                    raise
+                except Exception:  # noqa: BLE001 - a quiet note is best effort; the voice answers without it
+                    pass
                 return
             if not text:
                 # Aucun tour vide ne part : mieux vaut perdre une délégation

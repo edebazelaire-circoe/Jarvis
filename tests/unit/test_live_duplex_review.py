@@ -428,6 +428,47 @@ async def test_delegation_without_request_text_never_submits_an_empty_turn(tmp_p
     assert [(item["delegation_id"], item["content"]) for item in notices] == [("item-c", NOT_HEARD_NOTICE)]
 
 
+async def test_an_acknowledgement_is_never_delegated_and_leaves_a_quiet_note(tmp_path):
+    """F3 (S4) : « Ouais » / « Allô » ne partent jamais au PA (trace 2026-12-15 : « Ouais » = 12,5 s de PA pour rien)."""
+    wire, core = LiveWire(), BrainCore()
+    journal = RuntimeJournal(tmp_path)
+    session = await live_session(wire, core, journal=journal)
+    reader = drain(session)
+    try:
+        user_says(wire, "i0", "Ouais", 0)
+        async with asyncio.timeout(1):
+            while session.input_observation_revision < 1:
+                await asyncio.sleep(0)
+        delegate(wire, "d1", "item-ack", 200)
+        async with asyncio.timeout(2):
+            while not session._delegations._seen or session._delegations._tasks:
+                await asyncio.sleep(0)
+        await asyncio.sleep(.05)
+        assert core.turns == []
+        assert session.pending_request_text() is None, "la parole retenue est consommée : elle ne s'ajoute pas à la suite"
+    finally:
+        await asyncio.wait_for(session.close(), 3)
+        await asyncio.wait_for(reader, 1)
+    rows = [row for row in read_jsonl_tail(journal.trace_path) if row["kind"] == "voice.live.delegation"]
+    assert [row["data"]["status"] for row in rows] == ["offered", "backchannel_not_delegated"]
+    assert rows[1]["data"]["text"] == "Ouais"
+    assert [m for m in wire.sent if m["type"] == "session.commentary.append"] == [], "rien n'est dit à sa place"
+
+
+async def test_a_request_that_merely_starts_with_an_acknowledgement_is_still_delegated():
+    wire, core = LiveWire(), BrainCore()
+    session = await live_session(wire, core)
+    reader = drain(session)
+    try:
+        user_says(wire, "i0", "Ouais, ouvre mon agenda", 0)
+        delegate(wire, "d1", "item-real", 200)
+        await wait_turns(session, core)
+        assert core.turns[0][1]["content"] == "Ouais, ouvre mon agenda"
+    finally:
+        await asyncio.wait_for(session.close(), 3)
+        await asyncio.wait_for(reader, 1)
+
+
 async def test_a_delegation_before_the_person_said_anything_is_dropped_silently(tmp_path):
     """Réveil, 600 ms avant la première parole : aucun avis « je n'ai pas bien entendu » (trace 2026-12-13 20:22:30)."""
     wire, core = LiveWire(), BrainCore()
@@ -601,7 +642,7 @@ async def test_per_word_deltas_rebuild_the_sentence_without_inserted_separators(
 
 async def test_a_reflex_acknowledgement_is_wanted_only_when_the_voice_has_said_nothing():
     """Au plus un accusé sans contenu par demande : GPT-Live a dit « Je m'en occupe » -> pas d'accusé 0 ;
-    le « toujours dessus » (1) seulement après un long silence de la voix."""
+    le « toujours dessus » (1) est retiré (S4)."""
     from jarvis.domain.speech_bridge import REFLEX_STILL_QUIET_S, reflex_work_id
 
     wire, core = LiveWire(), BrainCore()
@@ -621,9 +662,10 @@ async def test_a_reflex_acknowledgement_is_wanted_only_when_the_voice_has_said_n
             while not session._model_spoke_since_user:
                 await asyncio.sleep(0)
         assert session.reflex_wanted(first) == (False, "voice_already_acknowledged")
-        assert session.reflex_wanted(second) == (False, "voice_spoke_recently")
+        assert session.reflex_wanted(second) == (False, "still_on_it_retired")
         clock[0] += int((REFLEX_STILL_QUIET_S + 1) * 1e9)
-        assert session.reflex_wanted(second) == (True, ""), "longue attente sans parole : « toujours dessus » permis"
+        # S4 : le « toujours dessus » sans contenu est retiré (Slice 06 le remplace par de vrais points d'étape).
+        assert session.reflex_wanted(second) == (False, "still_on_it_retired")
         assert session.reflex_wanted("speech:other") == (True, ""), "ne vise que les accusés réflexes"
     finally:
         await asyncio.wait_for(session.close(), 3)
