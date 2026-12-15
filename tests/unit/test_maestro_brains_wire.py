@@ -133,7 +133,8 @@ def test_speech_settings_and_graph_states_parse() -> None:
     graphs = load("maestro_graph_states.json")
     for payload in graphs.values():
         mb.validate_graph_state(payload)
-    assert ("task", "voice") not in {(e["from"], e["to"]) for e in graphs["speech_bound"]["edges"]}
+    bound = {e["kind"]: (e["from"], e["to"], e["fallback"]) for e in graphs["speech_bound"]["edges"]}
+    assert bound["direct_answer"] == ("task", "voice", False) and "legacy_speech" not in bound  # F2
 
 
 def test_the_deadline_fallback_publication_parses_and_v1_publications_have_none() -> None:

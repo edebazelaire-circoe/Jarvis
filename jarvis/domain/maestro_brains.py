@@ -439,8 +439,8 @@ ANSWER_CODES = {"pending": frozenset({"task_query_pending"}),
                 "refused": frozenset({"task_query_depth", "task_query_budget", "task_query_not_found"})}
 GRAPH_EDGE_KINDS = {"delegation": ("voice", "task"), "observations": ("voice", "speech"), "reports": ("task", "speech"),
                     "queries": ("speech", "task"), "briefing": ("speech", "voice"), "ui_requests": ("task", "ui"),
-                    "legacy_speech": ("task", "voice")}
-SPEECH_BOUND_EDGES = frozenset({"observations", "reports", "queries", "briefing"})
+                    "direct_answer": ("task", "voice"), "legacy_speech": ("task", "voice")}
+SPEECH_BOUND_EDGES = frozenset({"observations", "reports", "queries", "briefing", "direct_answer"})
 SPEECH_UNBOUND_EDGES = frozenset({"legacy_speech"})
 
 
@@ -693,7 +693,7 @@ def validate_graph_state(payload: object) -> dict[str, Any]:
         raise WireError("an edge kind appears once")
     if speech_state == "bound":
         if present & SPEECH_UNBOUND_EDGES or not SPEECH_BOUND_EDGES <= present:
-            raise WireError("a bound Speech has its four edges and NO Task -> Voice edge")
+            raise WireError("a bound Speech has its five edges (direct answer included) and NO fallback Task -> Voice edge")
     elif present & SPEECH_BOUND_EDGES or not SPEECH_UNBOUND_EDGES <= present:
         raise WireError("a Speech that is not bound has no Speech edge and shows the Task -> Voice fallback edge")
     return dict(data)
