@@ -17,8 +17,8 @@ answer to a direct request is said AT ONCE by the voice. The backend emits the `
 fire); Speech only receives the report afterwards, as context (`answer_spoken`), and never republishes it. An answer that
 arrives while the session is closed is replayed once at the next opening (`DirectAnswerKeeper`, Core
 `arm_direct_answer_replay`). Only a stamped `speech_owned` outcome (failure, empty answer, older server) keeps the previous
-Speech-owned path: no `SPEECH` for the turn, a content-free acknowledgement (`session.thinking`), at most two reflex
-acknowledgements (`speech_reflex:*`), then Speech's briefing (`speech_publication:*`, session context).
+Speech-owned path: no `SPEECH` for the turn, a content-free acknowledgement (`session.thinking`), real progress
+points (`speech_progress:*`, one at most every ~10 s, none after the answer), then Speech's briefing (`speech_publication:*`, session context).
 """
 from __future__ import annotations
 

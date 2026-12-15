@@ -25,7 +25,7 @@ from jarvis.domain.v2 import (
     SpeechProvenance,
     SpeechRequest,
 )
-from jarvis.domain.speech_bridge import is_opening_work_id, is_reflex_work_id, opening_recap_work_id
+from jarvis.domain.speech_bridge import is_opening_work_id, is_progress_work_id, opening_recap_work_id
 from jarvis.domain.reflex_policy import ReflexAction, ReflexDecision, decide_reflex
 from jarvis.domain.voice_frontend import VoiceReflexRequest
 from jarvis.domain.speech_presentation import (
@@ -612,6 +612,8 @@ class SpeechScheduler:
         # avant d'autoriser le préambule. Voir `decide_reflex`.
         self.reflex_require_work = bool(reflex_require_work)
         self.user_speech_hold_s = self.USER_SPEECH_HOLD_MAX_S if user_speech_hold_s is None else user_speech_hold_s
+        #: Création de la dernière réponse / erreur demandée : tout point d'étape antérieur est dépassé (Slice 06).
+        self._answer_created_at: datetime | None = None
         self._reflex: _Reflex | None = None
         self._live_reflex: _Reflex | None = None
         self._reflex_work: OrderedDict[str, tuple[str, bool]] = OrderedDict()
@@ -2352,13 +2354,12 @@ class SpeechScheduler:
         """
         if request.is_expired(self.clock.now()):
             return SpeechCandidateStatus.EXPIRED, "ttl"
-        if is_reflex_work_id(request.work_id):
-            # Un accusé sans contenu : la voix qui a déjà parlé (« Je m'en occupe » à la délégation) n'en redit pas.
-            wanted = getattr(self.session, "reflex_wanted", None)
-            if callable(wanted):
-                keep, why = wanted(request.work_id)
-                if not keep:
-                    return SpeechCandidateStatus.SUPERSEDED, why
+        if (is_progress_work_id(request.work_id) and self._answer_created_at is not None
+                and request.id not in self._attempted_ids
+                and request.created_at <= self._answer_created_at):
+            # Un point d'étape (Slice 06, F5) décrit un instant : dès qu'une réponse ou une erreur est demandée à la
+            # parole après lui, il est dépassé et ne se dit jamais (aucun point d'étape après la réponse).
+            return SpeechCandidateStatus.SUPERSEDED, "answered"
         candidate = self._candidates.get(request.id)
         if candidate is not None and candidate.chunk.chain_id in self._blocked_chains:
             return SpeechCandidateStatus.SUPERSEDED, "interrupted_chain"
@@ -2796,6 +2797,10 @@ class SpeechScheduler:
             self._trace(SPEECH_IGNORED, "Speech identity capacity reached", data={**self._fields(request), "reason": "session_capacity"})
             return
         self._seen_speech_ids.add(request.id)
+        if (request.kind in (SpeechKind.RESULT, SpeechKind.ERROR, SpeechKind.QUESTION)
+                and not is_progress_work_id(request.work_id)
+                and (self._answer_created_at is None or request.created_at > self._answer_created_at)):
+            self._answer_created_at = request.created_at
         if is_opening_work_id(request.work_id):
             self._opened_by_voice = True
         # Contrat du mode présentation (Slice 07), avant toute mise en file et
@@ -3230,7 +3235,7 @@ class SpeechScheduler:
                 started_recorded = bool(started_ref)
                 self._trace(SPEECH_STARTED, "Speech generation requested", data={
                     **self._fields(request), "output_id": output_id, **started_ref})
-                if not is_reflex_work_id(getattr(request, "work_id", None)):
+                if not is_progress_work_id(getattr(request, "work_id", None)):
                     await self._settle_result_speech(None, "speech_started")
             await self._await_output(active)
         except asyncio.CancelledError:
