@@ -1034,6 +1034,30 @@ def test_the_live_chip_is_small_top_right_and_pushes_the_recording_chip_down(tmp
         assert _errors(step) == [], _errors(step)
 
 
+SHOW_MUTES = """(()=>{window.renderVoiceMute=()=>{};document.querySelector('#voiceMutes').hidden=false;
+  const r=s=>{const b=document.querySelector(s).getBoundingClientRect();return {l:b.left,r:b.right,w:b.width,h:b.height}};
+  const cs=getComputedStyle(document.querySelector('#liveStop'));
+  return {stop:r('#liveStop'),mic:r('#muteMicrophone'),sound:r('#muteSound'),chip:r('.live-chip'),bg:cs.backgroundColor}})()"""
+
+
+@pytest.mark.parametrize("size", ((1440, 900), (390, 844)))
+def test_the_stop_button_is_far_from_the_mute_buttons_and_solid(tmp_path, size):
+    """Retour du 2026-12-15 : « ARRÊTER » touché par erreur 3 fois, collé aux
+    boutons de coupure. Il est à l'extrémité gauche de la puce, à au moins
+    60 px de la coupure du micro, la durée entre les deux, sans confirmation,
+    plein (fond opaque) et assez grand pour le toucher."""
+    w, h = size
+    plan = [{"width": w, "height": h, "theme": "circuit-board", "seed": {**BUSY, "live": LIVE, "mode": MODE}, "actions": [
+        ["eval", "pos", SHOW_MUTES, 600]]}]
+    step = _centre(tmp_path, plan)[0]
+    c = step["results"]["pos"]
+    assert c["stop"]["l"] < c["chip"]["l"] + 12, ("le carré d'arrêt est à gauche de la puce", c)
+    assert c["mic"]["l"] - c["stop"]["r"] >= 60, ("assez loin des boutons de coupure", c)
+    assert c["stop"]["w"] >= 24 and c["stop"]["h"] >= 24, c
+    assert c["bg"] != "rgba(0, 0, 0, 0)", ("fond plein, destructif", c)
+    assert _errors(step) == [], _errors(step)
+
+
 #: Une vraie vidéo MP4 (H.264, 1 s, 640×360), servie à la place de la route bornée du payload pour un `<video>`.
 VIDEO_FRAME = "data:video/mp4;base64," + base64.b64encode(
     (Path(__file__).resolve().parents[1] / "fixtures" / "rail-video-frame.mp4").read_bytes()).decode()
