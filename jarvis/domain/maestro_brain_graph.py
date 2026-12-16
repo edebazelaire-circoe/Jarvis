@@ -53,8 +53,10 @@ LINK_UI_REQUESTS = "core.ui_requests->tool_brain.requests"
 #: et entendu (`POST …/observations`, envoyé seulement tant que Speech est lié : gouvernée comme les autres).
 LINK_VOICE_OBSERVATIONS = "voice.observations->luna.observations"
 #: Repli (L7) : la parole historique de Core vers Voice, les annonces du PA dites telles quelles. Elle n'est dessinée
-#: QUE quand Speech ne tourne pas ; Speech lié, elle disparaît (aucune arête Task → Voice).
+#: QUE quand Speech ne tourne pas ; Speech lié, elle devient l'arête normale « réponse directe » (F2, plus un repli).
 LINK_CORE_SPEECH = "core.speech->voice.speech_in"
+#: Même liaison, Speech lié : la réponse directe du PA, dite tout de suite par la voix (étiquette de l'arête normale).
+DIRECT_ANSWER_LABEL = "réponse directe"
 ASSISTANT_LINKS: Mapping[str, str] = {LINK_TASK_REPORTS: "speech", LINK_SPEECH_QUERIES: "speech",
                                       LINK_SPEECH_VOICE: "speech", LINK_VOICE_OBSERVATIONS: "speech",
                                       LINK_UI_REQUESTS: "ui"}
@@ -291,6 +293,12 @@ def overlay_brains(snapshot: Mapping[str, Any], read: Mapping[str, Any] | None, 
             # elle disparaît ; sinon elle est le chemin d'aujourd'hui (L7), distincte (`fallback`), allumée seulement
             # si l'état est lu (jamais supposé : rôles illisibles = coupée).
             if speech_on and LINK_SPEECH_VOICE in present:
+                # Speech lié : la réponse directe du PA va à la voix tout de suite (maestro-fluid-conversation, F2) --
+                # l'arête Task → Voice est dessinée, normale (jamais `fallback`).
+                conn["fallback"] = False
+                conn["label"] = DIRECT_ANSWER_LABEL
+                conn["enabled"] = True
+                kept.append(conn)
                 continue
             conn["fallback"] = True
             conn["enabled"] = out["maestro_brains"]["status"] == "ok"

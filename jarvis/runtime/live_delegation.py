@@ -8,14 +8,17 @@ by the SpeechScheduler through `LiveFrontendSession.speak` (commentary append on
 not take the turn, GPT-Live is told so on that delegation (`UNAVAILABLE_NOTICE` / `UNCERTAIN_NOTICE`); nothing is
 simulated. Every step is traced in `voice.live.delegation` with its timing (`docs/symphonia-assistant-mode.md` § 5 bis).
 
-Speech pour tout (`maestro-speech-owns-voice`, Slice 05): the delegation never awaits a tool result -- it is
-fire-and-forget, and the provider keeps it open until a commentary append carries its `delegation_id`. When Speech
-owns the voice (Symphonia bound AND the turn answered `speech_owned`), the PA's answer is NOT spoken: Core's backend
-emits no `SPEECH` for the turn, so no commentary is ever scoped to this delegation (`note_result` / `pa_result` do not
-fire). What Live gets instead, all through the backend's notices (`symphonia_brain._begin_voice_wait`): a fixed,
-content-free acknowledgement (`session.thinking`), at most two reflex acknowledgements (`speech_reflex:*` commentary,
-session context, never a delegation result), then Speech's briefing (`speech_publication:*`, session context). The
-unbound path above is untouched.
+The delegation never awaits a tool result -- it is fire-and-forget, and the provider keeps it open until a commentary
+append carries its `delegation_id`.
+
+Direct answer (`maestro-fluid-conversation`, Slice 03, F2 -- supersedes L4 of `maestro-speech-owns-voice`): the PA's
+answer to a direct request is said AT ONCE by the voice. The backend emits the `SPEECH` of the turn with work id
+`direct_answer:<correlation>` (`LIVE_DIRECT_FRAME`), scoped to this delegation as its result (`note_result` / `pa_result`
+fire); Speech only receives the report afterwards, as context (`answer_spoken`), and never republishes it. An answer that
+arrives while the session is closed is replayed once at the next opening (`DirectAnswerKeeper`, Core
+`arm_direct_answer_replay`). Only a stamped `speech_owned` outcome (failure, empty answer, older server) keeps the previous
+Speech-owned path: no `SPEECH` for the turn, a content-free acknowledgement (`session.thinking`), real progress
+points (`speech_progress:*`, one at most every ~10 s, none after the answer), then Speech's briefing (`speech_publication:*`, session context).
 """
 from __future__ import annotations
 
@@ -25,6 +28,7 @@ from dataclasses import dataclass
 import time
 import uuid
 
+from jarvis.domain.backchannel import is_backchannel
 from jarvis.domain.voice_events import VoiceDelegationRequested
 from jarvis.domain.voice_frontend import VoiceCorrelation, VoiceOperation, VoiceOperationStatus, VoiceTextUpdate
 
@@ -46,6 +50,9 @@ UNCERTAIN_NOTICE = ("La liaison a été coupée pendant que je prenais votre dem
 #: to the assistant, and without this notice GPT-Live would wait for an answer that never comes. A speakable fact; the
 #: Maestro prompt tells GPT-Live to ask the person to repeat.
 NOT_HEARD_NOTICE = "Je n'ai pas bien entendu votre demande, rien n'a été fait : pourriez-vous la répéter ?"
+#: Quiet context (never a turn to speak) appended on a delegation that carried only an acknowledgement (« ouais »,
+#: « allô »…): nothing is sent to the PA (`backchannel_not_delegated`); the voice answers it by itself.
+BACKCHANNEL_NOTICE = "La personne n'a fait qu'acquiescer ou relancer : ce n'est pas une demande, rien à faire."
 
 
 def delegation_correlation_id(conversation_id: str, delegation_id: str) -> str:
@@ -246,6 +253,9 @@ class LiveDelegationController:
             # que la personne a parlé (le doute garde l'avis « pas entendu »).
             spoke_probe = getattr(self.session, "user_spoke_since_delegation", None)
             user_spoke = bool(spoke_probe()) if callable(spoke_probe) else True
+            # Lu AVANT la prise (elle efface l'offre) : la dernière parole de la voix attendait-elle un oui ?
+            offer_probe = getattr(self.session, "assistant_offer_open", None)
+            offer_open = bool(offer_probe()) if callable(offer_probe) else False
             take = getattr(self.session, "take_pending_request", None)
             text = take() if callable(take) else self.session.pending_request_text()
             if not text and not user_spoke:
@@ -253,6 +263,21 @@ class LiveDelegationController:
                 # délégation tombe en silence (GPT-Live a pu dire « je m'en occupe » de lui-même, rien d'autre ne suit).
                 self._trace("empty_request_nothing_said", offset_ms=trigger.offset_ms,
                             delegation_id=trigger.delegation_id)
+                return
+            if text and is_backchannel(text) and offer_open:
+                # « oui », « vas-y » après « Je vous détaille ? » : une confirmation, donc une demande, déléguée.
+                self._trace("backchannel_confirms_offer", offset_ms=trigger.offset_ms,
+                            delegation_id=trigger.delegation_id, text=text[:80])
+            elif text and is_backchannel(text):
+                # F3 : « ouais », « allô », « mm »… ne sont jamais une demande. Aucun tour PA ne part ; la voix répond seule.
+                self._trace("backchannel_not_delegated", offset_ms=trigger.offset_ms,
+                            delegation_id=trigger.delegation_id, text=text[:80])
+                try:
+                    await self._append("thinking", BACKCHANNEL_NOTICE, trigger)
+                except asyncio.CancelledError:
+                    raise
+                except Exception:  # noqa: BLE001 - a quiet note is best effort; the voice answers without it
+                    pass
                 return
             if not text:
                 # Aucun tour vide ne part : mieux vaut perdre une délégation

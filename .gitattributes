@@ -17,3 +17,7 @@ tests/fixtures/presentation_studio_task_base_a8377529/** text eol=lf
 
 # Capacites locales livrees avec le code : le verrou npm est hashe tel quel, jamais converti.
 jarvis/capabilities/** text eol=lf
+
+# Empreinte figée : `tests/unit/test_maestro_activity.py` hache les octets exacts de ce fixture ;
+# extrait en CRLF sous Windows (core.autocrlf=true), son empreinte ne correspondait plus.
+tests/fixtures/maestro_activity/** text eol=lf

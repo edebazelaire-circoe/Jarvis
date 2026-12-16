@@ -63,13 +63,18 @@ import aiohttp
 import jarvis
 from jarvis.adapters.control_center_brain import public_answer_kind
 from jarvis.adapters.symphonia_capabilities import BarehandsControl, CoreTools, LocalCapabilityExecutor
+from jarvis.adapters.symphonia_followups import TurnFollowUps
 from jarvis.core.speech_observations import SpeechObservationFeed
 from jarvis.domain.maestro_brains import BRAINS_PATH, BrainsSnapshot, SpeechAnnouncement, observations_request
 from jarvis.domain.speech_bridge import (
-    NEUTRAL_ACK_TEXT, NOTICE_CHANNEL_KEY, NOTICE_CHANNEL_QUIET, OPENING_BY_VOICE_TURN_TEXT, OPENING_TEXT, REFLEX_TEXTS,
-    BridgeItem, PublicationInbox, event_interrupt_work_id, opening_work_id, question_opened_work_id,
-    question_slot_key, quiet_context_texts, reflex_slot, reflex_work_id,
+    NEUTRAL_ACK_TEXT, NOTICE_CHANNEL_KEY, NOTICE_CHANNEL_QUIET, OPENING_BY_VOICE_TURN_TEXT, OPENING_TEXT,
+    BridgeItem, PublicationInbox, direct_answer_work_id, event_interrupt_work_id, opening_work_id,
+    question_opened_work_id, question_slot_key, quiet_context_texts, progress_slot, progress_work_id,
 )
+from jarvis.domain.progress_pacing import (
+    PROGRESS_EVERY_S, PROGRESS_FIRST_AFTER_S, PROGRESS_TTL_S, ProgressPacer,
+)
+from jarvis.domain.direct_answers import DirectAnswerKeeper
 from jarvis.domain.brain_notice import MAX_NOTICE_TTL_S, MIN_NOTICE_TTL_S
 from jarvis.runtime.tool_brain_ownership import UiBrainView, write_ui_brain
 from jarvis.domain.symphonia_assistant import (
@@ -120,6 +125,7 @@ from jarvis.domain.symphonia_assistant import (
     TurnDispatched,
     TurnFailure,
     TurnOutcome,
+    TurnProgress,
     TurnStatus,
     TurnStop,
     VoiceRecap,
@@ -171,13 +177,10 @@ DISTRIBUTION = "jarvis-local-v1"
 #: En-tête d'annonce de capacité (protocole 1 inchangé, aucune version de fil neuve) : cette Maestro honore le drapeau
 #: `speech_owned` d'une réponse de tour. Un Symphonia qui ne le reçoit pas ne l'envoie pas ; un Symphonia qui l'envoie à
 #: une Maestro d'avant la tâche `maestro-speech-owns-voice` la voit ne pas l'annoncer.
+#: En-tête, dans le briefing d'ouverture, des réponses du PA jamais entendues et trop anciennes pour être redites (Slice 03).
+DIRECT_ANSWERS_STALE_HEADER = "Réponses du PA que la personne n'a pas entendues (anciennes : à ne mentionner que si elle les demande) :"
 FEATURES_HEADER = "X-Maestro-Features"
 FEATURES = "speech_owned"
-#: Après l'échéance du briefing, l'attente de Voice s'éteint : le repli publié par l'hôte (ou la vraie publication) a eu
-#: ce temps pour arriver.
-REFLEX_WINDOW_GRACE_S = 3.0
-#: Durée de vie d'un accusé réflexe à la parole : passé ce délai, il est périmé (la personne parlait, Voice était prise).
-REFLEX_TTL_S = 8.0
 
 #: Code d'une action reçue alors qu'aucun exécuteur n'est branché (Core sans routeur d'outils : manifeste vide, le
 #: serveur n'en remet donc pas) : refus `unavailable`, jamais exécutée (§ 10).
@@ -263,12 +266,12 @@ class SymphoniaTimings:
     min_poll_interval_s: float = MIN_POLL_INTERVAL_S
     #: Facteur appliqué à chaque délai de reprise (`backoff_delay`) : 1 en production.
     retry_scale: float = 1.0
-    #: Speech pour tout (réponses du Human, Q3) : sans briefing, UN accusé réflexe de Voice après ce délai, puis au plus
-    #: un « toujours là-dessus » après le second. Réglages, jamais des constantes de logique ; 0 = pas d'accusé.
-    reflex_ack_delay_s: float = 1.2
-    still_on_it_delay_s: float = 20.0
+    #: Points d'étape réels (Slice 06, F5) : le premier après `progress_first_after_s` de tour, puis au plus un par
+    #: `progress_every_s`. Réglages, jamais des constantes de logique ; les tests les resserrent.
+    progress_first_after_s: float = PROGRESS_FIRST_AFTER_S
+    progress_every_s: float = PROGRESS_EVERY_S
     #: Échéance dure du briefing (Q2 : 12 s) : la valeur par défaut ; le réglage de Speech `briefing_deadline_ms`, lu
-    #: avec les rôles, la remplace. Ni accusé réflexe ni attente n'en dépassent la fin (+ `REFLEX_WINDOW_GRACE_S`).
+    #: avec les rôles, la remplace. (Plus d'accusé réflexe sans contenu : Slice 06, F5.)
     briefing_deadline_s: float = 12.0
 
 
@@ -401,10 +404,14 @@ class SymphoniaConnection:
         #: Notices d'attente de Voice (acquittement neutre, accusés réflexes), rendues AUSSITÔT par `next_notices` —
         #: même pendant un tour en vol : c'est précisément pour l'attente qu'elles existent.
         self._voice_waits: deque[dict[str, object]] = deque()
+        #: Réponses directes du PA dites tout de suite par la voix (Slice 03, F2) : gardées jusqu'à ce que la voix les ait
+        #: dites (registre vocal) ; rejouées une fois à la séance suivante si la voix était close, sinon en contexte.
+        self.direct_answers = DirectAnswerKeeper()
         self.speech_feed = SpeechObservationFeed(
             session_id=lambda: self._session.session_id if self._session is not None else None,
             enabled=lambda: self._speech_bound is True, candidate_of=self.speech_inbox.candidate_of,
-            on_confirmed_spoken=self.speech_inbox.note_confirmed_spoken, clock=self._clock_utc)
+            on_confirmed_spoken=self.speech_inbox.note_confirmed_spoken, clock=self._clock_utc,
+            on_direct_said=self.direct_answers.said)
         self._observations_ready = asyncio.Event()
         self._observation_task: asyncio.Task[None] | None = None
         self.identity = ClientIdentity(CLIENT_NAME, _client_version(), INSTANCE_PREFIX + secrets.token_hex(8),
@@ -894,10 +901,23 @@ class SymphoniaConnection:
 
         recap = self.voice_recap if self._speech_bound is not False else None
         standing = self.speech_inbox.standing(now)
+        # Réponses du PA jamais entendues et trop vieilles pour être redites (Slice 03) : du contexte, une seule fois.
+        stale = self.direct_answers.stale(now)
+        if stale:
+            lines = "\n".join(f"- {item.text}" for item in stale)
+            self._emit("direct_answer.stale_as_context", "réponse du PA jamais entendue, trop ancienne : donnée en contexte",
+                       data={"count": len(stale), "ages_s": [round(item.age_s(now)) for item in stale]})
+            standing = f"{DIRECT_ANSWERS_STALE_HEADER}\n{lines}" if standing is None else f"{standing}\n\n{DIRECT_ANSWERS_STALE_HEADER}\n{lines}"
         if recap is None:
             return standing
         head = "\n".join(line.strip() for line in recap.text.splitlines() if line.strip())
         return head if standing is None else f"{head}\n\n{standing}"
+
+    def fresh_direct_answers(self, now: datetime) -> list[tuple[str, str]]:
+        """`(corrélation, texte)` des réponses directes récentes jamais entendues : à rejouer pour une séance qui s'ouvre
+        (lu par Core au démarrage de la séance, `direct_answers_pending`). Ne les solde pas : seule la voix qui les dit le fait."""
+
+        return [(item.correlation_id, item.text) for item in self.direct_answers.fresh(now)]
 
     def opens_by_voice(self) -> bool:
         """Speech tient la voix et a remis un contexte d'ouverture : la voix accueille d'elle-même (décision D2). Sans
@@ -1387,8 +1407,8 @@ class SymphoniaPersonalAssistantBrainBackend:
         self._turns_in_flight = 0
         self._no_turn_in_flight = asyncio.Event()
         self._no_turn_in_flight.set()
-        #: Attente de Voice par tour (clé : corrélation), tant que Speech n'a pas parlé (`_VoiceWait`).
-        self._voice_waits: dict[str, _VoiceWait] = {}
+        #: F4 : les tours de la personne arrivés pendant un tour du PA (`symphonia_followups`).
+        self._followups = TurnFollowUps()
 
     # -- capacités optionnelles de Core -------------------------------------------------------------------
 
@@ -1568,6 +1588,15 @@ class SymphoniaPersonalAssistantBrainBackend:
 
         return self.connection.opening_briefing(self.connection.now())
 
+    def direct_answers_pending(self) -> list[tuple[str, str]]:
+        """Capacité optionnelle lue par Core à l'ouverture d'une séance vocale (Slice 03) : les réponses directes du PA
+        récentes que la voix n'a pas dites (séance close au moment de la réponse), `(corrélation, texte)`."""
+
+        return self.connection.fresh_direct_answers(self.connection.now())
+
+    def count_direct_answer_replay(self, correlation_id: str) -> None:
+        self.connection.direct_answers.count_replay(correlation_id)
+
     def opens_by_voice(self) -> bool:
         """Capacité optionnelle lue par la garde d'accueil de Core : la voix accueille-t-elle sans le PA ?"""
 
@@ -1605,8 +1634,35 @@ class SymphoniaPersonalAssistantBrainBackend:
     async def run_turn(self, turn: BrainTurnInput, state: BrainWorkingState, emit: BrainEventSink) -> BrainTurnResult:
         """Un tour complet chez le PA (§ 5) ; l'état de travail de Core ne part pas en V1 (§ 7).
 
-        Compté « en vol » jusqu'à son issue (réponse émise comprise) : une annonce du PA attend derrière (§ 6.5).
+        F4 (maestro-fluid-conversation S4, `symphonia_followups`) : un tour de la personne qui arrive pendant qu'un autre
+        tourne chez le PA attend et part, fusionné avec ceux qui le suivent, dès que le tour en cours est rendu : le PA
+        Home n'accepte qu'un tour à la fois, et ce que la personne ajoute n'est jamais perdu. Les tours de Core
+        (accueil, réveil) et d'adressage incertain ne passent pas par la file.
         """
+
+        if turn.source is BrainTurnSource.SYSTEM or turn.addressing is AddressingDecision.UNCERTAIN:
+            return await self._run_turn_counted(turn, state, emit)
+        ids = {"conversation_id": turn.conversation_id, "correlation_id": turn.correlation_id}
+        if not self._followups.begin(turn):
+            self._emit("followup_queued", "tour de la personne reçu pendant un tour du PA : il part derrière lui",
+                       data={**ids, "running_correlation_id": self._followups.active_correlation(turn.conversation_id),
+                             "waiting": self._followups.waiting_count(turn.conversation_id) + 1})
+            verdict, value = await self._followups.park(turn)
+            if verdict == "merged":
+                self._emit("followup_merged", "tour fusionné avec le suivant : une seule demande part au PA",
+                           data={**ids, "into_correlation_id": value})
+                return BrainTurnResult(correlation_id=turn.correlation_id, status=BrainRunStatus.COMPLETED)
+            turn = value
+            self._emit("followup_started", "tour mis en attente parti au PA (fusionné avec ce qui l'a suivi)",
+                       data={**ids, "chars": len(turn.text)})
+        try:
+            return await self._run_turn_counted(turn, state, emit)
+        finally:
+            self._followups.release(turn.conversation_id, turn.correlation_id)
+
+    async def _run_turn_counted(self, turn: BrainTurnInput, state: BrainWorkingState, emit: BrainEventSink) -> BrainTurnResult:
+        """Le tour lui-même, compté « en vol » jusqu'à son issue (réponse émise comprise) : une annonce du PA attend
+        derrière (§ 6.5)."""
 
         self._turns_in_flight += 1
         self._no_turn_in_flight.clear()
@@ -1615,7 +1671,6 @@ class SymphoniaPersonalAssistantBrainBackend:
         finally:
             # L'attente de Voice ne survit au tour que si Speech en a reçu la voix (`_settle_success`) ; sinon (tour
             # annulé, réponse dite par Core) elle s'éteint avec lui.
-            self._end_voice_wait(turn.correlation_id, "turn_ended", only_unkept=True)
             self._turns_in_flight -= 1
             if not self._turns_in_flight:
                 self._no_turn_in_flight.set()
@@ -1806,9 +1861,22 @@ class SymphoniaPersonalAssistantBrainBackend:
 
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self.timeout_s
-        unreachable_since: float | None = None
         path = f"{MESSAGES_PATH}/{quote(dispatched.turn_id, safe='')}"
         first_poll = True
+        # Points d'étape réels (Slice 06, F5) : seulement pour un tour de la voix ; le rythme est celui du pacer.
+        pacer = (ProgressPacer(loop.time(), first_after_s=self._timings.progress_first_after_s,
+                               every_s=self._timings.progress_every_s)
+                 if turn.source is BrainTurnSource.REALTIME else None)
+        try:
+            return await self._follow_polls(turn, dispatched, loop, deadline, path, first_poll, pacer)
+        finally:
+            if pacer is not None:
+                pacer.close()  # rendu, échoué, arrêté ou annulé : plus aucun point d'étape après
+
+    async def _follow_polls(self, turn: BrainTurnInput, dispatched: TurnDispatched, loop: asyncio.AbstractEventLoop,
+                            deadline: float, path: str, first_poll: bool,
+                            pacer: ProgressPacer | None) -> tuple[str, bool]:
+        unreachable_since: float | None = None
         while True:
             remaining = deadline - loop.time()
             if remaining <= 0:
@@ -1837,6 +1905,7 @@ class SymphoniaPersonalAssistantBrainBackend:
                 raise _TurnFailed(self._failure_of(error), error.code) from None
             unreachable_since = None
             if outcome.status is TurnStatus.PENDING:
+                self._offer_progress(turn, pacer, outcome.progress, loop.time())
                 continue
             if outcome.status is TurnStatus.DONE:
                 return (outcome.answer or "").strip(), outcome.speech_owned
@@ -1929,16 +1998,25 @@ class SymphoniaPersonalAssistantBrainBackend:
             self._emit("turn.speech_owned", "tour rendu sans parole de Core : le briefing de Speech le dira",
                        data={"conversation_id": turn.conversation_id, "correlation_id": turn.correlation_id,
                              "outcome": "done", "answer_chars": len(answer)})
-            self._keep_voice_wait(turn.correlation_id)
             return BrainTurnResult(correlation_id=turn.correlation_id, status=BrainRunStatus.COMPLETED,
                                    public_summary=answer)
         if answer:
+            # Réponse directe (Slice 03, F2) : un tour de la voix, Speech liée — la voix la dit tout de suite avec ses mots
+            # (`direct_answer:<corrélation>`, cadre `LIVE_DIRECT_FRAME`) ; Speech la reçoit après coup en contexte. Gardée
+            # jusqu'à ce que la voix l'ait dite (séance close → rejouée à l'ouverture suivante). Sinon, le chemin d'avant.
+            direct = turn.source is BrainTurnSource.REALTIME and self.connection.speech_brain_bound is True
+            speech_work = direct_answer_work_id(turn.correlation_id) if direct else work_id
+            if direct:
+                self.connection.direct_answers.hold(turn.correlation_id, answer, self.connection.now())
+                self._emit("turn.direct_answer", "réponse du PA remise à la voix, dite tout de suite",
+                           data={"conversation_id": turn.conversation_id, "correlation_id": turn.correlation_id,
+                                 "answer_chars": len(answer), "work_id": speech_work})
             await emit.emit(BrainEvent(
                 kind=BrainEventKind.SPEECH, conversation_id=turn.conversation_id, correlation_id=turn.correlation_id,
                 work_id=work_id,
                 speech=SpeechRequest(conversation_id=turn.conversation_id, text=answer, kind=public_answer_kind(answer),
                                      priority=SpeechPriority.HIGH, correlation_id=turn.correlation_id,
-                                     work_id=work_id, supersedes_key=work_id)))
+                                     work_id=speech_work, supersedes_key=work_id)))
         return BrainTurnResult(correlation_id=turn.correlation_id, status=BrainRunStatus.COMPLETED,
                                public_summary=answer)
 
@@ -1960,7 +2038,6 @@ class SymphoniaPersonalAssistantBrainBackend:
                        level="warning", data={"conversation_id": turn.conversation_id,
                                               "correlation_id": turn.correlation_id, "outcome": "failed",
                                               "error_class": failure.value})
-            self._keep_voice_wait(turn.correlation_id)
             await emit.emit(BrainEvent(kind=BrainEventKind.FAILED, conversation_id=turn.conversation_id,
                                        correlation_id=turn.correlation_id, work_id=work_id, public_summary=speech,
                                        error=failure.value, speech_pending=True))
@@ -1981,90 +2058,37 @@ class SymphoniaPersonalAssistantBrainBackend:
 
     def _begin_voice_wait(self, turn: BrainTurnInput) -> None:
         """Un tour de la voix part chez le PA alors que Speech possède la voix : Voice reçoit un acquittement NEUTRE
-        (contexte discret, aucun mot de Task) et, tant que Speech n'a rien publié, UN accusé réflexe de ses mots après
-        `reflex_ack_delay_s`, au plus un « toujours là-dessus » après `still_on_it_delay_s`. Speech non liée : rien
-        (le chemin d'aujourd'hui, L7). Tour tapé ou de Core : rien (aucune voix n'attend)."""
+        (contexte discret, aucun mot de Task). Plus d'accusé réflexe sans contenu (Slice 06, F5) : pendant un tour qui
+        dure, la voix entend de VRAIS points d'étape (`_offer_progress`). Speech non liée : rien (le chemin d'avant,
+        L7). Tour tapé ou de Core : rien (aucune voix n'attend)."""
 
         connection = self.connection
         if turn.source is not BrainTurnSource.REALTIME or connection.speech_brain_bound is not True:
             return
-        correlation = turn.correlation_id
-        if correlation in self._voice_waits:
-            return
-        wait = _VoiceWait(correlation, baseline=connection.speech_inbox.received)
-        self._voice_waits[correlation] = wait
         connection.push_voice_wait({NOTICE_CHANNEL_KEY: NOTICE_CHANNEL_QUIET, "text": NEUTRAL_ACK_TEXT})
         self._emit("ack.neutral", "acquittement neutre remis à Voice : la demande est partie, un briefing suivra",
-                   data={"conversation_id": turn.conversation_id, "correlation_id": correlation})
-        wait.task = asyncio.create_task(self._voice_wait_run(wait, turn.conversation_id),
-                                        name="jarvis-symphonia-voice-wait")
+                   data={"conversation_id": turn.conversation_id, "correlation_id": turn.correlation_id})
 
-    async def _voice_wait_run(self, wait: _VoiceWait, conversation_id: str) -> None:
-        timings, connection = self._timings, self.connection
-        ids = {"conversation_id": conversation_id, "correlation_id": wait.correlation_id}
-        loop = asyncio.get_running_loop()
-        started = loop.time()
-        window = connection.briefing_deadline_s + REFLEX_WINDOW_GRACE_S
-        delays = (timings.reflex_ack_delay_s, timings.still_on_it_delay_s)
-        try:
-            for index, delay in enumerate(delays):
-                # La fenêtre du briefing borne l'accusé : le « toujours dessus » (index 1) est justement ce qui se dit
-                # quand le briefing tarde, après une longue attente (la voix en juge le silence, `reflex_wanted`).
-                if delay <= 0 or (index == 0 and delay > window):
-                    self._emit("ack.suppressed", "accusé réflexe non prévu : délai nul ou hors de l'échéance du briefing",
-                               data={**ids, "index": index, "reason": "not_configured"})
-                    return
-                await asyncio.sleep(max(0.0, started + delay - loop.time()))
-                if connection.speech_inbox.received > wait.baseline:
-                    # Speech a parlé (briefing, `progress` compris) : l'accusé réflexe n'a plus lieu d'être.
-                    self._emit("ack.suppressed", "accusé réflexe supprimé : Speech a déjà publié", data={
-                        **ids, "index": index, "reason": "briefing_arrived",
-                        "elapsed_ms": round((loop.time() - started) * 1000)})
-                    return
-                if connection.speech_brain_bound is not True:
-                    self._emit("ack.suppressed", "accusé réflexe supprimé : Speech n'est plus liée",
-                               data={**ids, "index": index, "reason": "speech_unbound"})
-                    return
-                connection.push_voice_wait({
-                    "text": REFLEX_TEXTS[index], "kind": SpeechKind.ACK.value,
-                    "supersedes_key": reflex_slot(wait.correlation_id),
-                    "ttl_s": max(MIN_NOTICE_TTL_S, REFLEX_TTL_S), "work_id": reflex_work_id(wait.correlation_id, index)})
-                self._emit("ack.reflex_said", "accusé réflexe remis à la parole de Core (contenu vide : Voice l'exprime "
-                           "avec ses mots)", data={**ids, "index": index,
-                                                   "elapsed_ms": round((loop.time() - started) * 1000)})
-        except asyncio.CancelledError:
-            raise
-        finally:
-            if self._voice_waits.get(wait.correlation_id) is wait:
-                del self._voice_waits[wait.correlation_id]
+    def _offer_progress(self, turn: BrainTurnInput, pacer: ProgressPacer | None, progress: TurnProgress | None,
+                        now: float) -> None:
+        """Un sondage `pending` a rendu le point d'étape réel du PA : le pacer décide si la personne l'entend maintenant
+        (≥ 8 s de tour, ≤ 1 par 10 s, jamais empilé, jamais deux fois le même). Remis à la parole de Core en `progress` :
+        sur GPT-Live il est encadré (`LIVE_PROGRESS_FRAME`) et dit avec ses mots, sur Realtime tel quel."""
 
-    def _keep_voice_wait(self, correlation_id: str) -> None:
-        wait = self._voice_waits.get(correlation_id)
-        if wait is not None:
-            wait.keep = True
-
-    def _end_voice_wait(self, correlation_id: str, reason: str, *, only_unkept: bool = False) -> None:
-        wait = self._voice_waits.get(correlation_id)
-        if wait is None or (only_unkept and wait.keep):
+        if pacer is None or progress is None:
             return
-        del self._voice_waits[correlation_id]
-        if wait.task is not None and not wait.task.done():
-            wait.task.cancel()
-            self._emit("ack.suppressed", "attente de Voice close : plus d'accusé réflexe", data={
-                "correlation_id": correlation_id, "reason": reason})
+        say = pacer.offer(now, progress)
+        if say is None:
+            return
+        self.connection.push_voice_wait({
+            "text": say.label, "kind": SpeechKind.PROGRESS.value, "supersedes_key": progress_slot(turn.correlation_id),
+            "ttl_s": max(MIN_NOTICE_TTL_S, PROGRESS_TTL_S), "work_id": progress_work_id(turn.correlation_id, say.seq)})
+        self._emit("progress.said", "point d'étape réel remis à la parole de Core", data={
+            "conversation_id": turn.conversation_id, "correlation_id": turn.correlation_id, "seq": say.seq,
+            "n": pacer.said, "chars": len(say.label)})
 
     def _emit(self, kind: str, message: str, *, level: str = "info", data: dict[str, object] | None = None) -> None:
         self._diagnostics.emit(JOURNAL_PREFIX + kind, message, level=level, data=data or {})
-
-
-@dataclass(slots=True)
-class _VoiceWait:
-    """L'attente de Voice d'un tour confié au PA : la tâche des accusés, et si elle survit au tour (`keep`)."""
-
-    correlation_id: str
-    baseline: int
-    keep: bool = False
-    task: asyncio.Task[None] | None = None
 
 
 __all__ = [

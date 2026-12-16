@@ -88,7 +88,7 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:15px 
    le détail (usage, coût, veille auto) se lit au survol et au lecteur d'écran. Jamais plus large que l'espace à
    gauche du lanceur. */
 .live-banner{position:absolute;z-index:35;top:var(--shell-gutter);right:calc(var(--shell-gutter) + max(var(--shell-rails-open-w),var(--shell-panel-open-w)));max-width:calc(100vw - 2 * var(--shell-gutter) - var(--shell-launcher-w) - 12px - max(var(--shell-rails-open-w),var(--shell-panel-open-w)));display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:6px;pointer-events:auto;font:12px/1.2 ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--text)}
-.live-chip{--live-ink:var(--danger);display:inline-flex;align-items:center;gap:8px;height:var(--shell-control);padding:0 5px 0 10px;border:1px solid color-mix(in srgb,var(--live-ink) 55%,transparent);border-radius:var(--shell-radius);background:var(--shell-glass-strong);backdrop-filter:blur(12px);color:var(--live-ink)}
+.live-chip{--live-ink:var(--danger);display:inline-flex;align-items:center;gap:8px;height:var(--shell-control);padding:0 10px 0 5px;border:1px solid color-mix(in srgb,var(--live-ink) 55%,transparent);border-radius:var(--shell-radius);background:var(--shell-glass-strong);backdrop-filter:blur(12px);color:var(--live-ink)}
 .live-banner.uncertain .live-chip{--live-ink:var(--warn);border-style:dashed}
 /* Le logo : trois barres qui respirent tant que la session est ouverte. */
 .live-led{flex:none;display:inline-flex;align-items:center;gap:2px;height:14px}
@@ -100,9 +100,13 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:15px 
 .live-title{display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
 .live-title strong{font-size:11px;font-weight:700;letter-spacing:.1em}.live-title strong:empty{display:none}
 #liveElapsed{font-variant-numeric:tabular-nums;color:var(--text)}
-.live-stop{flex:none;position:relative;width:24px;height:24px;padding:0;border-radius:7px;border:1px solid color-mix(in srgb,var(--live-ink) 55%,transparent);background:color-mix(in srgb,var(--live-ink) 14%,transparent);cursor:pointer}
-.live-stop::after{content:"";position:absolute;left:50%;top:50%;width:8px;height:8px;margin:-4px 0 0 -4px;border-radius:1.5px;background:var(--live-ink)}
-.live-stop:hover{background:color-mix(in srgb,var(--live-ink) 30%,transparent)}.live-stop:disabled{opacity:.45;cursor:wait}
+/* Retour utilisateur du 2026-12-15 (maestro-fluid-conversation, Slice 07) : « ARRÊTER » touché par erreur 3 fois parce qu'il
+   voisinait les boutons de coupure du micro et du son. Il est maintenant à l'extrémité GAUCHE de la puce (les coupures sont à
+   droite, de l'autre côté de la durée), plein et rouge, séparé du reste par un filet ; pas de confirmation. */
+.live-stop{flex:none;position:relative;width:24px;height:24px;padding:0;border-radius:7px;border:1px solid var(--live-ink);background:var(--live-ink);cursor:pointer}
+.live-stop+.live-led{margin-left:2px;padding-left:10px;border-left:1px solid color-mix(in srgb,var(--live-ink) 45%,transparent)}
+.live-stop::after{content:"";position:absolute;left:50%;top:50%;width:8px;height:8px;margin:-4px 0 0 -4px;border-radius:1.5px;background:var(--bg)}
+.live-stop:hover{background:color-mix(in srgb,var(--live-ink) 80%,#fff)}.live-stop:focus-visible{outline:2px solid var(--text);outline-offset:2px}.live-stop:disabled{opacity:.45;cursor:wait}
 .live-ack{height:var(--shell-control);border:1px solid var(--warn);background:#2a1a05;color:#fff;padding:0 12px;border-radius:var(--shell-radius);font-family:inherit;font-size:11px;font-weight:700;letter-spacing:.06em;cursor:pointer}.live-ack:hover{background:#3d2707}.live-ack.confirm{background:var(--warn);color:#1b1004}.live-ack:disabled{opacity:.6;cursor:wait}
 @media(forced-colors:active){.live-chip{border-color:CanvasText}.live-led i,.live-stop::after{forced-color-adjust:none;background:Highlight}}
 /* Couper le micro / couper le son (Slice 16, docs/voice-lifecycle.md › Mute buttons ; « comme dans Teams ») : deux
@@ -2804,10 +2808,10 @@ button.wsp-ename:hover{color:var(--accent)}
   <div id="boardsPanel" data-keep-live="run" hidden></div>
   <section class="live-banner" id="liveBanner" role="status" aria-live="assertive" aria-label="État de la session GPT-Live" data-shell-control hidden>
     <div class="live-chip">
+      <button class="live-stop" id="liveStop" type="button" aria-label="ARRÊTER" title="ARRÊTER"></button>
       <span class="live-led" aria-hidden="true"><i></i><i></i><i></i></span>
       <span class="live-title"><span class="sr-only">GPT-Live</span><strong id="liveState"></strong><span id="liveElapsed">00:00</span></span>
       <span class="live-meta sr-only" id="liveMeta"></span>
-      <button class="live-stop" id="liveStop" type="button" aria-label="ARRÊTER" title="ARRÊTER"></button>
     </div>
     <!-- Clôture incertaine seulement : OpenAI n'a pas confirmé la fermeture
          et son rattachement répond 503 ; sans ce constat, la voix reste

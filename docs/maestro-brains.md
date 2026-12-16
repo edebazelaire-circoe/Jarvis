@@ -157,26 +157,71 @@ entendre que rien n'a marché. Un drapeau reçu alors que Speech n'est plus lié
 version de fil neuve, aucun descripteur de capacité : un descripteur serait vu par le PA comme un outil `maestro.*`).
 Un Symphonia qui ne reçoit pas l'en-tête n'envoie pas le drapeau.
 
-**L'attente de Voice (L6).** Pendant que Speech prépare, Voice ne reçoit que du contenu vide, par les notices du backend
-(`next_notices`, rendues aussitôt, même pendant le tour) :
+**L'attente de Voice (L6, remplacée par F5, Slice 06).** Pendant que le PA travaille, Voice reçoit par les notices du
+backend (`next_notices`, rendues aussitôt, même pendant le tour) :
 1. un **acquittement neutre** (`NEUTRAL_ACK_TEXT`, `speech_bridge.py`) : contexte discret (`thinking`, jamais une
    parole) : la demande est partie, un briefing suivra, n'invente rien. Texte fixe, aucun mot de Task ;
-2. UN **accusé réflexe** après `reflex_ack_delay_s` (1,2 s) sans publication de Speech depuis le début du tour : relais
-   `ack` (`work_id` `speech_reflex:<n>:<hash>`, emplacement `speech_reflex:slot:<hash>`, TTL 8 s) que la séance Live
-   encadre (`LIVE_REFLEX_FRAME` : « avec tes propres mots, sans aucun fait ») ; Realtime le dit tel quel (« Je m'en
-   occupe. ») ; au plus UN « Je suis toujours dessus. » après `still_on_it_delay_s` (10 s), qui remplace le premier s'il
-   n'a pas démarré. Une publication de Speech reçue entre-temps (le `progress` compris) les supprime
-   (`PublicationInbox.received`). La fenêtre s'éteint à `briefing_deadline_s` + 3 s ; `briefing_deadline_s` vaut 12 s
-   (Q2) ou le réglage `briefing_deadline_ms` de Speech lu avec les rôles. Jamais pour un tour tapé, jamais Speech non liée.
-   La personne qui parle retient l'accusé dans l'ordonnanceur (TTL) ; une parole `speak` qui arrive pendant l'accusé
-   attend sa fin (une seule sortie à la fois).
+2. de VRAIS **points d'étape** (§ *Points d'étape réels* ci-dessous) si le tour dure. Les accusés réflexes sans contenu
+   (`REFLEX_TEXTS` « Je m'en occupe. » / « Je suis toujours dessus. », `speech_reflex:*`, `LIVE_REFLEX_FRAME`,
+   `reflex_ack_delay_s`, `still_on_it_delay_s`, `reflex_wanted`) ont été **retirés** ; il ne reste que le mot de la voix elle-même
+   après la délégation (son prompt). Jamais pour un tour tapé, jamais Speech non liée.
 3. le **briefing** de Speech (publication `speak`) ; à l'échéance dure, la publication de repli
    (`fallback: speech_deadline`) est faite par l'hôte Symphonia (Q4 = C), arrive comme n'importe quelle publication :
    Jarvis n'invente jamais un contenu.
 
-**Règles de Live** (`live_prompt.py`, `maestro.live.assistant.v2.4`, un seul endroit) : le contenu d'une réponse n'arrive
-que par un briefing de Speech ; sans lui, aucun résultat, rien deviné, au plus « j'attends » ; un commentary « Accusé de
-réception » = UNE phrase très courte, sans fait.
+**Règles de Live** (`live_prompt.py`, `maestro.live.assistant.v3`, un seul endroit) : voir § *Voix conversationnelle (S4)*
+ci-dessous ; la règle « le contenu d'une réponse n'arrive que par un briefing de Speech » (v2) est remplacée par F2/F3
+(task `maestro-fluid-conversation`). Un commentary « Point d'étape » = UNE phrase très courte, celle de Symphonia, sans rien ajouter.
+
+### Voix conversationnelle (S4, task `maestro-fluid-conversation`, F3-F5)
+
+- **Prompt v3** : la voix EST la conversation. Elle répond seule à tout ce que la conversation et son contexte permettent
+  (bavardage, relance, reformulation, question dont la réponse est dans les notes de contexte), répond d'abord puis pose au plus
+  une question, ne délègue que pour lire une donnée qu'elle n'a pas, agir, ou corriger/compléter un travail en cours. Délégation
+  d'abord, au plus UN mot, aucune promesse de travail sans délégation (`live_promise_guard`) : inchangés. Pendant le travail la
+  conversation continue ; un commentary est la réponse OU un point d'étape, dit tel quel, sans rien ajouter.
+- **Filtre des acquiescements** (`jarvis/domain/backchannel.py`, appliqué dans `LiveDelegationController._dispatch_brain_turn`) :
+  une demande qui n'est QUE faite de mots de la liste (ouais, oui, ok, allô, mm, hum, d'accord, vas-y, voilà, merci, bonjour…,
+  au plus 5 mots, expressions comprises) n'est jamais déléguée ; trace `voice.live.delegation status=backchannel_not_delegated`
+  et une note discrète (`thinking`) à la voix. Un mot hors liste (« non », « et », « annule », « ouvre… ») rend la phrase délégable.
+- **F4, la suite arrive au PA** (`adapters/symphonia_followups.py`) : le PA Home n'accepte qu'un tour à la fois (barrière
+  `assistant_turn_running`) et Symphonia n'a pas de message de suite livré au tour en cours pour le Home. Un tour de la personne qui
+  arrive pendant un tour du PA attend donc (`followup_queued`) et part, fusionné avec ceux qui le suivent dans l'ordre
+  (`followup_merged` / `followup_started`), dès que le tour en cours est rendu. Rien n'est perdu ; la réponse du tour fusionné est
+  dite une seule fois.
+- **Accusés** : retirés en Slice 06 (§ *Points d'étape réels* ci-dessous) : plus aucun accusé sans contenu.
+- **Mesure** : `voice.live.turn_first_audio` (fin de parole du fournisseur, `input_audio_buffer.speech_stopped` → premier audio ;
+  `kind` = `chit_chat` | `delegated` | `relayed`) ; le banc `scripts/maestro_conversation_report.py` en tire la cible « bavardage < 1,5 s ».
+
+### Points d'étape réels (S6, task `maestro-fluid-conversation`, F5)
+
+Pendant un tour du PA, la personne entend ce qui se passe vraiment, brièvement, au lieu d'un accusé vide. **Aucun appel de
+modèle** : les faits viennent de Symphonia (voir Symphonia `docs/concepts/maestro-brains.md` § 15.4).
+
+- **Les faits.** Le sondage `pending` d'un tour porte, si le journal du tour a une étape à contenu, `progress: {seq, label, steps,
+  source, elapsed_ms}` : `label` = la phrase que le PA a écrite pour l'action qu'il vient de décider (`explanation`), ou le mot de
+  l'hôte pour la ressource lue ; `seq` grandit à chaque étape. `TurnProgress.parse` (`symphonia_assistant.py`) ignore un `progress`
+  illisible, jamais une erreur de tour.
+- **Le rythme** (`jarvis/domain/progress_pacing.ProgressPacer`, un par tour, appelé à chaque sondage `pending` par
+  `SymphoniaPersonalAssistantBrainBackend._offer_progress`) : jamais avant `progress_first_after_s` (8 s) de tour ; au plus un
+  par `progress_every_s` (10 s) ; le DERNIER point connu au moment de parler (les intermédiaires sont sautés, jamais mis en file :
+  jamais empilés) ; jamais deux fois le même `seq` ni les mêmes mots ; au plus 4 par tour ; `close()` dans le `finally` de
+  `_follow` : plus rien dès que le tour est rendu, échoué, arrêté ou annulé. Tour tapé ou de Core : aucun.
+- **La parole.** Une notice `kind: progress`, `work_id` `speech_progress:<seq>:<hash>`, emplacement `speech_progress:slot:<hash>`
+  (le plus récent remplace celui qui n'a pas démarré), TTL 8 s. Sur GPT-Live le commentary est encadré
+  (`LIVE_PROGRESS_FRAME` : « Point d'étape… dire en UNE courte phrase, ce qui suit et rien d'autre ») et la session ne le compte
+  ni comme résultat de délégation ni comme accusé ; sur Realtime il est dit tel quel. `NEUTRAL_ACK_TEXT` ajoute : seul un
+  « Point d'étape » explicite se dit.
+- **Remplacé par la réponse.** L'ordonnanceur de parole écarte un point d'étape non démarré dès qu'une réponse, une erreur ou une
+  question est demandée après lui (`SpeechScheduler._answer_created_at`, raison `answered`) ; un point d'étape en cours de
+  diction n'est pas coupé. Un point d'étape est transitoire (`SpeechKind.PROGRESS`) : une nouvelle intention le périme
+  (`stale_source`) ; la personne qui parle le retient comme tout accusé.
+- **Mesure.** Le banc `scripts/maestro_conversation_report.py` ne compte jamais un point d'étape réel comme accusé vide (l'échange
+  `relayed` porte `progress_appends` > 0 : `LiveExchangeTrace.commentary(progress=True)`), et rapporte `progress_updates`
+  (journal `progress.said`). Reste compté vide : le mot de la voix elle-même, court, après la délégation.
+- **Journal** : `core.brain.symphonia.progress.said` (`seq`, `n`, `chars` ; jamais le texte).
+- **Preuves** : `tests/unit/test_progress_pacing.py`, `tests/unit/test_speech_owns_voice_bridge.py` (un tour de 3 outils : ≤ 2 points
+  d'étape avec contenu, aucun après la réponse ; l'ordonnanceur), `tests/unit/test_maestro_conversation_report.py`.
 
 **Ce que la délégation reçoit (F9).** Elle n'attend aucun résultat d'outil : fire-and-forget, ouverte jusqu'à ce qu'un
 commentary porte son `delegation_id`. Avec Speech propriétaire, rien n'est ajouté sur ce `delegation_id` (ni réponse du
@@ -184,8 +229,7 @@ PA, ni accusé : ils vont en contexte de séance) ; `pa_result` ne se déclenche
 GPT-Live face à une délégation jamais « répondue » est à confirmer en recette (Slice 07).
 
 **Journal (sans texte)** : `core.brain.symphonia.turn.speech_owned` / `turn.speech_owned_unbound`, `ack.neutral`,
-`ack.reflex_said` (`index`, `elapsed_ms` : remis à la parole de Core, la parole dite confirmée est l'observation),
-`ack.suppressed` (`reason` : `briefing_arrived`, `speech_unbound`, `not_configured`, `turn_ended`),
+`progress.said` (§ *Points d'étape réels*), (`ack.reflex_said` et `ack.suppressed` n'existent plus),
 `announcement.legacy_while_bound` (prose reçue alors que Speech semble liée : dite, Symphonia fait foi).
 
 **Preuves** : `tests/unit/test_speech_owns_voice_bridge.py` (fil, en-tête, aucun `SPEECH`, échec dit par Speech vs panne
@@ -201,6 +245,27 @@ puis un seul briefing ; Speech coupée = chemin d'aujourd'hui, la réponse dite 
 repli ; bascule en cours de tour dans les deux sens : dite exactement une fois ; deux directs de suite : deux briefings,
 dans l'ordre, une fois chacun ; bavardage : rien envoyé à Live. **Non éprouvé** : la tenue du vrai GPT-Live face à une
 délégation jamais « répondue » (F9), l'audio réel, la latence avec un vrai modèle de Speech (recette Windows).
+
+### Réponse directe : dite tout de suite (tâche `maestro-fluid-conversation`, Slice 03, F2) — [construit]
+
+**Décision (Human, 2026-12-15)** : pour un tour de la voix, la réponse du PA est dite **tout de suite** par la voix, avec ses
+mots ; elle ne repasse plus par la publication de Speech (46 s médiane demande → réponse, dont 14 s d'attente de Speech après la
+fin du PA). Speech la reçoit après coup en contexte (`answer_spoken` du compte rendu) et ne la republie pas. Remplace L4 pour
+cette voie ; les accueils, annonces de fond et réveils restent à Speech.
+
+- **Chemin** : Symphonia ne pose plus `speech_owned` sur une réponse directe terminée (elle l'écrit pour la voix). `_settle_success`
+  (Speech liée, tour `REALTIME`) émet le `SPEECH` habituel avec le `work_id` `direct_answer:<corrélation>` (`supersedes_key` de
+  l'emplacement du tour, inchangé). Sur GPT-Live, `live_commentary` l'encadre (`LIVE_DIRECT_FRAME` : « dis-la maintenant avec tes
+  mots, l'essentiel d'abord, sans préambule ») ; la parole reste rattachée à la délégation de la séance (c'est sa réponse).
+  Speech non liée, tour tapé, ancien Symphonia (drapeau `speech_owned` posé) : le chemin d'avant, octet pour octet.
+- **Rien dit deux fois** : `DirectAnswerKeeper` (`jarvis/domain/direct_answers.py`) garde la réponse jusqu'à ce que le registre vocal
+  la montre dite ou coupée (`SpeechObservationFeed._note_direct_answer`) ; une parole jamais commencée (`UNSPOKEN`) reste gardée.
+- **Séance close** : à l'ouverture suivante, Core (`arm_direct_answer_replay`, appelé par la route du contexte de conversation)
+  attend un NOUVEL abonné à `/v1/events` (Core ne rejoue rien), laisse 1,5 s à l'accueil, puis redit chaque réponse récente par
+  `announce_notice` (même `work_id`, donc même cadre et même solde). **N = 10 min** (`STALE_AFTER_S`) : plus ancienne, ou déjà
+  redite 2 fois sans être entendue, elle n'est plus dite mais donnée UNE fois en contexte dans le briefing d'ouverture
+  (`DIRECT_ANSWERS_STALE_HEADER`). Journal : `turn.direct_answer`, `core.brain.direct_replayed`, `direct_answer.stale_as_context`.
+- **Réponse longue** : le PA écrit l'essentiel et propose le reste (consigne `HOME_DIRECT_TASK_NOTE`, Symphonia) ; le détail va à l'écran.
 
 ### Migration (historique → Speech)
 

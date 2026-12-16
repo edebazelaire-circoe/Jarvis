@@ -69,3 +69,37 @@ def test_a_broken_journal_never_breaks_the_voice():
     exchanges.user_delta("Bonjour.")
     exchanges.model_delta("Bonjour !")
     assert exchanges.close("session_closed")["kind"] == "reflex"
+
+
+def _first_audio_rows(journal: Journal) -> list[dict]:
+    return [row[2] for row in journal.rows if row[0] == "voice.live.turn_first_audio"]
+
+
+def test_the_end_of_the_turn_to_first_audio_is_traced_for_chit_chat():
+    """S4 : le repère du « premier mot < 1,5 s » est la fin de parole du fournisseur, pas un fragment de transcription."""
+    journal = Journal()
+    exchanges, clock = trace(journal)
+    exchanges.user_delta("Tu vas bien ?")
+    exchanges.speech_stopped()
+    clock[0] += 700_000_000
+    exchanges.model_audio()
+    exchanges.model_audio()  # un seul événement par fin de parole
+    (row,) = _first_audio_rows(journal)
+    assert row["kind"] == "chit_chat" and row["delegated"] is False
+    assert 700 <= row["speech_end_to_first_audio_ms"] <= 730 and row["session_id"] == "s"
+
+
+def test_a_delegation_or_a_relayed_answer_is_not_chit_chat_and_unprompted_audio_is_not_traced():
+    journal = Journal()
+    exchanges, _ = trace(journal)
+    exchanges.model_audio()  # ouverture de séance : aucune fin de parole
+    exchanges.speech_stopped()
+    exchanges.delegation("d1")
+    exchanges.model_audio()
+    exchanges.speech_stopped()
+    exchanges.commentary()
+    exchanges.model_audio()
+    exchanges.speech_stopped()
+    exchanges.speech_started()  # la personne reprend : cette fin de parole est annulée
+    exchanges.model_audio()
+    assert [row["kind"] for row in _first_audio_rows(journal)] == ["delegated", "relayed"]

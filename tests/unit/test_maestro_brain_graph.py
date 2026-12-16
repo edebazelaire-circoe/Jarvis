@@ -171,7 +171,7 @@ def test_the_overlay_sets_each_role_node_from_the_symphonia_read(tmp_path):
     assert links[LINK_TASK_REPORTS]["enabled"] is True
     assert links[LINK_SPEECH_QUERIES]["enabled"] is True and links[LINK_SPEECH_VOICE]["enabled"] is True
     assert links[LINK_VOICE_OBSERVATIONS]["enabled"] is True
-    assert LINK_CORE_SPEECH not in links  # Speech lié : AUCUNE arête Task -> Voice
+    assert links[LINK_CORE_SPEECH]["fallback"] is False and links[LINK_CORE_SPEECH]["label"] == "réponse directe"  # F2
     assert links[LINK_SPEECH_VOICE]["label"] == "briefing · parole" and links[LINK_TASK_REPORTS]["label"] == "comptes rendus"
     assert links[LINK_SPEECH_QUERIES]["label"] == "interrogation · réponse"
     nodes = {n["id"]: n for n in out["nodes"]}
@@ -545,7 +545,8 @@ _ROLE_ORDER = {"luna": "speech", "core": "task", "tool_brain": "ui"}
 def _drawn_edges(out: dict) -> set[str]:
     """Les arêtes que la page dessine pour ce graphe (allumées ou non) : même vocabulaire que la fixture partagée."""
 
-    return {_EDGE_KIND[c["id"]] for c in out["connections"] if c["id"] in _EDGE_KIND}
+    return {("direct_answer" if c["id"] == LINK_CORE_SPEECH and c.get("fallback") is False else _EDGE_KIND[c["id"]])
+            for c in out["connections"] if c["id"] in _EDGE_KIND}
 
 
 @pytest.mark.parametrize("name", ["speech_bound", "speech_unbound", "speech_unavailable"])
@@ -572,7 +573,9 @@ def test_the_drawn_edges_are_the_ones_of_the_shared_graph_state_fixture(tmp_path
     task_to_voice = [c for c in out["connections"] if c["source"]["node"] == "core" and c["target"]["node"] == "voice"
                      and c["channel"] == "speech"]
     if fixture["speech_state"] == "bound":
-        assert task_to_voice == []
+        # F2 (maestro-fluid-conversation): bound, the Task -> Voice edge is the direct answer, a normal link.
+        assert [c["id"] for c in task_to_voice] == [LINK_CORE_SPEECH]
+        assert task_to_voice[0]["fallback"] is False and task_to_voice[0]["label"] == "réponse directe"
     else:
         assert [c["id"] for c in task_to_voice] == [LINK_CORE_SPEECH]
         assert task_to_voice[0]["fallback"] is True and task_to_voice[0]["enabled"] is True
