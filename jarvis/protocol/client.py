@@ -421,6 +421,22 @@ class LocalCoreClient:
         async with session.post(self.base_url + f"/v1/conversations/{conversation_id}/brain-turns", headers=self.headers, json=payload) as response:
             return await self._json(response)
 
+    async def submit_utterance(self, conversation_id: str, *, utterance_id: str, text: str, started_at: str,
+                               ended_at: str, end_reason: str) -> dict[str, Any]:
+        """Remettre à Core un tour de parole fini de la personne, tel quel (maestro-fluid-conversation, Slice 12).
+
+        `utterance_id` est la clé de rejeu : l'appelant qui réessaie après une erreur de transport réutilise le même, Core
+        et Symphonia n'en font jamais un second tour. Core accuse tout de suite (202) et garde le tour dans sa boîte
+        d'envoi ; `CoreProtocolError` pour un refus (`status` 4xx jamais rejoué, 503 transitoire).
+        """
+
+        session = await self._http()
+        payload = {"utterance_id": utterance_id, "text": text, "started_at": started_at, "ended_at": ended_at,
+                   "end_reason": end_reason}
+        async with session.post(self.base_url + f"/v1/conversations/{conversation_id}/utterances",
+                                headers=self.headers, json=payload) as response:
+            return await self._json(response)
+
     async def cancel_brain_turn(self, conversation_id: str, *, correlation_id: str) -> dict[str, Any]:
         """Abandonner la réponse d'un tour en vol, sans annuler son travail.
 

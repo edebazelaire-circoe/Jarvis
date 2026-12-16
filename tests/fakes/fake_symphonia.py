@@ -162,6 +162,14 @@ class FakeSymphonia:
         self.brains_payload: dict[str, Any] | None = None
         #: Corps reçus par `POST …/observations` (contrat `maestro-brains.md` § 5.4, Slice 03), dans l'ordre.
         self.observation_batches: list[dict[str, Any]] = []
+        #: Tours de parole reçus par `POST …/utterances` (README maestro-fluid-conversation § « Contrat Tour de parole »,
+        #: Slice 12), un par `utterance_id` (un rejeu ne s'ajoute pas) ; `utterance_posts` compte TOUS les envois.
+        self.utterances: list[dict[str, Any]] = []
+        self.utterance_posts = 0
+        #: Refus forcé sur les N prochains envois d'un tour de parole : (statut, code).
+        self.utterance_refusals: list[tuple[int, str]] = []
+        #: Nombre d'envois dont la réponse est perdue (connexion coupée APRÈS l'enregistrement du tour).
+        self.drop_utterance_responses = 0
         self._runner: web.AppRunner | None = None
 
     # -- cycle de vie ------------------------------------------------------------------------------------
@@ -183,6 +191,7 @@ class FakeSymphonia:
             web.post("/api/assistant/threads/main/stop", self.stop_turn),
             web.get("/api/maestro/brains", self.brains),
             web.post("/api/maestro/sessions/{session_id}/observations", self.observations),
+            web.post("/api/maestro/sessions/{session_id}/utterances", self.utterance),
         ])
         self._runner = web.AppRunner(app, access_log=None, shutdown_timeout=0.5)
         await self._runner.setup()
@@ -344,6 +353,38 @@ class FakeSymphonia:
             return _refusal(400, "voice_observation_session_mismatch", "Une observation nomme une autre session.")
         self.observation_batches.append(body)
         return web.json_response({"ok": True, "accepted": len(items)})
+
+    async def utterance(self, request: web.Request) -> web.Response:
+        refused = self._authenticate(request) or self._protocol(request)
+        if refused is not None:
+            return refused
+        session = self._live_session(request.match_info["session_id"])
+        if isinstance(session, web.Response):
+            return session
+        self.utterance_posts += 1
+        if self.utterance_refusals:
+            status, code = self.utterance_refusals.pop(0)
+            return _refusal(status, code, "Refus forcé du tour de parole.")
+        body = await request.json()
+        fields = {"utterance_id", "text", "started_at", "ended_at", "end_reason"}
+        if not isinstance(body, dict) or set(body) != fields:
+            return _refusal(400, "utterance_invalid", "Tour de parole hors contrat.")
+        utterance_id, text = body["utterance_id"], body["text"]
+        if (not isinstance(utterance_id, str) or not 1 <= len(utterance_id) <= 128 or not isinstance(text, str)
+                or not text.strip() or body["end_reason"] not in ("quiet", "voice_answered", "session_closed")):
+            return _refusal(400, "utterance_invalid", "Tour de parole hors contrat.")
+        if len(text.encode("utf-8")) > 32768:
+            return _refusal(413, "utterance_too_long", "Tour de parole trop long.")
+        replayed = any(item["utterance_id"] == utterance_id for item in self.utterances)
+        if not replayed:
+            self.utterances.append(body)
+        if self.drop_utterance_responses:
+            self.drop_utterance_responses -= 1
+            request.transport.close()  # type: ignore[union-attr]
+            return web.Response(status=202)
+        return web.json_response({"utterance_id": utterance_id, "replayed": replayed,
+                                  "task": "replayed" if replayed else "started",
+                                  "speech": "grouped" if replayed else "woken"}, status=202)
 
     async def register(self, request: web.Request) -> web.Response:
         refused = self._authenticate(request) or self._protocol(request)

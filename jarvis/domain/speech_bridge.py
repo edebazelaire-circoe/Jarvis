@@ -88,12 +88,6 @@ def parse_publication_work_id(work_id: object) -> tuple[Delivery, str] | None:
 EVENT_INTERRUPT_WORK_PREFIX = "event_interrupt:"
 #: Raison de la coupure, dans la trace du barge-in (`voice.barge_in` `reason`) et du gel de la bouche.
 EVENT_INTERRUPT_REASON = "event_interrupt"
-#: `work_id` de la réponse directe du PA dite tout de suite par la voix (tâche maestro-fluid-conversation, Slice 03, F2) :
-#: `direct_answer:<corrélation du tour>`. Il dit à GPT-Live de la dire avec ses mots, sans préambule (`LIVE_DIRECT_FRAME`) ;
-#: c'est aussi la clé qui rend la réponse à `DirectAnswerKeeper` une fois dite (registre vocal, `SpeechObservationFeed`).
-DIRECT_ANSWER_WORK_PREFIX = "direct_answer:"
-#: Clé du contexte de conversation qui porte les réponses directes pas encore entendues (séance neuve) : l'ouverture.
-CONTEXT_DIRECT_ANSWERS_KEY = "direct_answers"
 _EVENT_REF = re.compile(r"[A-Za-z0-9_.:-]{1,200}")
 
 
@@ -103,23 +97,6 @@ def event_interrupt_work_id(ref: str) -> str:
     if not isinstance(ref, str) or not _EVENT_REF.fullmatch(ref):
         raise ValueError("an event interrupt needs a bounded reference")
     return EVENT_INTERRUPT_WORK_PREFIX + ref
-
-
-def direct_answer_work_id(correlation_id: str) -> str:
-    """Le `work_id` d'une réponse directe du PA : `direct_answer:<corrélation du tour>`."""
-
-    if not isinstance(correlation_id, str) or not _EVENT_REF.fullmatch(correlation_id):
-        raise ValueError("a direct answer needs a bounded correlation")
-    return DIRECT_ANSWER_WORK_PREFIX + correlation_id
-
-
-def parse_direct_answer_work_id(work_id: object) -> str | None:
-    """La corrélation d'un `work_id` de réponse directe, ou `None` pour tout autre travail."""
-
-    if not isinstance(work_id, str) or not work_id.startswith(DIRECT_ANSWER_WORK_PREFIX):
-        return None
-    ref = work_id[len(DIRECT_ANSWER_WORK_PREFIX):]
-    return ref if _EVENT_REF.fullmatch(ref) else None
 
 
 def parse_event_interrupt_work_id(work_id: object) -> str | None:
@@ -202,28 +179,11 @@ LIVE_SPEAK_FRAME = ("Speech : point à communiquer maintenant à la personne, av
                     "(ce n'est pas un texte à lire) : ")
 #: Cadre d'une parole `verbatim` sur GPT-Live : le seul cas où le texte est imposé.
 LIVE_VERBATIM_FRAME = "Speech : à dire mot pour mot, sans rien changer ni ajouter : "
-#: Cadre de la réponse directe du PA sur GPT-Live (Slice 03, F2) : c'est la réponse à ce que la personne vient de
-#: demander ; elle se dit tout de suite, naturellement, l'essentiel d'abord, sans préambule ni « voici ».
-LIVE_DIRECT_FRAME = ("Réponse à la demande de la personne : dis-la maintenant avec tes propres mots, naturellement, "
-                     "l'essentiel d'abord, sans préambule ; si c'est long, donne l'essentiel et propose le détail : ")
-
-
-# ---------------------------------------------------------------------- attente de Voice (Speech pour tout, L6)
+# ---------------------------------------------------------------------- points d'étape (F5)
 #
-# Quand Speech possède la voix, rien du résultat de Task ne parvient à Voice avant le briefing, sauf ses points d'étape
-# réels (Slice 06, F5). Pendant l'attente, Voice reçoit : un acquittement NEUTRE (contexte discret : la demande est partie,
-# un briefing suivra, n'invente rien) et, si le tour dure, de VRAIS points d'étape (`progress`, ci-dessous). Plus aucun
-# accusé sans contenu (« je m'en occupe », « je suis toujours dessus ») : le seul mot creux permis est celui de la voix.
+# Depuis maestro-fluid-conversation Slice 12 (G3, G4), Task ne parle plus à Voice : ni accusé neutre, ni point d'étape, ni
+# réponse directe. Les points d'étape réels viennent de Speech (cadre `LIVE_PROGRESS_FRAME`, rythme chez Symphonia).
 
-#: Contexte discret remis à Voice dès qu'un tour est confié à l'assistant alors que Speech possède la voix. Texte fixe :
-#: aucun mot de Task, aucun fait. Sur GPT-Live il est un `thinking` : à savoir, jamais à dire de lui-même.
-#: Une seule entité (`maestro.live.assistant.v2`, héritée de v1.1) : le texte ne nomme ni assistant ni tiers et ne
-#: tutoie personne (consignes à l'infinitif), pour que GPT-Live n'en reprenne ni « je transmets » ni « tu ».
-NEUTRAL_ACK_TEXT = ("Maestro : la demande de la personne est prise en charge ; la réponse arrivera dans un briefing "
-                    "« Speech : » dès qu'il y aura un résultat vérifié. Aucun résultat pour l'instant : n'en inventer "
-                    "aucun, ne rien deviner, ne rien dire de son contenu avant ce briefing, et ne jamais dire que la "
-                    "demande est transmise ni qu'une réponse est attendue de quelqu'un. Seul un « Point d'étape » explicite "
-                    "se dit, et tel quel.")
 #: Un point d'étape réel (Slice 06, F5) : ce que le PA fait vraiment, en une courte phrase de Symphonia (`progress.label`,
 #: tirée de ses étapes réelles, jamais d'un appel de modèle). Sur Realtime il est dit tel quel (une phrase) ; sur GPT-Live
 #: il est encadré et reformulé. Il remplace les accusés sans contenu (« Je m'en occupe », « Je suis toujours dessus »).
@@ -382,8 +342,6 @@ def live_commentary(work_id: object, text: str) -> str:
 
     if is_progress_work_id(work_id):
         return LIVE_PROGRESS_FRAME + text
-    if parse_direct_answer_work_id(work_id) is not None:
-        return LIVE_DIRECT_FRAME + text
     if is_opening_work_id(work_id):
         return LIVE_OPENING_FRAME + text
     if is_opening_recap_work_id(work_id):
@@ -573,7 +531,7 @@ class PublicationInbox:
 __all__ = [
     "BRAIN_CONTEXT_REQUESTED", "BridgeItem", "CONTEXT_BRIEFING_KEY", "Delivery", "EVENT_INTERRUPT_REASON",
     "EVENT_INTERRUPT_WORK_PREFIX", "LIVE_EVENT_FRAME", "LIVE_OPENING_FRAME", "LIVE_OPENING_RECAP_FRAME", "OPENING_RECAP_WORK_PREFIX", "is_opening_recap_work_id", "opening_recap_work_id", "LIVE_QUESTION_FRAME",
-    "LIVE_DIRECT_FRAME", "DIRECT_ANSWER_WORK_PREFIX", "CONTEXT_DIRECT_ANSWERS_KEY", "direct_answer_work_id", "parse_direct_answer_work_id", "LIVE_PROGRESS_FRAME", "LIVE_SPEAK_FRAME", "LIVE_VERBATIM_FRAME", "MAX_BRIEFING_CHARS", "NEUTRAL_ACK_TEXT",
+    "LIVE_PROGRESS_FRAME", "LIVE_SPEAK_FRAME", "LIVE_VERBATIM_FRAME", "MAX_BRIEFING_CHARS",
     "NOTICE_CHANNEL_KEY", "NOTICE_CHANNEL_QUIET", "OPENING_BY_VOICE_TURN_TEXT", "OPENING_TEXT", "OPENING_WORK_PREFIX",
     "PublicationInbox", "QUESTION_OPENED_WORK_PREFIX", "QUESTION_SLOT_PREFIX", "QUIET_HEADER", "PROGRESS_WORK_PREFIX",
     "Receipt", "STANDING_HEADER", "briefing_line", "event_interrupt_work_id",

@@ -26,7 +26,7 @@ from jarvis.domain.v2 import (
     SpeechRequest,
 )
 from jarvis.domain.speech_bridge import (
-    is_opening_work_id, is_progress_work_id, opening_recap_work_id, parse_direct_answer_work_id,
+    is_opening_work_id, is_progress_work_id, opening_recap_work_id,
 )
 from jarvis.domain.reflex_policy import ReflexAction, ReflexDecision, decide_reflex
 from jarvis.domain.voice_frontend import VoiceReflexRequest
@@ -2388,19 +2388,12 @@ class SpeechScheduler:
                 # Intention plus récente que ce que la surface connaît : elle
                 # arrive, elle sera replanifiée. Ce n'est pas du passé.
                 return SpeechCandidateStatus.DEFERRED, "source_state_unknown"
-            if parse_direct_answer_work_id(request.work_id) is not None:
-                # S8 (réponse perdue, 16/12/2026) : la réponse directe du PA à une question posée est dite même si
-                # la personne a posé une question plus récente entre-temps ; la retenir pour le cerveau la perdait
-                # (le tour plus récent avait déjà pris ses formulations passées, filet de 120 s ensuite). Rien ne
-                # se perd (F2/L8) ; la parole, liée à sa délégation, dit à quelle demande elle répond.
-                return self._speakable(request, "direct_answer_late")
             if self._chain_in_delivery(candidate):
                 # La réponse a commencé d'être dite : sa fin n'est pas une
                 # formulation à rejuger, on ne coupe pas une phrase en deux.
                 return self._speakable(request, "chain_in_delivery")
             return self._hold(request)
         if (candidate is not None and candidate.chunk.chain_id in self._handed_chains
-                and parse_direct_answer_work_id(getattr(request, "work_id", None)) is None
                 and request.kind not in TRANSIENT_KINDS and not self._chain_in_delivery(candidate)):
             return self._hold(request)
         return self._speakable(request, "current_intent")

@@ -29,7 +29,7 @@ import secrets
 from jarvis.core.voice_ledger import VoiceLedgerService
 from jarvis.domain.brain_context import estimate_heard_text
 from jarvis.domain.maestro_brains import MAX_OBSERVATION_TEXT_CHARS, VoiceObservation
-from jarvis.domain.speech_bridge import parse_direct_answer_work_id, parse_publication_work_id
+from jarvis.domain.speech_bridge import parse_publication_work_id
 from jarvis.domain.symphonia_assistant import format_instant
 from jarvis.domain.voice_events import VoicePlaybackStatus
 from jarvis.domain.voice_frontend import FrontendState
@@ -64,8 +64,10 @@ class SpeechObservationFeed:
     def __init__(self, *, session_id: Callable[[], str | None], enabled: Callable[[], bool],
                  candidate_of: Callable[[str], str | None], on_confirmed_spoken: Callable[[str], None],
                  clock: Callable[[], datetime] = _utc_now,
-                 on_direct_said: Callable[[str], object] | None = None) -> None:
-        self._on_direct_said = on_direct_said
+                 user_heard: Callable[[], bool] = lambda: True) -> None:
+        #: Slice 12 : vrai tant que Symphonia ne reçoit pas les tours de parole eux-mêmes (`POST …/utterances`) ; une voix
+        #: qui les envoie n'a plus à dire ce qu'elle a entendu, Symphonia l'enregistre depuis le tour.
+        self._user_heard = user_heard
         self._session_id, self._enabled = session_id, enabled
         self._candidate_of, self._on_confirmed_spoken = candidate_of, on_confirmed_spoken
         self._clock = clock
@@ -93,7 +95,6 @@ class SpeechObservationFeed:
             if key in self._seen or not _settled(speech, stopped):
                 continue
             self._mark(key)
-            self._note_direct_answer(speech)
             observation = self._output(maestro_session, speech, now) if maestro_session else None
             queued += self._enqueue(observation, maestro_session)
         users = snapshot.users
@@ -108,23 +109,9 @@ class SpeechObservationFeed:
             observation = (VoiceObservation(_observation_id(), maestro_session, "user_heard",
                                             user.text[:MAX_OBSERVATION_TEXT_CHARS], "confirmed", now,
                                             turn_id=_turn(user.correlation.turn_id))
-                           if maestro_session else None)
+                           if maestro_session and self._user_heard() else None)
             queued += self._enqueue(observation, maestro_session)
         return queued
-
-    def _note_direct_answer(self, speech: VoiceSpeechRecord) -> None:
-        """Une réponse directe du PA (`direct_answer:<corrélation>`) que la voix a dite — ou que la personne a coupée — est
-        soldée : elle ne sera pas rejouée (Slice 03 maestro-fluid-conversation). Jamais dite = reste gardée."""
-
-        if self._on_direct_said is None:
-            return
-        correlation = parse_direct_answer_work_id(speech.correlation.backend_work_id)
-        if correlation is None:
-            return
-        spoken = (speech.state == VoiceSpeechState.COMPLETE or VoiceLedgerService.speech_was_cut(speech)
-                  or bool((speech.confirmed_text or "").strip()) or any(item.text.strip() for item in speech.generated))
-        if spoken and speech.state != VoiceSpeechState.UNSPOKEN:
-            self._on_direct_said(correlation)
 
     def _output(self, maestro_session: str, speech: VoiceSpeechRecord, now: str) -> VoiceObservation | None:
         played = max(0, int(speech.played_ms or 0))

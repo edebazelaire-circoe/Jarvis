@@ -137,7 +137,7 @@ def _never_called():
     raise AssertionError("le test ne coupe jamais la voix")
 
 
-async def rig(bus_root, *, clock=None):  # noqa: ANN001
+async def rig(bus_root, *, clock=None, converse_only=False):  # noqa: ANN001
     """Monter la vraie chaîne duplex : fournisseur → façade Live → bridge → bus.
 
     `bus_root` est le répertoire du bus de signaux. Les tests lui donnent un
@@ -150,7 +150,7 @@ async def rig(bus_root, *, clock=None):  # noqa: ANN001
         VoiceFrontendConfig(DuplexVoiceConfig(VoiceModelRef("openai", "gpt-live-1"))),
         operation=VoiceOperation("start", VoiceCorrelation("live-session")),
     )
-    session = LiveFrontendSession(frontend, "live-session")
+    session = LiveFrontendSession(frontend, "live-session", converse_only=converse_only)
 
     bus = VisualSignalBus(bus_root)
     runtime = PersistentVoiceRuntime(
@@ -691,3 +691,23 @@ async def test_the_violet_of_a_delegation_ends_when_only_the_pa_still_works(tmp_
     assert colors.now == "attente", f"la voix n'a rien à faire, le PA travaille seul : bleu ({colors.seen})"
     await scheduler.handle_core_event(brain_event("completed", "work-1"))
     assert colors.now == "attente"
+
+
+async def test_the_orb_stays_blue_while_only_the_brains_work_when_the_voice_only_converses(tmp_path):
+    """S12 (G1) : la voix de Maestro ne délègue pas ; le PA et Speech travaillent en arrière-plan, la voix reste prête
+    (bleu). Même un évènement de délégation du fournisseur (ignoré) ne rend jamais l'orbe violette, et la façade ne le
+    traduit pas en `brain_pending`."""
+
+    frontend, session, bus, runtime, bridge = await rig(tmp_path / "runtime", converse_only=True)
+    scheduler = scheduler_for(session, runtime)
+    colors = Colors(bus)
+    frontend.inject(frontend.event(VoiceDelegationRequested(1), correlation=VoiceCorrelation("live-session")))
+    drain(session, frontend)
+    assert [e.message_type for e in session._legacy_pending] == [], "no `realtime.brain_pending` for a voice that converses"
+    await feed(session, frontend, bridge)
+    await scheduler.handle_core_event(brain_event("started", "work-1"))
+    await asyncio.sleep(0.1)
+    assert "violet" not in colors.seen and colors.now != "violet", colors.seen
+    await scheduler.handle_core_event(brain_event("completed", "work-1"))
+    assert "violet" not in colors.seen, colors.seen
+

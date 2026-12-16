@@ -1491,6 +1491,74 @@ class TurnStop:
         return cls(data["session_id"], data.get("turn_id"))
 
 
+# ---------------------------------------------------------------------- tour de parole (maestro-fluid-conversation S12)
+
+#: `POST /api/maestro/sessions/<id>/utterances` : le tour de parole fini de la personne, tel quel, aux deux cerveaux.
+UTTERANCES_SUFFIX = "/utterances"
+MAX_UTTERANCE_ID_CHARS = 128
+MAX_UTTERANCE_UTF8 = 32768
+UTTERANCE_END_REASONS = frozenset({"quiet", "voice_answered", "session_closed"})
+UTTERANCE_ID_PREFIX = "live:"
+
+
+def utterance_id(session_id: str, number: int) -> str:
+    """`live:<session>:<n>` : la clé d'idempotence d'un tour de parole (le même id renvoyé = rejeu, jamais un second tour)."""
+
+    return f"{UTTERANCE_ID_PREFIX}{session_id}:{number}"
+
+
+@dataclass(frozen=True, slots=True)
+class UtteranceRequest:
+    """Corps de `POST …/utterances` (README maestro-fluid-conversation § « Contrat Tour de parole »)."""
+
+    utterance_id: str
+    text: str
+    started_at: str
+    ended_at: str
+    end_reason: str
+
+    def __post_init__(self) -> None:
+        _text(self.utterance_id, "utterance_id", MAX_UTTERANCE_ID_CHARS)
+        if not isinstance(self.text, str) or not self.text.strip():
+            raise WireError("text is required", "utterance_text_empty")
+        if len(self.text.encode("utf-8")) > MAX_UTTERANCE_UTF8:
+            raise WireError("text exceeds 32768 bytes", "utterance_too_long")
+        if self.end_reason not in UTTERANCE_END_REASONS:
+            raise WireError("end_reason must be quiet, voice_answered or session_closed", "utterance_end_reason")
+        parse_instant(self.started_at, "started_at")
+        parse_instant(self.ended_at, "ended_at")
+
+    def to_payload(self) -> dict[str, Any]:
+        return {"utterance_id": self.utterance_id, "text": self.text, "started_at": self.started_at,
+                "ended_at": self.ended_at, "end_reason": self.end_reason}
+
+    @classmethod
+    def from_payload(cls, payload: object) -> UtteranceRequest:
+        fields = frozenset({"utterance_id", "text", "started_at", "ended_at", "end_reason"})
+        data = _object(payload, "utterance", allowed=fields, required=fields)
+        return cls(data["utterance_id"], data["text"], data["started_at"], data["ended_at"], data["end_reason"])
+
+
+@dataclass(frozen=True, slots=True)
+class UtteranceAck:
+    """Réponse `202` de Symphonia : `task` (`started|grouped|replayed`) et `speech` (`woken|grouped|unbound`), lus avec tolérance."""
+
+    utterance_id: str
+    replayed: bool = False
+    task: str | None = None
+    speech: str | None = None
+
+    @classmethod
+    def from_payload(cls, payload: object, *, expected_id: str) -> UtteranceAck:
+        data = _object(payload, "utterance acknowledgement")
+        echoed = data.get("utterance_id")
+        if echoed != expected_id:
+            raise WireError("utterance_id echo is missing or differs", "utterance_echo_mismatch")
+        task, speech = data.get("task"), data.get("speech")
+        return cls(expected_id, data.get("replayed") is True, task if isinstance(task, str) else None,
+                   speech if isinstance(speech, str) else None)
+
+
 # ---------------------------------------------------------------------- état exposé (Core, Control Center, lanceur)
 
 
@@ -1610,4 +1678,6 @@ __all__ = [
     "greeting_correlation_id", "greeting_launch_id", "login_link_inbox", "login_link_token", "new_launch_id",
     "normalize_symphonia_origin", "parse_instant", "parse_launch_id", "parse_session_cookie", "redemption_url",
     "refusal_from_payload", "resolve_assistant_mode",
+    "MAX_UTTERANCE_ID_CHARS", "MAX_UTTERANCE_UTF8", "UTTERANCES_SUFFIX", "UTTERANCE_END_REASONS", "UTTERANCE_ID_PREFIX",
+    "UtteranceAck", "UtteranceRequest", "utterance_id",
 ]

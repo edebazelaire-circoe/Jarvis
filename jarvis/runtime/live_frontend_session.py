@@ -33,6 +33,7 @@ from jarvis.domain.backchannel import is_open_offer
 from jarvis.runtime.live_delegation import LiveDelegationController, delegation_correlation_id
 from jarvis.runtime.live_exchange_trace import LiveExchangeTrace
 from jarvis.runtime.live_primary_owner import DurableLiveSessionOwner
+from jarvis.runtime.live_utterances import LiveUtteranceSender
 from jarvis.runtime.live_promise_guard import (
     LONG_TURN_MIN_CHARS, LONG_TURN_QUIET_S, PROMISE_GRACE_S, promises_work,
 )
@@ -112,8 +113,12 @@ class LiveFrontendSession:
 
     def __init__(self, frontend: OpenAILiveFrontend, session_id: str, *, poll_interval_s: float = .05,
                  lifecycle_owner: DurableLiveSessionOwner | None = None, prompt_evidence=None,
-                 brain_orchestration: bool = True) -> None:
+                 brain_orchestration: bool = True, converse_only: bool = False) -> None:
         self.frontend, self.session_id = frontend, session_id
+        #: Maestro (mode assistant Symphonia, Slice 12, G1/G2) : la voix converse seulement. Aucune délégation, aucun garde-fou
+        #: de délégation ; chaque tour de parole fini part tel quel à Core (`LiveUtteranceSender`). Faux : les modes locaux.
+        self.converse_only = bool(converse_only)
+        self._utterances: LiveUtteranceSender | None = None
         self._poll_interval_s = poll_interval_s
         self.core = None
         self.conversation_id: str | None = None
@@ -202,12 +207,12 @@ class LiveFrontendSession:
             connector or aiohttp_live_connector(api_key), voice=voice,
             start_timeout_s=start_timeout_s, ack_timeout_s=ack_timeout_s,
             close_timeout_s=close_timeout_s, queue_limit=queue_limit,
-            lifecycle_hooks=owner,
+            lifecycle_hooks=owner, delegation=not assistant_mode,
         )
         session = cls(frontend, session_id, poll_interval_s=poll_interval_s,
                       lifecycle_owner=owner,
                       prompt_evidence=prompt_evidence(resolution, application="sent", channel="session.instructions"),
-                      brain_orchestration=mode.brain_orchestration)
+                      brain_orchestration=mode.brain_orchestration, converse_only=bool(assistant_mode))
         if owner is not None:
             owner.set_fenced_callback(session._on_fenced)
         # Voix originale (PM-D5) : sa description suit les règles, dans un bloc délimité qui ne règle que le jeu ;
@@ -228,7 +233,8 @@ class LiveFrontendSession:
             "instructions_chars": len(instructions), "instructions_bytes": len(instructions.encode("utf-8")),
             "initial_context_messages": len(config.initial_context.messages),
             "initial_context_bytes": sum(len(m.text.encode("utf-8")) for m in config.initial_context.messages),
-            "input_rate_hz": config.input_format.sample_rate_hz, "delegation": "client", "store": False,
+            "input_rate_hz": config.input_format.sample_rate_hz,
+            "delegation": "none" if assistant_mode else "client", "store": False,
             # The Live start payload carries no VAD / eagerness / silence setting: turn-taking is the provider's.
             "turn_detection": "provider_managed", "assistant_mode": bool(assistant_mode),
             "voice_description": bool(voice_description), "brain_orchestration": str(mode.brain_orchestration)}
@@ -334,6 +340,15 @@ class LiveFrontendSession:
                         "prompt_ids": [pid for item in self.prompt_applications for pid in (item.get("prompt_ids") or [])]})
                 except Exception:  # noqa: BLE001 - argued: evidence only, never stops the voice
                     pass
+        if self.converse_only:
+            # Maestro : pas de délégation. Chaque tour de parole fini part tel quel à Core, qui le remet aux deux cerveaux.
+            def submit(**fields):
+                return core.submit_utterance(conversation_id, **fields)
+            self._utterances = LiveUtteranceSender(
+                self.session_id, submit=submit, journal_of=lambda: self.journal,
+                ids=lambda: {"session_id": str(self.session_id), "conversation_id": self.conversation_id},
+                on_sent=lambda _id: self.exchanges.utterance_sent())
+            return
         self._delegations = LiveDelegationController(self, poll_interval_s=self._poll_interval_s,
                                                      brain_orchestration=self._brain_orchestration)
 
@@ -677,7 +692,10 @@ class LiveFrontendSession:
         self._observe_exchange(event)
         if isinstance(event.payload, AssistantTranscriptDelta):
             self._note_model_words(event.payload.delta)
-        if isinstance(event.payload, UserTranscriptDelta):
+        if isinstance(event.payload, UserTranscriptDelta) and self._utterances is not None:
+            self.input_observation_revision += 1
+            self._utterances.note_words(event.payload.delta)
+        elif isinstance(event.payload, UserTranscriptDelta):
             self.input_observation_revision += 1
             self._continue_request(event.observation.monotonic_ns)
             self._note_request_delta(event.payload.delta)
@@ -691,7 +709,8 @@ class LiveFrontendSession:
                 self._delegated_since_user = False
                 self._spoken_revision += 1
                 self._schedule_long_turn_guard()
-        elif isinstance(event.payload, AssistantTranscriptDelta) and not self._request_held and self._request_deltas:
+        elif (isinstance(event.payload, AssistantTranscriptDelta) and self._utterances is None
+              and not self._request_held and self._request_deltas):
             # Le modèle a parlé pendant la demande. Ce n'est pas une fin de
             # demande : un « mm » ou une relance pendant une pause de
             # l'utilisateur effaçait ici le début de sa phrase, que le cerveau
@@ -723,6 +742,8 @@ class LiveFrontendSession:
                 pass
         if self._dispatcher is not None:
             self._dispatcher.observe(event)
+        if isinstance(event.payload, AssistantTranscriptDelta) and self._utterances is not None and event.payload.delta.strip():
+            self._utterances.voice_started(suppressed=self._playback_suppressed)
         if isinstance(event.payload, VoiceDelegationRequested):
             self._delegated_since_user = True
         if isinstance(event.payload, VoiceDelegationRequested) and self._delegations is not None:
@@ -828,6 +849,8 @@ class LiveFrontendSession:
                 self.exchanges.model_delta(payload.delta)
             elif isinstance(payload, AssistantAudioChunk) and not is_silent_pcm16(payload.audio.pcm):
                 self.exchanges.model_audio()
+                if self._utterances is not None:
+                    self._utterances.voice_started(suppressed=self._playback_suppressed)
                 if self._delegations is not None:
                     self._delegations.note_audio()
             elif isinstance(payload, VoiceDelegationRequested):
@@ -868,6 +891,8 @@ class LiveFrontendSession:
         elif isinstance(payload, UserTranscriptDelta):
             yield ProtocolEnvelope(message_type="realtime.transcript_delta",
                                    payload={"text": payload.delta, "item_id": None})
+        elif isinstance(payload, VoiceDelegationRequested) and self.converse_only:
+            return  # Maestro : la voix ne délègue jamais ; une délégation du fournisseur ne fait rien (ni orbe violet)
         elif isinstance(payload, VoiceDelegationRequested):
             # Le fournisseur confie un vrai travail au client : le cerveau s'y
             # met. C'est le seul signal de finalité exploitable du fil Live, et
@@ -921,6 +946,8 @@ class LiveFrontendSession:
             self._promise_task.cancel()
         if self._long_turn_task is not None:
             self._long_turn_task.cancel()
+        if self._utterances is not None:
+            await self._utterances.close()  # ce que la personne vient de dire part avant la fermeture (`session_closed`)
         if self._delegations is not None:
             await self._delegations.close()
         if self._lifecycle_owner is not None:

@@ -1,22 +1,19 @@
-"""Maestro en Duplex : GPT-Live réflexe, le PA de Symphonia seul Core (D04 révisée, Slice 02 de la tâche
-`maestro-duplex-live11-custom-voices` ; `docs/symphonia-assistant-mode.md` §§ 3, 5 bis).
+"""Maestro en Duplex : la voix CONVERSE seulement (maestro-fluid-conversation, Slice 12, G1 et G2).
 
 Composition réelle sauf les deux bouts : un faux fil GPT-Live en mémoire (`LiveWire`) et un faux Symphonia
 (`tests/fakes/fake_symphonia.py`). Entre les deux, tout est de production :
 
-    LiveFrontendSession (règles de Maestro) → LiveDelegationController → LocalCoreClient (HTTP)
-      → LocalProtocolServer (`brain-turns`, mode assistant) → BrainOrchestrator
-      → SymphoniaPersonalAssistantBrainBackend → faux Symphonia (le PA)
-    et retour : `brain.speech.requested` sur le bus de Core → `LiveFrontendSession.speak` → `session.commentary.append`.
+    LiveFrontendSession (règles de Maestro v4, aucune délégation déclarée) → LiveUtteranceSender → LocalCoreClient (HTTP)
+      → LocalProtocolServer (`…/utterances`, mode assistant) → SymphoniaPersonalAssistantBrainBackend (`UtteranceOutbox`)
+      → faux Symphonia (`POST /api/maestro/sessions/<id>/utterances`, le PA et Speech y reçoivent le tour)
 
-L'ordonnanceur de parole (SpeechScheduler) est la seule pièce remplacée sur le retour : le test lit la demande de
-parole sur le bus de Core et appelle `speak` comme lui ; sa politique (péremption, abandon) est la même qu'en
-`continuous_brain` et prouvée ailleurs, sauf le cas `live:` vérifié en fin de fichier.
+La voix ne délègue ni ne transmet : chaque tour de parole fini part tel quel, une fois, avec un `utterance_id` stable
+(`live:<séance>:<n>`) ; ce que Symphonia (Speech) publie revient par `brain.speech.requested` → `LiveFrontendSession.speak`
+(`session.commentary.append` de séance, jamais sur une délégation).
 
-Scénarios : salut (réflexe, rien au PA, trace locale), question privée et demande d'action (un tour PA, aucune
-confirmation avant le résultat), clarification, double événement de délégation, panne de Core (indisponibilité dite,
-rien de simulé), reconnexion (même conversation PA), accueil du PA, voie spéculative refusée, résultat tardif d'un
-tour abandonné jamais dit.
+Scénarios : `session.start` sans délégation, tour coupé au silence, tour coupé quand la voix répond, mots pendant l'envoi =
+tour suivant, rejeu de transport (même id), Core indisponible (`utterance_failed`), délégation du fournisseur ignorée, parole de
+Speech dite sans comptabilité de tour, accueil, voie spéculative refusée, résultat tardif d'un tour abandonné jamais dit.
 """
 
 from __future__ import annotations
@@ -37,7 +34,6 @@ from jarvis.domain.symphonia_assistant import (
 from jarvis.domain.v2 import BrainTurnInput, BrainTurnSource, SpeechKind, SpeechRequest
 from jarvis.protocol.client import CoreProtocolError, LocalCoreClient
 from jarvis.protocol.server import LocalProtocolServer
-from jarvis.runtime.live_delegation import NOT_HEARD_NOTICE, UNAVAILABLE_NOTICE, UNCERTAIN_NOTICE
 from jarvis.runtime.live_frontend_session import LiveFrontendSession
 from jarvis.runtime.voice_composition import resolve_voice_composition
 from jarvis.v2_config import DEFAULT_LIVE_MODEL
@@ -46,6 +42,7 @@ from tests.integration.test_live_duplex_session import LiveWire
 from tests.unit.test_symphonia_brain_backend import backend_for, dispatches
 
 TOKEN = "t" * 48
+QUIET_S = 0.15
 AUDIBLE = base64.b64encode(b"\0\x10" * 240).decode()
 GREETING_LAUNCH = "jvl_0123456789abcdef"
 
@@ -60,8 +57,6 @@ class Journal:
     def of(self, kind: str) -> list[dict]:
         return [data for row_kind, _level, data in self.rows if row_kind == kind]
 
-    def delegation(self, status: str) -> list[dict]:
-        return [data for data in self.of("voice.live.delegation") if data["status"] == status]
 
 
 async def until(predicate, timeout: float = 5.0) -> None:  # noqa: ANN001
@@ -169,6 +164,7 @@ async def open_live(maestro: Maestro, client=None) -> Live:  # noqa: ANN001
         assistant_mode=composition.assistant_mode)
     journal = Journal()
     await session.attach_core(client or maestro.client, maestro.conversation_id, journal=journal)
+    session._utterances.quiet_s = QUIET_S  # le vrai silence (1,2 s) ralentirait chaque scénario
 
     async def drain():
         async for _ in session.events():
@@ -177,232 +173,195 @@ async def open_live(maestro: Maestro, client=None) -> Live:  # noqa: ANN001
     return Live(session, wire, journal, asyncio.create_task(drain()))
 
 
-def correlation(maestro: Maestro, delegation_id: str) -> str:
-    return f"live:{maestro.conversation_id}:{delegation_id}"
+
+
+async def utterances_at_symphonia(maestro: Maestro, count: int) -> list[dict]:
+    await until(lambda: len(maestro.symphonia.utterances) >= count)
+    return list(maestro.symphonia.utterances)
 
 
 # ====================================================================== composition et règles
 
 
-async def test_the_assistant_live_session_starts_on_live_1_1_with_the_maestro_rules(maestro):
+async def test_the_assistant_live_session_starts_without_delegation_on_the_v4_rules(maestro):
     live = await open_live(maestro)
     try:
         start = live.wire.sent[0]
         assert start["type"] == "session.start" and start["session"]["model"] == DEFAULT_LIVE_MODEL
         assert start["session"]["instructions"].startswith(MAESTRO_LIVE_OPERATING_RULES)
         assert LIVE_OPERATING_RULES not in start["session"]["instructions"]
-        assert start["session"]["delegation"] == {"type": "client"}
+        assert "delegation" not in start["session"], "G1 : la voix converse, aucune délégation n'est déclarée"
         evidence = live.journal.of("voice.prompt")[0]
         assert evidence["program_id"] == "voice.duplex.openai.assistant.session"
-        assert live.session._delegations.brain_orchestration is True  # jamais la voie spéculative
-        # S9 : la configuration réellement envoyée est tracée, sans contenu ni secret.
+        assert live.session._delegations is None and live.session._utterances is not None
         (config,) = live.journal.of("voice.live.session_config")
         assert config["model"] == DEFAULT_LIVE_MODEL and config["turn_detection"] == "provider_managed"
-        assert config["instructions_chars"] == len(start["session"]["instructions"]) and config["delegation"] == "client"
+        assert config["instructions_chars"] == len(start["session"]["instructions"]) and config["delegation"] == "none"
         assert config["assistant_mode"] is True and "api_key" not in str(config) and "instructions" not in config
+        assert config["prompt_ids"], "the prompt ids sent are traced"
     finally:
         await live.close()
 
 
-async def test_local_duplex_keeps_the_jarvis_rules():
+async def test_local_duplex_keeps_the_jarvis_rules_and_its_client_delegation():
     wire = LiveWire()
     session = await LiveFrontendSession.connect(api_key="unused", voice="marin", context={},
                                                 connector=lambda: asyncio.sleep(0, result=wire))
     try:
         assert wire.sent[0]["session"]["instructions"].startswith(LIVE_OPERATING_RULES)
+        assert wire.sent[0]["session"]["delegation"] == {"type": "client"}
     finally:
         await session.close()
 
 
-# ====================================================================== réflexe (Q3)
+# ====================================================================== le tour de parole part tel quel
 
 
-async def test_a_greeting_is_a_reflex_kept_in_the_local_trace_and_never_sent_to_the_pa(maestro):
+async def test_a_finished_turn_is_cut_after_the_quiet_and_sent_once_verbatim(maestro):
     live = await open_live(maestro)
     try:
-        live.user("Bonjour Maestro.")
-        live.model("Bonjour ! Je t'écoute.")
+        live.user("Quel est mon ")
+        live.user("prochain rendez-vous ?")
         await live.settle()
-        live.user("Merci.")  # la personne reparle après la réponse : l'échange réflexe est clos
-        await live.settle()
-        await live.session.flush_observations()
-        snapshot = (await maestro.core.voice_ledger.snapshot(maestro.conversation_id))["snapshot"]
+        assert maestro.symphonia.utterances == [], "the turn is not over before the quiet"
+        [sent] = await utterances_at_symphonia(maestro, 1)
+        await asyncio.sleep(QUIET_S * 3)  # nothing more is sent for the same words
     finally:
         await live.close()
 
-    assert dispatches(maestro.symphonia) == []  # rien au PA
-    assert not await maestro.core.conversations.list_turns(maestro.conversation_id)  # aucun tour de cerveau
-    assert live.journal.of("voice.live.delegation") == []
-    reflex = live.journal.of("voice.live.exchange")[0]
-    assert reflex["kind"] == "reflex" and reflex["answered_without_delegation"] is True
-    assert reflex["delegated"] is False and reflex["delegation_ids"] == [] and reflex["reflex_count"] == 1
-    assert reflex["user_text"] == "Bonjour Maestro." and reflex["model_text"] == "Bonjour ! Je t'écoute."
-    assert isinstance(reflex["response_ms"], int) and isinstance(reflex["first_audio_ms"], int)
-    # La trace locale de Maestro garde aussi l'observation canonique (registre vocal de Core, jamais le PA).
-    assert any(user["text"].startswith("Bonjour Maestro.") for user in snapshot["users"])
-    assert not live.appends()  # aucun append : Maestro n'a rien injecté
+    assert len(maestro.symphonia.utterances) == 1 and maestro.symphonia.utterance_posts == 1
+    assert sent["text"] == "Quel est mon prochain rendez-vous ?" and sent["end_reason"] == "quiet"
+    assert sent["utterance_id"] == f"live:{live.session.session_id}:1"
+    assert sent["started_at"].endswith("Z") and sent["ended_at"].endswith("Z") and sent["started_at"] <= sent["ended_at"]
+    [trace] = live.journal.of("voice.live.utterance_sent")
+    assert trace["utterance_id"] == sent["utterance_id"] and trace["end_reason"] == "quiet" and trace["outcome"] == "accepted"
+    assert trace["chars"] == len(sent["text"]) and trace["quiet_ms"] >= QUIET_S * 1000 * 0.9
+    assert isinstance(trace["send_ms"], int) and trace["attempts"] == 1
+    # Nothing of the delegation world: no brain turn, no PA message from Jarvis, no Core turn.
+    assert dispatches(maestro.symphonia) == []
+    assert not await maestro.core.conversations.list_turns(maestro.conversation_id)
+    assert live.journal.of("voice.live.delegation") == [] and not live.appends()
 
 
-# ====================================================================== tours délégués
-
-
-async def test_a_private_question_reaches_the_pa_once_and_its_answer_is_spoken_on_the_same_delegation(maestro):
-    live = await open_live(maestro)
-    try:
-        live.user("Quel est mon prochain rendez-vous ?")
-        live.delegate("deleg-1")
-        live.model("Je demande à l'assistant.")
-        await until(lambda: len(dispatches(maestro.symphonia)) == 1)
-        request = await maestro.speech_for(correlation(maestro, "deleg-1"))
-        await live.session.speak(request)
-        await live.settle()
-    finally:
-        await live.close()
-
-    [sent] = dispatches(maestro.symphonia)
-    assert sent["body"]["message"] == "Quel est mon prochain rendez-vous ?"
-    assert sent["body"]["client_request_id"] == f"jarvis:{correlation(maestro, 'deleg-1')}"
-    [answer] = live.appends()
-    assert answer["delegation_id"] == "deleg-1" and answer["content"] == TurnScript().answer
-    statuses = [data["status"] for data in live.journal.of("voice.live.delegation") if data["status"] != "first_audio"]
-    assert statuses == ["offered", "brain_turn_submitted", "pa_result"]
-    submitted = live.journal.delegation("brain_turn_submitted")[0]
-    assert submitted["correlation_id"] == correlation(maestro, "deleg-1") and submitted["request_chars"] > 0
-    assert isinstance(submitted["submit_ms"], int)
-    result = live.journal.delegation("pa_result")[0]
-    assert isinstance(result["pa_result_ms"], int) and result["delegation_scoped"] is True
-    assert {data["phase"] for data in live.journal.delegation("first_audio")} >= {"ack"}
-    exchanges = live.journal.of("voice.live.exchange")
-    assert exchanges[0]["kind"] == "delegated" and exchanges[0]["delegation_ids"] == ["deleg-1"]
-    assert exchanges[0]["answered_without_delegation"] is False
-    assert all(item["kind"] != "reflex" for item in exchanges)
-
-
-async def test_an_action_request_is_one_pa_turn_and_nothing_confirms_it_before_the_result(maestro):
-    done = "C'est fait : le mail à Paul est parti."
-    maestro.symphonia.answer = lambda text: TurnScript(answer=done, delay_s=0.3)
-    live = await open_live(maestro)
-    try:
-        live.user("Envoie un mail à Paul pour décaler la réunion.")
-        live.delegate("deleg-action")
-        live.model("Je transmets à l'assistant.")
-        await until(lambda: len(dispatches(maestro.symphonia)) == 1)
-        await live.settle()
-        before_result = live.appends()
-        request = await maestro.speech_for(correlation(maestro, "deleg-action"))
-        await live.session.speak(request)
-    finally:
-        await live.close()
-
-    assert before_result == []  # Maestro n'a rien affirmé tant que le PA n'avait pas répondu
-    assert [append["content"] for append in live.appends()] == [done]
-    assert live.appends()[0]["delegation_id"] == "deleg-action"
-    assert len(dispatches(maestro.symphonia)) == 1
-
-
-async def test_a_clarification_is_a_reflex_then_the_completed_request_goes_once_to_the_pa(maestro):
+async def test_the_words_after_the_cut_open_the_next_utterance(maestro):
     live = await open_live(maestro)
     try:
         live.user("Envoie un message.")
+        await live.settle()
+        await asyncio.sleep(0.4)  # the quiet closed the first turn
         live.model("À qui ?")
         await live.settle()
         live.user(" À Paul.")
-        live.delegate("deleg-clarified")
-        await until(lambda: len(dispatches(maestro.symphonia)) == 1)
         await live.settle()
+        first, second = await utterances_at_symphonia(maestro, 2)
     finally:
         await live.close()
 
-    [sent] = dispatches(maestro.symphonia)
-    assert sent["body"]["message"] == "Envoie un message. À Paul."  # la demande entière, une fois
-    kinds = [item["kind"] for item in live.journal.of("voice.live.exchange")]
-    assert kinds == ["reflex", "delegated"]
+    assert first["text"] == "Envoie un message." and second["text"] == "À Paul."
+    assert [first["utterance_id"], second["utterance_id"]] == [f"live:{live.session.session_id}:1",
+                                                               f"live:{live.session.session_id}:2"]
 
 
-async def test_a_speech_publication_never_rides_the_delegation_of_the_last_turn(maestro):
-    """Slice 07 (E2E scenario 3): Core ties a Speech publication to the person's LAST turn (its current source), which
-    may be about something else. It must reach Live in session context (`delegation_id: null`), framed, and never be
-    counted as that delegation's result."""
-    from jarvis.domain.speech_bridge import LIVE_SPEAK_FRAME, Delivery, publication_work_id
+async def test_the_voice_starting_to_answer_cuts_the_turn_before_the_quiet(maestro):
+    live = await open_live(maestro)
+    live.session._utterances.quiet_s = 30.0  # only the voice can close this turn
+    try:
+        live.user("Bonjour Maestro.")
+        await live.settle()
+        await asyncio.sleep(0.4)
+        live.model("Bonjour, je vous écoute.")
+        await live.settle()
+        [sent] = await utterances_at_symphonia(maestro, 1)
+    finally:
+        await live.close()
 
+    assert sent["text"] == "Bonjour Maestro." and sent["end_reason"] == "voice_answered"
+
+
+async def test_words_spoken_while_a_turn_is_being_sent_start_the_next_utterance(maestro):
+    release = asyncio.Event()
+    real = maestro.client.submit_utterance
+
+    class SlowCore:
+        def __getattr__(self, name):
+            return getattr(maestro.client, name)
+
+        async def submit_utterance(self, *args, **kwargs):
+            await release.wait()
+            return await real(*args, **kwargs)
+
+    live = await open_live(maestro, client=SlowCore())
+    try:
+        live.user("Crée un dossier Factures.")
+        await live.settle()
+        await until(lambda: live.session._utterances._queue)  # cut, send held back
+        live.user(" Et un autre pour les devis.")
+        await live.settle()
+        assert maestro.symphonia.utterances == []
+        release.set()
+        first, second = await utterances_at_symphonia(maestro, 2)
+    finally:
+        release.set()
+        await live.close()
+
+    assert first["text"] == "Crée un dossier Factures." and second["text"] == "Et un autre pour les devis."
+
+
+async def test_nothing_is_sent_for_an_empty_turn(maestro):
+    live = await open_live(maestro)
+    try:
+        live.user("   ")
+        live.user("")
+        await live.settle()
+        await asyncio.sleep(QUIET_S * 3)
+    finally:
+        await live.close()
+
+    assert maestro.symphonia.utterance_posts == 0 and live.journal.of("voice.live.utterance_sent") == []
+
+
+async def test_the_session_closing_sends_what_the_person_just_said(maestro):
+    live = await open_live(maestro)
+    live.session._utterances.quiet_s = 30.0
+    try:
+        live.user("Note pour demain : appeler Paul.")
+        await live.settle()
+    finally:
+        await live.close()
+    [sent] = await utterances_at_symphonia(maestro, 1)
+    assert sent["text"] == "Note pour demain : appeler Paul." and sent["end_reason"] == "session_closed"
+
+
+async def test_a_transport_loss_replays_the_same_id_and_symphonia_sees_one_turn(maestro):
+    maestro.symphonia.drop_utterance_responses = 1  # the first answer is lost AFTER Symphonia recorded the turn
     live = await open_live(maestro)
     try:
         live.user("Ajoute du sucre vanillé à ma liste.")
-        live.delegate("deleg-other")
-        live.model("Je demande à l'assistant.")
-        await until(lambda: len(dispatches(maestro.symphonia)) == 1)
-        answer = await maestro.speech_for(correlation(maestro, "deleg-other"))
-        await live.session.speak(answer)
-        report = SpeechRequest(conversation_id=maestro.conversation_id, text="La facture 42 est introuvable.",
-                               kind=SpeechKind.RESULT, correlation_id=correlation(maestro, "deleg-other"),
-                               work_id=publication_work_id(Delivery.SPEAK, "mann_" + "3" * 32))
-        await live.session.speak(report)
-        await live.settle()
+        [sent] = await utterances_at_symphonia(maestro, 1)
+        await until(lambda: maestro.symphonia.utterance_posts >= 2)
+        await until(lambda: live.journal.of("voice.live.utterance_sent"))
     finally:
         await live.close()
 
-    first, publication = live.appends()
-    assert first["delegation_id"] == "deleg-other"
-    assert publication["delegation_id"] is None
-    assert publication["content"] == LIVE_SPEAK_FRAME + "La facture 42 est introuvable."
-    assert len(live.journal.delegation("pa_result")) == 1  # the publication is not a delegation result
+    assert len(maestro.symphonia.utterances) == 1 and maestro.symphonia.utterance_posts == 2
+    posted = [item["body"]["utterance_id"] for item in maestro.symphonia.requests if item["path"].endswith("/utterances")]
+    assert posted == [sent["utterance_id"]] * 2, "the retry reuses the id: Symphonia replays, never a second turn"
 
 
-async def test_a_repeated_delegation_event_is_one_pa_turn(maestro):
+async def test_a_symphonia_refusal_is_never_retried(maestro):
+    maestro.symphonia.utterance_refusals = [(409, "maestro_session_closed")]
     live = await open_live(maestro)
     try:
-        live.user("Qu'est-ce que j'ai demain ?")
-        live.delegate("deleg-twice")
-        live.delegate("deleg-twice")
-        await until(lambda: len(dispatches(maestro.symphonia)) == 1)
-        await maestro.speech_for(correlation(maestro, "deleg-twice"))
-        await asyncio.sleep(0.2)
+        live.user("Bonjour.")
+        await until(lambda: maestro.symphonia.utterance_posts == 1)
+        await asyncio.sleep(0.5)
     finally:
         await live.close()
-
-    assert len(dispatches(maestro.symphonia)) == 1
-    assert len(live.journal.delegation("offered")) == 1 and len(live.journal.delegation("duplicate")) == 1
-    assert len(live.journal.delegation("brain_turn_submitted")) == 1
-
-
-async def test_a_delegation_before_any_words_is_dropped_without_a_notice(maestro):
-    live = await open_live(maestro)
-    try:
-        live.delegate("deleg-early")  # la personne n'a encore rien dit : rien à transmettre, rien à redemander
-        live.delegate("deleg-early")
-        await until(lambda: any(data["status"] == "empty_request_nothing_said"
-                                for data in live.journal.of("voice.live.delegation")))
-        await live.settle()
-        await asyncio.sleep(0.2)
-    finally:
-        await live.close()
-
-    assert dispatches(maestro.symphonia) == [] and live.appends() == []
-    assert [data["status"] for data in live.journal.of("voice.live.delegation")] == [
-        "offered", "duplicate", "empty_request_nothing_said"]
-
-
-async def test_a_delegation_with_lost_words_is_never_sent_and_gpt_live_is_told_once(maestro):
-    live = await open_live(maestro)
-    try:
-        live.session._user_spoke_since_delegation = True  # la personne a parlé, sa demande est perdue
-        live.delegate("deleg-empty")  # aucune transcription retenue : rien à transmettre
-        live.delegate("deleg-empty")
-        await until(lambda: live.appends())
-        await live.settle()
-        await asyncio.sleep(0.2)
-    finally:
-        await live.close()
-
-    assert dispatches(maestro.symphonia) == []
-    assert not await maestro.core.conversations.list_turns(maestro.conversation_id)
-    assert [(item["delegation_id"], item["content"]) for item in live.appends()] == [("deleg-empty", NOT_HEARD_NOTICE)]
-    assert [data["status"] for data in live.journal.of("voice.live.delegation")] == [
-        "offered", "duplicate", "empty_request", "empty_request_notice_appended"]
+    assert maestro.symphonia.utterance_posts == 1 and maestro.symphonia.utterances == []
 
 
 class FailingCore:
-    """Le vrai client de Core pour tout, sauf l'envoi du tour, qui échoue comme demandé."""
+    """Le vrai client de Core pour tout, sauf l'envoi du tour de parole, qui échoue comme demandé."""
 
     def __init__(self, client: LocalCoreClient, failure: BaseException) -> None:
         self._client, self.failure, self.submitted = client, failure, 0
@@ -410,64 +369,73 @@ class FailingCore:
     def __getattr__(self, name: str):
         return getattr(self._client, name)
 
-    async def submit_brain_turn(self, *args, **kwargs):
+    async def submit_utterance(self, *args, **kwargs):
         self.submitted += 1
         raise self.failure
 
 
-@pytest.mark.parametrize("failure, notice, status", [
-    (CoreProtocolError(503, "core_stopping", "Core is stopping"), UNAVAILABLE_NOTICE, "core_stopping"),
-    (ConnectionRefusedError("refused"), UNAVAILABLE_NOTICE, "rejected"),
-    (TimeoutError(), UNCERTAIN_NOTICE, "rejected"),
-], ids=["core_stopping_503", "connection_refused", "timeout_uncertain"])
-async def test_core_unavailable_is_said_on_the_delegation_and_nothing_is_simulated(maestro, failure, notice, status):
-    failing = FailingCore(maestro.client, failure)
+async def test_core_refusing_the_turn_is_traced_as_a_failure_and_not_retried(maestro):
+    failing = FailingCore(maestro.client, CoreProtocolError(400, "utterance_text_empty", "refused"))
     live = await open_live(maestro, client=failing)
     try:
+        live.user("Bonjour.")
+        await until(lambda: live.journal.of("voice.live.utterance_failed"))
+    finally:
+        await live.close()
+
+    [failed] = live.journal.of("voice.live.utterance_failed")
+    assert failing.submitted == 1 and failed["retryable"] is False and failed["http_status"] == 400
+    assert failed["utterance_id"] == f"live:{live.session.session_id}:1" and failed["end_reason"] == "quiet"
+    assert maestro.symphonia.utterances == [] and live.journal.of("voice.live.utterance_sent") == []
+
+
+# ====================================================================== la voix ne délègue jamais
+
+
+async def test_a_delegation_from_the_provider_is_ignored(maestro):
+    live = await open_live(maestro)
+    try:
         live.user("Quel temps fera-t-il demain ?")
-        live.delegate("deleg-down")
-        await until(lambda: live.appends())
+        live.delegate("deleg-1")
+        live.model("Je regarde.")
+        await live.settle()
+        [sent] = await utterances_at_symphonia(maestro, 1)
+        await asyncio.sleep(0.2)
+    finally:
+        await live.close()
+
+    assert dispatches(maestro.symphonia) == [], "no brain turn from Jarvis: the person's turn went as an utterance"
+    assert live.journal.of("voice.live.delegation") == []
+    assert sent["text"] == "Quel temps fera-t-il demain ?"
+
+
+# ====================================================================== ce que Speech publie, la voix le dit
+
+
+async def test_a_speech_publication_is_said_at_once_with_no_pa_turn_bookkeeping(maestro):
+    """Une publication de Speech part en contexte de séance (`delegation_id: null`), encadrée, sans qu'aucun tour du PA ne
+    soit suivi : plus de « tour en vol », plus de délégation à laquelle la rattacher."""
+    from jarvis.domain.speech_bridge import LIVE_SPEAK_FRAME, Delivery, publication_work_id
+
+    live = await open_live(maestro)
+    try:
+        report = SpeechRequest(conversation_id=maestro.conversation_id, text="La facture 42 est introuvable.",
+                               kind=SpeechKind.RESULT, correlation_id="speech:cand-1",
+                               work_id=publication_work_id(Delivery.SPEAK, "mann_" + "3" * 32))
+        await live.session.speak(report)
+        await live.settle()
+        plain = SpeechRequest(conversation_id=maestro.conversation_id, text="Votre rendez-vous est à 9 heures.",
+                              kind=SpeechKind.RESULT, correlation_id=f"live:{maestro.conversation_id}:whatever")
+        await live.session.speak(plain)
         await live.settle()
     finally:
         await live.close()
 
-    assert failing.submitted == 1 and dispatches(maestro.symphonia) == []
-    [said] = live.appends()
-    assert said == {**said, "delegation_id": "deleg-down", "content": notice}
-    [trace] = live.journal.delegation(status)
-    assert trace["certain"] is (notice == UNAVAILABLE_NOTICE)
-    assert live.journal.delegation("unavailable_notice_appended")
-    assert live.journal.delegation("brain_turn_submitted") == []
-
-
-async def test_a_reconnection_keeps_the_same_pa_conversation_and_a_late_answer_is_still_said(maestro):
-    maestro.symphonia.answer = lambda text: TurnScript(answer=f"Réponse à : {text}", delay_s=0.3)
-    first = await open_live(maestro)
-    try:
-        first.user("Résume mes mails.")
-        first.delegate("deleg-before")
-        await until(lambda: len(dispatches(maestro.symphonia)) == 1)
-    finally:
-        await first.close()  # la séance GPT-Live tombe ; le tour du PA continue
-    second = await open_live(maestro)
-    try:
-        second.user("Et mon agenda ?")
-        second.delegate("deleg-after")
-        await until(lambda: len(dispatches(maestro.symphonia)) == 2)
-        for delegation in ("deleg-before", "deleg-after"):
-            await second.session.speak(await maestro.speech_for(correlation(maestro, delegation)))
-    finally:
-        await second.close()
-
-    sent = dispatches(maestro.symphonia)
-    assert len({item["body"]["maestro_session_id"] for item in sent}) == 1  # même Maestro Session, même fil du PA
-    assert [item["body"]["client_request_id"] for item in sent] == [
-        f"jarvis:{correlation(maestro, 'deleg-before')}", f"jarvis:{correlation(maestro, 'deleg-after')}"]
-    turns = await maestro.core.conversations.list_turns(maestro.conversation_id)
-    assert [turn.content for turn in turns if turn.kind.value == "user"] == ["Résume mes mails.", "Et mon agenda ?"]
-    # La réponse d'avant la reconnexion part en contexte de session (délégation inconnue du nouveau fournisseur).
-    assert [(item["delegation_id"], item["content"]) for item in second.appends()] == [
-        (None, "Réponse à : Résume mes mails."), ("deleg-after", "Réponse à : Et mon agenda ?")]
+    publication, other = live.appends()
+    assert publication["delegation_id"] is None
+    assert publication["content"] == LIVE_SPEAK_FRAME + "La facture 42 est introuvable."
+    assert other["delegation_id"] is None and other["content"] == "Votre rendez-vous est à 9 heures."
+    assert live.journal.of("voice.live.delegation") == []
 
 
 async def test_the_pa_welcome_is_spoken_under_duplex_in_session_context(maestro):
@@ -484,7 +452,6 @@ async def test_the_pa_welcome_is_spoken_under_duplex_in_session_context(maestro)
     assert maestro.symphonia.greetings and dispatches(maestro.symphonia)[0]["body"].get("kind") == "greeting"
     [welcome] = live.appends()
     assert welcome["delegation_id"] is None and welcome["content"] == maestro.symphonia.greeting_script.answer
-    assert live.journal.delegation("pa_result") == []  # un accueil n'est pas la réponse d'une délégation
     assert [item["kind"] for item in live.journal.of("voice.live.exchange")] in ([], ["relayed"])
 
 
@@ -496,6 +463,28 @@ async def test_the_speculative_back_brain_path_stays_refused_by_core(maestro):
         await maestro.client.submit_back_brain_task(maestro.conversation_id, scope="speculative_analysis",
                                                     session_id="s", delegation_id="d")
     assert refused.value.status == 409 and refused.value.code == LOCAL_BRAIN_REFUSED
+
+
+async def test_core_outside_assistant_mode_refuses_utterances(tmp_path):
+    core = JarvisCoreApplication(data_root=tmp_path / "data")
+    await core.start()
+    server = TestServer(LocalProtocolServer(core, host="127.0.0.1", port=0, token=TOKEN)._app())
+    await server.start_server()
+    client = LocalCoreClient(host="127.0.0.1", port=server.port, token=TOKEN)
+    try:
+        conversation_id = (await core.sessions.current()).binding.conversation_id
+        with pytest.raises(CoreProtocolError) as refused:
+            await client.submit_utterance(conversation_id, utterance_id="live:s:1", text="Bonjour", started_at="2026-12-16T11:31:02.120Z",
+                                          ended_at="2026-12-16T11:31:03.000Z", end_reason="quiet")
+        with pytest.raises(CoreProtocolError) as invalid:
+            await client.submit_utterance(conversation_id, utterance_id="live:s:1", text="  ", started_at="2026-12-16T11:31:02.120Z",
+                                          ended_at="2026-12-16T11:31:03.000Z", end_reason="quiet")
+    finally:
+        await client.close()
+        await server.close()
+        await core.stop()
+    assert refused.value.status == 404 and refused.value.code == "utterances_unavailable"
+    assert invalid.value.status == 400
 
 
 async def test_a_late_answer_of_an_abandoned_live_turn_is_never_spoken():
