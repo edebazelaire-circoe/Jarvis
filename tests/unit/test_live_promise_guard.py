@@ -158,7 +158,62 @@ def test_plain_words_are_not_promises(text):
 
 def test_the_prompt_puts_the_delegation_first_and_forbids_a_promise_without_one():
     rules = MAESTRO_LIVE_OPERATING_RULES
-    assert MAESTRO_LIVE_PROMPT_ID == "maestro.live.assistant.v3"
+    assert MAESTRO_LIVE_PROMPT_ID == "maestro.live.assistant.v3.1"
     assert "your very first action is the client delegation tool call, BEFORE any spoken word" in rules
     assert "is NEVER said without a delegation made in the same turn" in rules
-    assert "at most ONE very short first-person word" in rules
+    assert "confirm in ONE short" in rules  # v3.1 : plus de mutisme après la délégation
+
+
+LONG_EXPLANATION = ("Alors voilà, l'activité fait doublon avec l'historique : on garde une seule colonne. "
+                    "Et dans les traces je ne vois pas le prix de chaque événement, c'est tout l'intérêt de la feature. ") * 2
+
+
+async def test_a_long_explanation_without_delegation_is_forwarded_when_the_person_stops():
+    """S8, trace du 16/12/2026 11:39–11:41 : 1600 caractères d'explication, la voix dit « Hum », rien n'arrive au PA."""
+    session = make_session()
+    session.long_turn_quiet_s = 0.05
+    for word in LONG_EXPLANATION.split(" "):
+        user(session, word + " ")
+        model(session, "Hum.")
+        done(session)
+    await settle(session)
+    assert statuses(session) == ["forced_by_long_turn", "brain_turn_submitted"]
+    (_, turn), = session.core.turns
+    assert turn["content"] == " ".join(LONG_EXPLANATION.split())  # le début n'est pas perdu (plus de plafond à 256 fragments)
+    assert [n for n, _ in session.journal.events if n == "voice.live.long_turn_forwarded"]
+
+
+async def test_a_short_remark_is_never_forwarded_by_the_long_turn_guard():
+    session = make_session()
+    session.long_turn_quiet_s = 0.05
+    user(session, "Quelle note ?")
+    model(session, "Celle de l'agence.")
+    done(session)
+    await settle(session)
+    assert session.core.turns == []
+
+
+async def test_the_long_turn_guard_waits_while_the_person_keeps_talking():
+    import asyncio
+    session = make_session()
+    session.long_turn_quiet_s = 0.2
+    user(session, LONG_EXPLANATION)
+    await asyncio.sleep(0.1)
+    user(session, "et ce n'est pas fini ")
+    await asyncio.sleep(0.15)
+    assert session.core.turns == []
+
+
+async def test_a_real_delegation_means_the_long_turn_guard_stays_out():
+    session = make_session()
+    session.long_turn_quiet_s = 0.05
+    user(session, LONG_EXPLANATION)
+    feed(session, VoiceDelegationRequested(1), delegation="real-1")
+    await settle(session)
+    assert "forced_by_long_turn" not in statuses(session)
+    assert len(session.core.turns) == 1
+
+
+def test_work_promised_in_the_trace_of_16_12_is_recognised():
+    assert promises_work("Je confie la création des deux nouvelles cartes à un agent des tâches.")
+    assert promises_work("Voilà, c'est lancé, je vais créer une carte. Je vous confirme dès que c'est fait.")

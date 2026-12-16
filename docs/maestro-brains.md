@@ -178,7 +178,7 @@ ci-dessous ; la règle « le contenu d'une réponse n'arrive que par un briefing
 - **Prompt v3** : la voix EST la conversation. Elle répond seule à tout ce que la conversation et son contexte permettent
   (bavardage, relance, reformulation, question dont la réponse est dans les notes de contexte), répond d'abord puis pose au plus
   une question, ne délègue que pour lire une donnée qu'elle n'a pas, agir, ou corriger/compléter un travail en cours. Délégation
-  d'abord, au plus UN mot, aucune promesse de travail sans délégation (`live_promise_guard`) : inchangés. Pendant le travail la
+  d'abord, une phrase de confirmation (v3.1, § S8 ci-dessous), aucune promesse de travail sans délégation (`live_promise_guard`) : inchangés. Pendant le travail la
   conversation continue ; un commentary est la réponse OU un point d'étape, dit tel quel, sans rien ajouter.
 - **Filtre des acquiescements** (`jarvis/domain/backchannel.py`, appliqué dans `LiveDelegationController._dispatch_brain_turn`) :
   une demande qui n'est QUE faite de mots de la liste (ouais, oui, ok, allô, mm, hum, d'accord, vas-y, voilà, merci, bonjour…,
@@ -192,6 +192,47 @@ ci-dessous ; la règle « le contenu d'une réponse n'arrive que par un briefing
 - **Accusés** : retirés en Slice 06 (§ *Points d'étape réels* ci-dessous) : plus aucun accusé sans contenu.
 - **Mesure** : `voice.live.turn_first_audio` (fin de parole du fournisseur, `input_audio_buffer.speech_stopped` → premier audio ;
   `kind` = `chit_chat` | `delegated` | `relayed`) ; le banc `scripts/maestro_conversation_report.py` en tire la cible « bavardage < 1,5 s ».
+
+### Correctifs de la première séance réelle (S8, task `maestro-fluid-conversation`, 16/12/2026)
+
+Retour du Human : « encore beaucoup d'erreurs, saccadé, Alfred très silencieux, l'orbe passe trop vite au violet, je n'ai pas
+été entendu quand j'ai longuement expliqué ». Huit défauts, cause et correctif de chacun :
+
+- **Réponse directe perdue** : la réponse n° 2 (11:34:50) arrivait quand le tour n° 3 avait déjà commencé (11:34:50.114) ; la
+  décision 48 la retenait pour le cerveau (`held_for_brain`) mais aucun tour ne la reprenait, filet de 120 s : jamais dite. Une
+  réponse directe (`direct_answer:<corrélation>`) n'est plus jamais retenue (`SpeechScheduler`, raison `direct_answer_late`) ni
+  remise à un autre tour (`BrainService._take_pending_replies`) : la voix la dit, liée à sa délégation. Le banc ne dit plus
+  « séance fermée » pour une séance restée ouverte.
+- **Longue explication jamais déléguée** : la voix répondait « Hum », « D'accord » et le texte ne partait pas ; de plus la demande
+  en attente était bornée à 256 fragments (des mots) : le début d'une explication de 1600 caractères tombait. Plafond relevé
+  (4096 fragments, 32 Ko) ; prompt **v3.1** (tout ce que la personne explique pour le travail est délégué en entier, une
+  écoute seule ne suffit pas) ; filet déterministe `live_promise_guard.LONG_TURN_*` : après 4 s de silence, ≥ 240 caractères et
+  aucune délégation, la Voix délègue elle-même (`voice.live.delegation status=forced_by_long_turn`, trace
+  `voice.live.long_turn_forwarded`). Le filet de promesse reconnaît aussi « je confie / je crée / je note… dès que c'est fait ».
+- **Parole hachée** : GPT-Live (`/v1/live/sessions`) n'a AUCUN réglage de détection de fin de tour dans `session.start` (le VAD
+  `server_vad` / `semantic_vad` du Control Center ne vaut que pour la pile OpenAI Realtime). Le seul levier est le prompt v3.1 :
+  silence complet pendant qu'on explique ou qu'on hésite (« Hum », « D'accord », « Oui » interdits en cours de parole).
+- **Voix muette après délégation** : la règle « au plus un mot » est remplacée (v3.1) : la voix confirme en une phrase ce
+  qu'elle a compris et laisse la conversation ouverte (« Très bien, ce sera fait. Voulez-vous faire autre chose en attendant, ou
+  que je vous prévienne quand ce sera terminé ? »), sans jamais promettre sans déléguer.
+- **Orbe** — décision du Human (16/12/2026) qui **remplace** celle du 13/12 (« l'orbe reste en réflexion jusqu'à la réponse
+  dite ») : le violet (`thinking`) ne signifie que « GPT-Live lui-même est occupé » (connexion, réponse en cours, appel de
+  délégation). Quand la voix a tout délégué et que seul le PA travaille en arrière-plan, l'orbe est **bleue** (`waiting`) : la
+  personne peut parler, la voix peut répondre. Raison : un violet qui dure 30 s dit « ne me dérangez pas » alors que la voix est
+  libre. Mécanique : `VoiceRuntime._displayed` ne dérive plus le violet de `_brain_working` / `_brain_busy` (qui restent tracés
+  dans `voice.visual`) ; le violet demandé à la délégation retombe en bleu après `THINKING_BRAIN_GRACE_S` (3 s) si la voix n'a
+  pas pris la parole. Aucun indicateur de fond n'est ajouté (à concevoir avec les standards UX avant tout nouvel élément).
+- **« Sleep » en pleine conversation** : `voice.lifecycle.state` n'est pas l'état de la voix mais la projection du Control Center
+  (`.voice_runtime`, `.voice_heartbeat`, réécrits chaque seconde). Une lecture qui tombait pile sur le remplacement (Windows) ou
+  sur le repli tronqué lisait « pas d'état » et projetait `sleep` / `starting` pendant ~1 s alors que la voix était active (aucun
+  audio ni transcript perdu : `voice.visual` et les échanges sont continus). `ControlCenter._read_voice_file` retente puis garde
+  la dernière valeur lue 3 s.
+- **`voice.live.turn_first_audio` jamais émis** : le fil GPT-Live n'émet aucun évènement de début / fin de parole, donc le repère
+  n'était jamais posé. Faute de VAD fournisseur, la fin de parole est le dernier mot transcrit (`end_source:
+  last_user_transcript`, un majorant) ; si le fournisseur annonce un VAD, il reste l'autorité (`end_source: provider_vad`).
+- **`voice.live.speech_truncated channel=thinking`** : le verrou de lecture posé par un barge-in n'était levé qu'à la prochaine
+  parole demandée ; il coupait aussi les notes de contexte (`thinking`, ~800 octets perdus 3 fois). Seul un append PARLÉ
+  s'arrête sous le verrou.
 
 ### Points d'étape réels (S6, task `maestro-fluid-conversation`, F5)
 

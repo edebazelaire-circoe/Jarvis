@@ -165,3 +165,39 @@ def test_a_short_pause_or_a_delegated_turn_is_not_a_missing_response():
     exchanges.delegation("d1")  # the PA owns the answer
     exchanges.close("session_closed")
     assert _rows(journal, "voice.live.turn_no_response") == []
+
+
+def test_without_a_provider_vad_the_last_transcribed_word_is_the_end_of_the_turn():
+    """S8 : le fil GPT-Live n'annonce ni début ni fin de parole ; 0 `turn_first_audio` en séance réelle (16/12/2026)."""
+    journal = Journal()
+    exchanges, clock = trace(journal)
+    exchanges.model_audio()  # ouverture de séance : aucune parole de la personne encore
+    exchanges.user_delta("Tu vas")
+    clock[0] += 200_000_000
+    exchanges.user_delta(" bien ?")
+    clock[0] += 900_000_000
+    exchanges.model_audio()
+    (row,) = _first_audio_rows(journal)
+    assert row["kind"] == "chit_chat" and row["end_source"] == "last_user_transcript"
+    assert 900 <= row["speech_end_to_first_audio_ms"] <= 930
+
+
+def test_a_delegation_after_the_last_word_makes_the_turn_a_delegated_one_without_a_provider_vad():
+    journal = Journal()
+    exchanges, _ = trace(journal)
+    exchanges.user_delta("Quelle note ?")
+    exchanges.delegation("d1")
+    exchanges.model_audio()
+    assert [row["kind"] for row in _first_audio_rows(journal)] == ["delegated"]
+
+
+def test_a_provider_vad_once_seen_stays_the_authority():
+    journal = Journal()
+    exchanges, clock = trace(journal)
+    exchanges.speech_stopped()
+    clock[0] += 100_000_000
+    exchanges.user_delta("tard")  # un transcript qui traîne ne déplace pas la fin annoncée par le fournisseur
+    clock[0] += 100_000_000
+    exchanges.model_audio()
+    (row,) = _first_audio_rows(journal)
+    assert row["end_source"] == "provider_vad" and 200 <= row["speech_end_to_first_audio_ms"] <= 230

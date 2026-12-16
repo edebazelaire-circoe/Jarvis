@@ -472,12 +472,18 @@ class PersistentVoiceRuntime:
         if self._user_voice:
             # LISTEN (vert) : l'utilisateur parle, rien ne passe devant.
             return "listening"
-        if (self._brain_working or self._brain_busy) and state in {"waiting", "listening"}:
-            return "thinking"
+        # S8 (retour du Human, 16/12/2026) : le travail du cerveau en arrière-plan ne rend PLUS l'orbe violette. Violet =
+        # la voix elle-même réfléchit (réponse en cours, appel d'outil) ; quand elle a tout délégué et que le PA travaille,
+        # la personne peut parler et la voix peut lui répondre : bleu. `_brain_working` / `_brain_busy` restent des faits
+        # tracés (`voice.visual`) et pilotent la fin du violet demandé (`_settle_thinking`).
         if state == "listening":
             # Session ouverte, personne ne parle : WAIT (bleu), jamais le vert.
             return "waiting"
         return state
+
+    #: Violet demandé par la voix au moment où elle délègue (appel d'outil) : elle réfléchit encore ; passé ce délai sans
+    #: qu'elle ait parlé, c'est le PA qui travaille seul et l'orbe redevient bleue (S8).
+    THINKING_BRAIN_GRACE_S = 3.0
 
     #: Un tour annoncé par le bridge que Core ne relaie jamais comme travail
     #: (délégation sans demande lisible, tour refusé) ne doit pas laisser
@@ -552,6 +558,9 @@ class PersistentVoiceRuntime:
         """La voix repasse au fond : plus aucun tour n'est affiché en cours."""
 
         self._cancel_brain_pending_expiry()
+        task, self._settle_thinking_task = getattr(self, "_settle_thinking_task", None), None
+        if task is not None and task is not asyncio.current_task():
+            task.cancel()
         self._brain_working = False
         self._brain_busy = False
 
@@ -2012,6 +2021,28 @@ class PersistentVoiceRuntime:
     async def visual_thinking(self) -> None:
         if self.runtime.state is VoiceLifecycleState.ACTIVE:
             self._visual("thinking")
+            self._arm_settle_thinking()
+
+    def _arm_settle_thinking(self) -> None:
+        """Le violet d'une délégation ne dure que le temps où la voix elle-même est occupée (`THINKING_BRAIN_GRACE_S`)."""
+
+        task, self._settle_thinking_task = getattr(self, "_settle_thinking_task", None), None
+        if task is not None and task is not asyncio.current_task():
+            task.cancel()
+        if not (self._brain_working or self._brain_busy):
+            return
+        try:
+            self._settle_thinking_task = asyncio.get_running_loop().create_task(
+                self._settle_thinking(), name="jarvis-voice-settle-thinking")
+        except RuntimeError:
+            self._settle_thinking_task = None
+
+    async def _settle_thinking(self) -> None:
+        await asyncio.sleep(self.THINKING_BRAIN_GRACE_S)
+        self._settle_thinking_task = None
+        if (self.runtime.state is VoiceLifecycleState.ACTIVE and self._requested_visual == "thinking"
+                and (self._brain_working or self._brain_busy)):
+            self._visual("waiting")
 
     async def visual_speaking(self) -> None:
         if self.runtime.state is VoiceLifecycleState.ACTIVE:

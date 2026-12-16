@@ -465,7 +465,7 @@ async def test_the_orb_stays_green_while_gpt_live_streams_silence(tmp_path):
     assert colors.now == "écoute"
 
 
-async def test_the_orb_is_violet_while_jarvis_acts_and_green_once_done(tmp_path):
+async def test_the_orb_is_violet_only_while_the_voice_acts_then_blue(tmp_path):
     """Le tour complet, dans les couleurs que l'utilisateur attend.
 
     Il demande une action : violet pendant que le cerveau travaille, orange
@@ -494,7 +494,8 @@ async def test_the_orb_is_violet_while_jarvis_acts_and_green_once_done(tmp_path)
             frontend.inject(silent_chunk(frontend, "ack"))
         await feed(session, frontend, bridge)
         await settle(bridge)
-        assert colors.now == "violet", "l'accusé dit, le cerveau travaille encore : violet"
+        # S8 : le PA travaille en arrière-plan, la voix a fini de parler : BLEU (la personne peut parler, la voix répondre).
+        assert colors.now == "attente", "l'accusé dit, seul le PA travaille encore : bleu, pas violet"
 
         # Le cerveau a fini ; GPT-Live dit le résultat, puis se tait.
         await scheduler.handle_core_event(brain_event("completed", "work-1"))
@@ -511,7 +512,7 @@ async def test_the_orb_is_violet_while_jarvis_acts_and_green_once_done(tmp_path)
         f"le travail est fini et tout est dit, l'orbe doit repasser en attente ({colors.seen})"
     )
     assert colors.seen[-2:] == ["orange", "attente"], colors.seen
-    assert colors.seen[:3] == ["violet", "orange", "violet"], colors.seen
+    assert colors.seen[:3] == ["violet", "orange", "attente"], colors.seen
 
 
 async def test_a_silent_brain_completion_brings_the_orb_back_to_green(tmp_path):
@@ -540,8 +541,8 @@ async def test_a_silent_brain_completion_brings_the_orb_back_to_green(tmp_path):
     )
 
 
-async def test_a_room_segment_during_the_work_keeps_the_orb_violet(tmp_path):
-    """Un bruit de la pièce pendant que JARVIS agit ne le fait pas passer pour inactif."""
+async def test_a_room_segment_during_the_work_keeps_the_orb_blue(tmp_path):
+    """Un bruit de la pièce pendant que le PA travaille seul : bleu (S8), jamais violet."""
 
     frontend, session, bus, runtime, bridge = await rig(tmp_path / "runtime")
     scheduler = scheduler_for(session, runtime)
@@ -550,7 +551,7 @@ async def test_a_room_segment_during_the_work_keeps_the_orb_violet(tmp_path):
     await scheduler.handle_core_event(brain_event("started", "work-1"))
     await runtime.visual_listening()
     await runtime.visual_idle()
-    assert colors.now == "violet", colors.seen
+    assert colors.now == "attente", colors.seen
     await scheduler.handle_core_event(brain_event("failed", "work-1"))
     assert colors.now == "attente", "la dernière demande était l'attente : elle revient"
 
@@ -661,11 +662,32 @@ async def test_a_barge_in_on_gpt_live_takes_the_orb_off_orange(tmp_path):
         f"la parole est coupée et rien ne joue plus : l'orbe reste orange ({colors.seen})")
 
 
-async def test_a_barge_in_while_the_brain_works_shows_violet_then_rests(tmp_path):
+async def test_a_barge_in_while_the_brain_works_shows_blue_then_rests(tmp_path):
     scheduler, colors = await _speaking_then_barge_in(tmp_path, brain_working=True)
-    assert colors.now == "violet", (
-        f"l'accusé est coupé, le cerveau travaille encore : violet ({colors.seen})")
+    assert colors.now == "attente", (
+        f"l'accusé est coupé, seul le PA travaille encore : bleu ({colors.seen})")
 
     # Mode présentation : le cerveau finit sans rien dire. L'écran redescend.
     await scheduler.handle_core_event(brain_event("completed", "work-1"))
     assert colors.now == "attente", colors.seen
+
+
+async def test_the_violet_of_a_delegation_ends_when_only_the_pa_still_works(tmp_path):
+    """S8 (retour du Human, 16/12/2026) : violet = GPT-Live lui-même occupé ; tout délégué, le PA seul au travail = bleu.
+
+    Trace du 16/12 : `voice.visual displayed: thinking` avec `brain_working: True` pendant toute la tâche du PA ; la voix,
+    muette, ne pouvait pas être « prête ». Même une voix qui ne dit rien après la délégation laisse l'orbe bleue.
+    """
+
+    frontend, session, bus, runtime, bridge = await rig(tmp_path / "runtime")
+    runtime.THINKING_BRAIN_GRACE_S = 0.05
+    scheduler = scheduler_for(session, runtime)
+    colors = Colors(bus)
+    frontend.inject(frontend.event(VoiceDelegationRequested(1), correlation=VoiceCorrelation("live-session")))
+    await feed(session, frontend, bridge)
+    await scheduler.handle_core_event(brain_event("started", "work-1"))
+    assert colors.now == "violet", "la voix délègue : elle est occupée"
+    await asyncio.sleep(0.15)
+    assert colors.now == "attente", f"la voix n'a rien à faire, le PA travaille seul : bleu ({colors.seen})"
+    await scheduler.handle_core_event(brain_event("completed", "work-1"))
+    assert colors.now == "attente"

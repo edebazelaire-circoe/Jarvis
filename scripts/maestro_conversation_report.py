@@ -271,7 +271,9 @@ def build_report(events: list[dict[str, Any]]) -> dict[str, Any]:
                 "first_content_via": (answer["data"].get("work_id") or "").split(":")[0] if answer else None,
                 "answer_lost": lost,
                 "answer_after_close": late_after_close,
-                "session_closed_before_answer": bool(closed and (answer is None or answer["_t"] >= closed)),
+                "session_closed_before_answer": bool(
+                    closed and (answer is None or answer["_t"] >= closed) and (completed is None or completed["_t"] >= closed)
+                ),
                 "empty_acks": voice_ack + len(ack_started) + len(backchannels),
                 "progress_updates": len(progress_said),
                 "empty_ack_detail": {

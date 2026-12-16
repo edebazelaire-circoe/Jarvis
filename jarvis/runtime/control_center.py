@@ -234,6 +234,8 @@ from jarvis.v2_config import (
 
 
 VOICE_HEARTBEAT_MAX_AGE_S = 5.0
+#: Une lecture ratée d'un fichier de Voice (remplacé chaque seconde) garde la dernière valeur lue pendant ce délai (S8).
+VOICE_FILE_READ_GRACE_S = 3.0
 #: Fraîcheur des faits coûteux du cycle de vie de la voix (clé du fournisseur, moteur du mot de réveil).
 VOICE_FACTS_TTL_S = 15.0
 #: Attente des requêtes encore ouvertes quand le Control Center s'arrête (aiohttp : 60 s par défaut).
@@ -1462,6 +1464,7 @@ class ControlCenter:
         #: des modèles) : relus au plus toutes les `VOICE_FACTS_TTL_S` secondes, ou dès que leurs réglages changent.
         self._voice_facts: tuple[float, str, voice_lifecycle.ProviderKey, dict[str, Any]] | None = None
         self._voice_lifecycle_seen: tuple[str, str | None] | None = None
+        self._voice_file_last: dict[str, tuple[float, object]] = {}
         # Un avertissement par cause par minute : un Board actif illisible à
         # chaque battement ne doit pas écrire une ligne par seconde.
         self._interaction_mode_reports = ReportThrottle()
@@ -4481,18 +4484,44 @@ class ControlCenter:
         self._voice_facts = (now, relevant, key, wake)
         return key, wake
 
+    def _read_voice_file(self, name: str, parse):
+        """Lire un fichier que Voice réécrit chaque seconde ; une lecture ratée un instant n'est PAS un changement d'état.
+
+        S8 (16/12/2026, trace 11:32:54 et 11:39:45) : Voice remplace `.voice_runtime` / `.voice_heartbeat` par un
+        `os.replace` ; sous Windows une lecture qui tombe pile dessus lève `PermissionError`, ou lit le repli non
+        atomique tronqué. L'état projeté passait une seconde à « sleep » / « starting » en pleine conversation (journal
+        `voice.lifecycle.state`) alors que la voix était active. On retente deux fois (quelques ms), puis on garde la
+        dernière valeur lue (au plus 3 s) ; au-delà, l'échec est un vrai échec.
+        """
+
+        for attempt in range(3):
+            try:
+                value = parse((self.runtime_root / name).read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                self._voice_file_last.pop(name, None)  # absent pour de bon (Voice arrêtée) : aucun répit
+                return None, False
+            except (OSError, ValueError):
+                if attempt < 2:
+                    time.sleep(0.015)
+                continue
+            self._voice_file_last[name] = (time.monotonic(), value)
+            return value, True
+        last = self._voice_file_last.get(name)
+        if last is not None and time.monotonic() - last[0] <= VOICE_FILE_READ_GRACE_S:
+            return last[1], True
+        return None, False
+
     def _voice_runtime_state(self) -> str | None:
-        try:
-            report = json.loads((self.runtime_root / ".voice_runtime").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return None
-        state = report.get("runtime_state") if isinstance(report, dict) else None
-        return state if isinstance(state, str) else None
+        def parse(text: str):
+            report = json.loads(text)
+            state = report.get("runtime_state") if isinstance(report, dict) else None
+            return state if isinstance(state, str) else None
+
+        return self._read_voice_file(".voice_runtime", parse)[0]
 
     def _voice_online(self) -> bool:
-        try:
-            beat = float((self.runtime_root / ".voice_heartbeat").read_text(encoding="utf-8").strip())
-        except (OSError, ValueError):
+        beat, ok = self._read_voice_file(".voice_heartbeat", lambda text: float(text.strip()))
+        if not ok:
             return False
         return max(0.0, time.time() - beat) <= VOICE_HEARTBEAT_MAX_AGE_S
 

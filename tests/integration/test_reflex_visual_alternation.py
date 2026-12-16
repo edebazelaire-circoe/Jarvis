@@ -187,7 +187,7 @@ async def test_the_orb_returns_to_thinking_between_the_preamble_and_the_answer(p
 
             # 3. Le préambule s'est tu, le cerveau n'a toujours pas répondu.
             assert bridge._brain_pending is True
-            assert colors.now == "violet"
+            assert colors.now == "attente"  # S8 : le préambule s'est tu, seul le PA travaille : bleu
 
             # 4. Le cerveau rend sa réponse et la dit au compte-gouttes.
             answer = SpeechRequest(conversation_id=conversation, text="Les deux tiennent dans le budget.",
@@ -205,8 +205,8 @@ async def test_the_orb_returns_to_thinking_between_the_preamble_and_the_answer(p
         assert colors.now == "attente"
 
         assert colors.seen == [
-            "violet", "orange", "violet", "orange", "attente",  # premier tour
-            "violet", "orange", "violet", "orange", "attente",  # second tour
+            "violet", "orange", "attente", "orange", "attente",  # premier tour
+            "violet", "orange", "attente", "orange", "attente",  # second tour
         ]
     finally:
         await scheduler.stop()

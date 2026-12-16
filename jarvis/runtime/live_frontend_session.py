@@ -33,16 +33,19 @@ from jarvis.domain.backchannel import is_open_offer
 from jarvis.runtime.live_delegation import LiveDelegationController, delegation_correlation_id
 from jarvis.runtime.live_exchange_trace import LiveExchangeTrace
 from jarvis.runtime.live_primary_owner import DurableLiveSessionOwner
-from jarvis.runtime.live_promise_guard import PROMISE_GRACE_S, promises_work
+from jarvis.runtime.live_promise_guard import (
+    LONG_TURN_MIN_CHARS, LONG_TURN_QUIET_S, PROMISE_GRACE_S, promises_work,
+)
 from jarvis.runtime.voice_observations import VoiceObservationDispatcher
 from jarvis.v2_config import DEFAULT_LIVE_MODEL
 
 
-MAX_REQUEST_UTF8 = 8192
+#: Une explication longue (200+ mots) tient en entier : 256 fragments (mots) coupaient le début de la demande (16/12/2026).
+MAX_REQUEST_UTF8 = 32768
 # Évènements du fournisseur lus d'affilée sans rien rendre au consommateur
 # avant de céder la boucle (voir `LiveFrontendSession.events`).
 READER_YIELD_EVERY = 16
-MAX_REQUEST_DELTAS = 256
+MAX_REQUEST_DELTAS = 4096
 #: Silence de l'utilisateur (entre deux mots transcrits) au-delà duquel, si le
 #: modèle a parlé entretemps, la frontière est tracée `kept_after_gap` au lieu
 #: de `kept_over_model_speech`. Dans les deux cas la demande est GARDÉE : seule
@@ -155,6 +158,10 @@ class LiveFrontendSession:
         self._delegated_since_user = False
         self._promise_task: asyncio.Task | None = None
         self.promise_grace_s = PROMISE_GRACE_S
+        self._long_turn_task: asyncio.Task | None = None
+        self._spoken_revision = 0  # parole réelle de la personne (un fragment vide n'en est pas une)
+        self.long_turn_quiet_s = LONG_TURN_QUIET_S
+        self.long_turn_min_chars = LONG_TURN_MIN_CHARS
         self._monotonic_ns = time.monotonic_ns
         self.request_stale_gap_s = REQUEST_STALE_GAP_S
         self._brain_orchestration = brain_orchestration
@@ -535,7 +542,10 @@ class LiveFrontendSession:
         segments = append_segments(text)
         spoken = 0
         for index, chunk in enumerate(segments[:MAX_APPEND_CHUNKS]):
-            if index and (self._closed or self.playback_suppressed):
+            # S8 : seul un append PARLÉ s'arrête quand l'audio est coupé (barge-in) ; une note discrète (`thinking`, contexte de
+            # Speech) n'est pas du son : le verrou de lecture, levé seulement à la prochaine parole demandée, en coupait la
+            # fin (3 fois ~800 octets de contexte perdus le 16/12/2026, voix coupée à 11:34:37 et 11:39:00).
+            if index and (self._closed or (channel == "commentary" and self.playback_suppressed)):
                 break
             operation = self._operation(correlation)
             result = await method(VoiceTextUpdate(chunk), operation=operation)
@@ -679,6 +689,8 @@ class LiveFrontendSession:
                     self._last_assistant_utterance = said
                 self._model_text_since_user.clear()
                 self._delegated_since_user = False
+                self._spoken_revision += 1
+                self._schedule_long_turn_guard()
         elif isinstance(event.payload, AssistantTranscriptDelta) and not self._request_held and self._request_deltas:
             # Le modèle a parlé pendant la demande. Ce n'est pas une fin de
             # demande : un « mm » ou une relance pendant une pause de
@@ -733,6 +745,45 @@ class LiveFrontendSession:
                                                                         name="jarvis-live-promise-guard")
         except RuntimeError:
             self._promise_task = None
+
+    def _schedule_long_turn_guard(self) -> None:
+        """Chaque parole de la personne rearme le filet : il ne part qu'après `long_turn_quiet_s` de silence."""
+
+        if self._delegations is None or self._closed:
+            return
+        if self._long_turn_task is not None and not self._long_turn_task.done():
+            self._long_turn_task.cancel()
+        try:
+            self._long_turn_task = asyncio.get_running_loop().create_task(
+                self._long_turn_guard(self._spoken_revision), name="jarvis-live-long-turn-guard")
+        except RuntimeError:
+            self._long_turn_task = None
+
+    async def _long_turn_guard(self, revision: int) -> None:
+        """Filet « longue parole sans délégation » : la Voix transmet au PA ce que la personne a longuement expliqué."""
+
+        try:
+            await asyncio.sleep(self.long_turn_quiet_s)
+            controller = self._delegations
+            text = self.pending_request_text() or ""
+            if (controller is None or self._closed or revision != self._spoken_revision
+                    or self._delegated_since_user or controller.busy or len(text) < self.long_turn_min_chars):
+                return
+            self._delegated_since_user = True  # une seule fois par demande
+            if controller.force_by_promise(status="forced_by_long_turn"):
+                self.exchanges.delegation("forced_by_long_turn")
+                if self.journal is not None:
+                    try:
+                        self.journal.emit("voice.live.long_turn_forwarded",
+                                          "Long user turn without delegation: forwarded by Voice",
+                                          data={"session_id": self.session_id, "conversation_id": self.conversation_id,
+                                                "chars": len(text), "request": text[:500]})
+                    except Exception:
+                        pass
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - a safety net, never a cause of failure for the voice
+            pass
 
     async def _promise_guard(self, revision: int) -> None:
         try:
@@ -868,6 +919,8 @@ class LiveFrontendSession:
             return self.stop_result
         if self._promise_task is not None:
             self._promise_task.cancel()
+        if self._long_turn_task is not None:
+            self._long_turn_task.cancel()
         if self._delegations is not None:
             await self._delegations.close()
         if self._lifecycle_owner is not None:
