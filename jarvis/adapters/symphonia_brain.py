@@ -2010,7 +2010,8 @@ class SymphoniaPersonalAssistantBrainBackend:
                 self.connection.direct_answers.hold(turn.correlation_id, answer, self.connection.now())
                 self._emit("turn.direct_answer", "réponse du PA remise à la voix, dite tout de suite",
                            data={"conversation_id": turn.conversation_id, "correlation_id": turn.correlation_id,
-                                 "answer_chars": len(answer), "work_id": speech_work})
+                                 "answer_chars": len(answer), "work_id": speech_work,
+                                 "answer_text": answer[:1500]})
             await emit.emit(BrainEvent(
                 kind=BrainEventKind.SPEECH, conversation_id=turn.conversation_id, correlation_id=turn.correlation_id,
                 work_id=work_id,
@@ -2085,7 +2086,7 @@ class SymphoniaPersonalAssistantBrainBackend:
             "ttl_s": max(MIN_NOTICE_TTL_S, PROGRESS_TTL_S), "work_id": progress_work_id(turn.correlation_id, say.seq)})
         self._emit("progress.said", "point d'étape réel remis à la parole de Core", data={
             "conversation_id": turn.conversation_id, "correlation_id": turn.correlation_id, "seq": say.seq,
-            "n": pacer.said, "chars": len(say.label)})
+            "n": pacer.said, "chars": len(say.label), "text": say.label[:300]})
 
     def _emit(self, kind: str, message: str, *, level: str = "info", data: dict[str, object] | None = None) -> None:
         self._diagnostics.emit(JOURNAL_PREFIX + kind, message, level=level, data=data or {})

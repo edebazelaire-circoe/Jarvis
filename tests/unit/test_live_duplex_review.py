@@ -685,3 +685,18 @@ async def test_per_word_deltas_rebuild_the_sentence_without_inserted_separators(
     finally:
         await asyncio.wait_for(session.close(), 3)
         await asyncio.wait_for(reader, 1)
+
+
+async def test_a_quiet_context_is_never_cut_short_by_a_barge_in_latch():
+    """S8, trace du 16/12/2026 : 3 `speech_truncated channel=thinking` (~800 octets) pendant un verrou de lecture.
+
+    Le verrou ne coupe que le SON ; une note de contexte (`thinking`) s'envoie en entier même voix coupée.
+    """
+    frontend = FakeVoiceFrontend()
+    await ready(frontend)
+    session = LiveFrontendSession(frontend, "live-session")
+    text = " ".join(f"Point {index} du contexte tenu à jour par Speech." for index in range(40))
+    session.suppress_playback_until_session_end()
+    await session.append_briefing(text)
+    quiet = [value.text for kind, _, value in frontend.calls if kind is VoiceOperationKind.QUIET_CONTEXT]
+    assert len(quiet) >= 3 and " ".join(quiet) == text

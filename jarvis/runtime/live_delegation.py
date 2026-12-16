@@ -185,7 +185,7 @@ class LiveDelegationController:
 
         return bool(self._tasks)
 
-    def force_by_promise(self, *, context_revision: int = 0) -> bool:
+    def force_by_promise(self, *, context_revision: int = 0, status: str = "forced_by_promise") -> bool:
         """GPT-Live a promis du travail sans déléguer : la Voix délègue la demande en attente, par le même chemin.
 
         Identifiant synthétique (`forced-…`) : le fournisseur ne le connaît pas, donc aucun append ne lui est scopé
@@ -200,7 +200,7 @@ class LiveDelegationController:
         delegation = f"forced-{uuid.uuid4().hex[:12]}"
         key = (str(self.session.session_id), delegation)
         self._seen[key] = None
-        self._start(_Trigger(*key, context_revision, None), "forced_by_promise")
+        self._start(_Trigger(*key, context_revision, None), status)
         return True
 
     def _start(self, trigger: _Trigger, status: str) -> None:
@@ -308,7 +308,7 @@ class LiveDelegationController:
                 return
             timing = self._timings.get(correlation_id)
             self._trace("brain_turn_submitted", offset_ms=trigger.offset_ms, delegation_id=trigger.delegation_id,
-                        correlation_id=correlation_id, request_chars=len(text),
+                        correlation_id=correlation_id, request_chars=len(text), request_text=text[:2000],
                         submit_ms=self._elapsed_ms(timing.offered_ns) if timing is not None else None)
         except asyncio.CancelledError:
             raise

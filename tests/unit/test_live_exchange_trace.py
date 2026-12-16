@@ -42,7 +42,7 @@ def test_each_kind_is_classified_conservatively():
     exchanges.model_delta("Au fait, il pleut.")  # le modèle parle seul
     exchanges.close("session_closed")  # → spontaneous
     assert journal.kinds() == ["reflex", "delegated", "relayed", "unanswered", "spontaneous"]
-    reflex, delegated, relayed, *_ = (row[2] for row in journal.rows)
+    reflex, delegated, relayed, *_ = (row[2] for row in journal.rows if row[0] == "voice.live.exchange")
     assert reflex["answered_without_delegation"] is True and reflex["reflex_count"] == 1
     assert reflex["response_ms"] == 10 and reflex["first_audio_ms"] is not None
     assert delegated["delegation_ids"] == ["d1"] and delegated["answered_without_delegation"] is False
@@ -103,3 +103,101 @@ def test_a_delegation_or_a_relayed_answer_is_not_chit_chat_and_unprompted_audio_
     exchanges.speech_started()  # la personne reprend : cette fin de parole est annulée
     exchanges.model_audio()
     assert [row["kind"] for row in _first_audio_rows(journal)] == ["delegated", "relayed"]
+
+
+def _rows(journal: Journal, kind: str) -> list[dict]:
+    return [row[2] for row in journal.rows if row[0] == kind]
+
+
+def test_the_persons_whole_turn_is_reassembled_from_fragments_and_traced():
+    """S9 : `voice.live.user_turn` porte la parole entière de la personne, jamais seulement le dernier fragment."""
+    journal = Journal()
+    exchanges, clock = trace(journal)
+    exchanges.speech_started()
+    for fragment in ("Euh ", "fais-moi ", "un topo ", "sur le projet."):
+        exchanges.user_delta(fragment)
+    clock[0] += 2_000_000_000
+    exchanges.speech_stopped()
+    exchanges.delegation("d1")
+    (turn,) = _rows(journal, "voice.live.user_turn")
+    assert turn["text"] == "Euh fais-moi un topo sur le projet." and turn["fragments"] == 4
+    assert turn["flush_reason"] == "delegation" and turn["speech_ms"] >= 2000 and turn["turn_index"] == 1
+    assert turn["model_audio_age_ms_at_start"] is None  # the voice had never spoken: not a barge-in
+
+
+def test_a_turn_started_while_the_voice_speaks_records_how_recently_it_spoke():
+    journal = Journal()
+    exchanges, clock = trace(journal)
+    exchanges.model_audio()
+    clock[0] += 120_000_000
+    exchanges.speech_started()  # the person cuts in 120 ms after the voice's last audio
+    exchanges.user_delta("Attends")
+    exchanges.speech_stopped()
+    exchanges.close("session_closed")
+    (turn,) = _rows(journal, "voice.live.user_turn")
+    assert 120 <= turn["model_audio_age_ms_at_start"] <= 150 and turn["flush_reason"] == "session_closed"
+
+
+def test_a_turn_with_no_output_is_traced_when_the_person_comes_back_or_the_session_closes():
+    journal = Journal()
+    exchanges, clock = trace(journal)
+    exchanges.speech_started()
+    exchanges.user_delta("Tu m'entends ?")
+    exchanges.speech_stopped()
+    clock[0] += 4_000_000_000
+    exchanges.speech_started()  # four silent seconds later the person repeats
+    (row,) = _rows(journal, "voice.live.turn_no_response")
+    assert row["reason"] == "person_resumed" and row["waited_ms"] >= 4000 and row["pending_user_chars"] == len("Tu m'entends ?")
+    exchanges.user_delta("Allô ?")
+    exchanges.speech_stopped()
+    exchanges.close("session_closed")
+    assert [r["reason"] for r in _rows(journal, "voice.live.turn_no_response")] == ["person_resumed", "session_closed"]
+
+
+def test_a_short_pause_or_a_delegated_turn_is_not_a_missing_response():
+    journal = Journal()
+    exchanges, clock = trace(journal)
+    exchanges.speech_started()
+    exchanges.speech_stopped()
+    clock[0] += 500_000_000
+    exchanges.speech_started()  # a thinking pause, then more words
+    exchanges.speech_stopped()
+    exchanges.delegation("d1")  # the PA owns the answer
+    exchanges.close("session_closed")
+    assert _rows(journal, "voice.live.turn_no_response") == []
+
+
+def test_without_a_provider_vad_the_last_transcribed_word_is_the_end_of_the_turn():
+    """S8 : le fil GPT-Live n'annonce ni début ni fin de parole ; 0 `turn_first_audio` en séance réelle (16/12/2026)."""
+    journal = Journal()
+    exchanges, clock = trace(journal)
+    exchanges.model_audio()  # ouverture de séance : aucune parole de la personne encore
+    exchanges.user_delta("Tu vas")
+    clock[0] += 200_000_000
+    exchanges.user_delta(" bien ?")
+    clock[0] += 900_000_000
+    exchanges.model_audio()
+    (row,) = _first_audio_rows(journal)
+    assert row["kind"] == "chit_chat" and row["end_source"] == "last_user_transcript"
+    assert 900 <= row["speech_end_to_first_audio_ms"] <= 930
+
+
+def test_a_delegation_after_the_last_word_makes_the_turn_a_delegated_one_without_a_provider_vad():
+    journal = Journal()
+    exchanges, _ = trace(journal)
+    exchanges.user_delta("Quelle note ?")
+    exchanges.delegation("d1")
+    exchanges.model_audio()
+    assert [row["kind"] for row in _first_audio_rows(journal)] == ["delegated"]
+
+
+def test_a_provider_vad_once_seen_stays_the_authority():
+    journal = Journal()
+    exchanges, clock = trace(journal)
+    exchanges.speech_stopped()
+    clock[0] += 100_000_000
+    exchanges.user_delta("tard")  # un transcript qui traîne ne déplace pas la fin annoncée par le fournisseur
+    clock[0] += 100_000_000
+    exchanges.model_audio()
+    (row,) = _first_audio_rows(journal)
+    assert row["end_source"] == "provider_vad" and 200 <= row["speech_end_to_first_audio_ms"] <= 230

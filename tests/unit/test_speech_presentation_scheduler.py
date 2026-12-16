@@ -292,3 +292,20 @@ async def test_a_durable_answer_the_brain_retires_is_settled_out_loud_in_the_tra
     [abandoned] = journal.of("voice.speech.abandoned")
     assert abandoned["level"] == "warning"
     assert abandoned["data"]["reason"] == "dependency_revoked"
+
+
+async def test_a_direct_answer_of_a_past_intent_is_said_never_held_for_the_brain():
+    """S8, 16/12/2026 : la réponse directe du PA à la question n° 2 arrive quand le tour n° 3 a déjà commencé.
+
+    Retenue pour le cerveau, elle n'était reprise par aucun tour (le tour n° 3 avait déjà pris ses formulations
+    passées) et expirait 120 s plus tard : la réponse était perdue. Une réponse directe se dit toujours (F2, L8).
+    """
+    from jarvis.domain.speech_bridge import direct_answer_work_id
+
+    selected = build_scheduler(FakeCore(), FakeVoiceSession())
+    selected.update_speech_context(context(CONVERSATION, "corr-3", epoch=3))
+    answer = request("La règle est ajoutée.", correlation="corr-2", epoch=2, work_id=direct_answer_work_id("corr-2"))
+    selected._enqueue(answer)
+    [candidate] = selected.presentation_snapshot()["candidates"]
+    assert (candidate["status"], candidate["reason"]) == ("eligible", "direct_answer_late")
+    assert selected._pop_next() == answer
