@@ -451,6 +451,9 @@ class OpenAILiveFrontend:
             if self._lifecycle_hooks is not None:
                 allow_active = await self._lifecycle_hooks.session_started(provider_id)
             self._expires_at = expires
+            # S9 (supervision, logging only): what the provider echoed of the session, for `voice.live.session_config`.
+            self.provider_started = {"model": str(echoed)[:80] if echoed is not None else None,
+                                     "expires_at": expires, "session_keys": sorted(str(k) for k in session)[:20]}
             assert self._correlation is not None
             self._correlation = replace(self._correlation, provider_session_id=ProviderSessionId(provider_id))
             if self._state is FrontendState.STARTING and allow_active:

@@ -195,6 +195,11 @@ async def test_the_assistant_live_session_starts_on_live_1_1_with_the_maestro_ru
         evidence = live.journal.of("voice.prompt")[0]
         assert evidence["program_id"] == "voice.duplex.openai.assistant.session"
         assert live.session._delegations.brain_orchestration is True  # jamais la voie spéculative
+        # S9 : la configuration réellement envoyée est tracée, sans contenu ni secret.
+        (config,) = live.journal.of("voice.live.session_config")
+        assert config["model"] == DEFAULT_LIVE_MODEL and config["turn_detection"] == "provider_managed"
+        assert config["instructions_chars"] == len(start["session"]["instructions"]) and config["delegation"] == "client"
+        assert config["assistant_mode"] is True and "api_key" not in str(config) and "instructions" not in config
     finally:
         await live.close()
 

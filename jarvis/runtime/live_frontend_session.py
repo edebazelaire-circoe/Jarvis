@@ -169,6 +169,8 @@ class LiveFrontendSession:
         self.performance_note: dict[str, object] | None = None
         #: Le briefing d'ouverture remis à GPT-Live au démarrage (posé par `create`), ou `None`.
         self.opening_briefing: str | None = None
+        #: S9: résumé sans contenu de ce qui part au `session.start` (posé par `connect`), journalisé par `attach_core`.
+        self.start_summary: dict[str, object] | None = None
 
     @classmethod
     async def connect(cls, *, api_key: str, voice: str, context: dict[str, object],
@@ -213,6 +215,16 @@ class LiveFrontendSession:
         config = VoiceFrontendConfig(mode, initial_context=selected_voice_context(context),
                                      instructions=instructions,
                                      input_format=VoicePcmFormat(24000))
+        # S9 (supervision, logging only): what is sent at `session.start`, journaled once by `attach_core`.
+        session.start_summary = {
+            "model": mode.conversation_model.model_id, "voice": voice,
+            "instructions_chars": len(instructions), "instructions_bytes": len(instructions.encode("utf-8")),
+            "initial_context_messages": len(config.initial_context.messages),
+            "initial_context_bytes": sum(len(m.text.encode("utf-8")) for m in config.initial_context.messages),
+            "input_rate_hz": config.input_format.sample_rate_hz, "delegation": "client", "store": False,
+            # The Live start payload carries no VAD / eagerness / silence setting: turn-taking is the provider's.
+            "turn_detection": "provider_managed", "assistant_mode": bool(assistant_mode),
+            "voice_description": bool(voice_description), "brain_orchestration": str(mode.brain_orchestration)}
         operation = session._operation()
         # No durable lease and no provider socket exist until the exact bounded
         # startup payload has passed validation.
@@ -307,6 +319,14 @@ class LiveFrontendSession:
         if journal is not None:
             for item in self.prompt_applications:
                 journal.emit("voice.prompt", "Prompt application recorded", data=dict(item))
+            if self.start_summary is not None:
+                try:
+                    journal.emit("voice.live.session_config", "GPT-Live session configuration sent", data={
+                        "session_id": self.session_id, "conversation_id": conversation_id, **self.start_summary,
+                        "provider_echo": getattr(self.frontend, "provider_started", None),
+                        "prompt_ids": [pid for item in self.prompt_applications for pid in (item.get("prompt_ids") or [])]})
+                except Exception:  # noqa: BLE001 - argued: evidence only, never stops the voice
+                    pass
         self._delegations = LiveDelegationController(self, poll_interval_s=self._poll_interval_s,
                                                      brain_orchestration=self._brain_orchestration)
 
@@ -533,6 +553,9 @@ class LiveFrontendSession:
                     "session_id": self.session_id, "conversation_id": self.conversation_id,
                     "channel": channel, "chunks": spoken, "segments": len(segments),
                     "dropped_bytes": dropped,
+                    # S9: whose speech it belonged to (no content: the trace never holds the dropped text).
+                    "speech_id": None if correlation.speech_id is None else str(correlation.speech_id),
+                    "delegation_id": None if correlation.provider_delegation_id is None else str(correlation.provider_delegation_id),
                 })
             except Exception:
                 pass
