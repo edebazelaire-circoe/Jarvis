@@ -55,6 +55,7 @@ from jarvis.domain.conversation_events import ConversationEventType
 from jarvis.core.ui_intents import UiIntentRefused, UiIntentRegistry
 from jarvis.core.voice_admission import VoiceTurnAdmissionService
 from jarvis.domain.brain_notice import NoticeTyping
+from jarvis.domain.speech_bridge import parse_direct_answer_work_id
 from jarvis.domain.speech_presentation import (
     OutcomeKind, OutcomeStatus, SpeechDependency, presentation_chunk_ids, semantic_text_spans, single_output_spans,
     speech_id,
@@ -1635,7 +1636,9 @@ class BrainOrchestrator:
         current = self._confirmed_turn_order.get(conversation_id)
         if not tracked or current is None:
             return ()
-        past = [entry for entry in tracked.values() if entry.handed_to is None and entry.intent_epoch < current]
+        # Une réponse directe du PA est dite par la voix elle-même (S8) : jamais remise à un autre tour.
+        past = [entry for entry in tracked.values() if entry.handed_to is None and entry.intent_epoch < current
+                and parse_direct_answer_work_id(entry.work_id) is None]
         if not past:
             return ()
         delivered = await self._delivered_speech_ids(conversation_id)

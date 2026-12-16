@@ -641,3 +641,26 @@ def test_a_voice_that_keeps_exiting_zero_is_still_abandoned_eventually(tmp_path)
     kinds = [row["kind"] for row in events(tmp_path)]
     assert "child_abandoned" in kinds
     assert len([p for p in spawned if p.argv[-1] == "voice"]) == L.VOICE_CLEAN_EXITS_MAX + 1
+
+
+async def test_a_voice_file_unreadable_for_an_instant_does_not_flip_an_active_voice_to_sleep(control, tmp_path):
+    """S8, trace du 16/12/2026 11:39:45 : `voice.lifecycle.state` sleep pendant 1 s en pleine conversation.
+
+    Voice remplace `.voice_runtime` chaque seconde ; une lecture qui tombe dessus (PermissionError sous Windows, repli
+    tronqué) lisait « pas d'état » et projetait « sleep » alors que la voix était active. La dernière valeur lue tient
+    quelques secondes ; un fichier vraiment absent n'a aucun répit.
+    """
+    import time
+
+    (tmp_path / ".voice_heartbeat").write_text(f"{time.time()}\n", encoding="utf-8")
+    runtime = tmp_path / ".voice_runtime"
+    runtime.write_text(json.dumps({"runtime_state": "active"}), encoding="utf-8")
+    assert json.loads((await control.get_voice_lifecycle(None)).text)["state"] == "active"
+    runtime.write_text("", encoding="utf-8")  # le repli non atomique, lu en plein milieu
+    assert json.loads((await control.get_voice_lifecycle(None)).text)["state"] == "active"
+    (tmp_path / ".voice_heartbeat").write_text("", encoding="utf-8")  # même chose pour le battement
+    assert json.loads((await control.get_voice_lifecycle(None)).text)["state"] == "active"
+    rows = read_jsonl_tail(tmp_path / "trace.jsonl", limit=50)
+    assert [row["data"]["state"] for row in rows if row["kind"] == "voice.lifecycle.state"].count("sleep") == 0
+    runtime.unlink()
+    assert json.loads((await control.get_voice_lifecycle(None)).text)["state"] == "sleep"

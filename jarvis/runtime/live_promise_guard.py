@@ -15,11 +15,22 @@ import unicodedata
 #: Délai après la fin de la réponse du modèle : une vraie délégation arrive dans les mêmes millisecondes.
 PROMISE_GRACE_S = 1.5
 
+#: Filet « longue parole sans délégation » (S8, 16/12/2026) : une explication de plusieurs phrases (notes, demande de
+#: fonctionnalité, correction) ne doit jamais rester dans la voix : « Hum », « D'accord »… et rien n'arrivait au PA. Quand la
+#: personne s'est tue `LONG_TURN_QUIET_S` secondes après avoir dit au moins `LONG_TURN_MIN_CHARS` caractères sans qu'aucune
+#: délégation n'ait emporté ses mots, la Voix délègue elle-même ce qui a été dit.
+LONG_TURN_MIN_CHARS = 240
+LONG_TURN_QUIET_S = 4.0
+
 _PROMISES = (
     r"\bje (?:vais |m'en vais )?(?:regarde|regardes?r?|verifie|verifier|cherche|chercher|consulte|consulter|"
     r"controle|checke|check|lance|ouvre|prepare|retrouve|jette un (?:oeil|coup d'oeil))\b",
     r"\bje (?:vais )?(?:m'en occupe|m'en charge|m'y mets|m'y met|my mets|men occupe|men charge|me renseigne|"
     r"vous (?:regarde|verifie|cherche|prepare|ouvre|retrouve))\b",
+    # S8 : « je confie… », « je crée/ajoute/transmets… », « je vous confirme dès que c'est fait » (trace du 16/12 11:39).
+    r"\bje (?:vais |m'en vais )?(?:confie|cree|creer|ajoute|ajouter|transmets|transmettre|redige|rediger|note|noter|"
+    r"demande a)\b",
+    r"\bdes que c'est (?:fait|termine|pret)\b",
     r"\b(?:un instant|une seconde|un moment|un petit instant|deux secondes|une petite seconde)\b",
     r"\bc'est en cours\b|\bje suis dessus\b|\bje m'y attelle\b",
 )
