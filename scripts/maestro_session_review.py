@@ -65,8 +65,10 @@ CHOPPY_MIN_CLUSTER = 3
 #: Long silence (D5): person end of speech to first voice sound, and PA done to spoken.
 SILENCE_FIRST_SOUND_S = 4.0
 SILENCE_PA_TO_SPOKEN_S = 3.0
-#: Orb thinking with the voice silent (D6): intervals shorter than this are not reported.
-ORB_SILENT_THINKING_MIN_S = 3.0
+#: Orb thinking with the voice silent (D6). Since S8 the orb falls back to `waiting` after `THINKING_BRAIN_GRACE_S` (3 s) while only
+#: the PA works: a silent `thinking` stretch beyond grace + 1 s means the fallback did not happen.
+THINKING_BRAIN_GRACE_S = 3.0
+ORB_SILENT_THINKING_MIN_S = THINKING_BRAIN_GRACE_S + 1.0
 #: PA turn timings (D11).
 PA_DISPATCH_SLOW_S = 3.0
 PA_TURN_SLOW_S = 15.0
@@ -666,7 +668,7 @@ def detect(events: list[dict[str, Any]], report: dict[str, Any], delegations: li
                                 brain_working=interval["brain_working"], brain_busy=interval["brain_busy"], source=interval.get("source")))
     found.append(_anomaly("D6", "Orb thinking while the voice is idle (only the PA works)", "low", d6,
                           f"`voice.visual displayed=thinking` stretches >= {ORB_SILENT_THINKING_MIN_S:.0f} s outside every audible span (voice speech, person speech). "
-                          "Expected while a PA turn runs, but it is what the person sees as 'nothing is happening'."))
+                          "Since S8 the orb returns to `waiting` after 3 s of PA-only work, so anything above is a stuck colour (older traces: expected, but it is what the person sees as 'nothing is happening')."))
 
     # D7 - contentless acknowledgements ------------------------------------------------------------------------------------
     d7 = []
@@ -771,9 +773,16 @@ def detect(events: list[dict[str, Any]], report: dict[str, Any], delegations: li
     # D14 - delegated acknowledgements / promises without delegation --------------------------------------------------------------------------------------------------------------
     d14 = [_item(_parse(row["offered_at"]), f"delegated an acknowledgement: '{_cut(row['user_text'] or row['heard_before_delegation'], 80)}'")
            for row in report["requests"] if row["acknowledgement_delegated"]]
-    d14 += [_item(_t(e), f"voice promised work without delegating: '{_cut(e['data'].get('promised'), 100)}'") for e in _kind(events, "voice.live.promise_guard")]
-    found.append(_anomaly("D14", "Delegated acknowledgements and promises without delegation", "medium", d14,
-                          "Request text that is only 'ouais' / 'allô' / 'ok' (F3), and `voice.live.promise_guard` (the voice said it would work but did not delegate)."))
+    found.append(_anomaly("D14", "Delegated acknowledgements", "medium", d14,
+                          "Request text that is only 'ouais' / 'allô' / 'ok' (F3)."))
+
+    # D16 - safety nets fired (the voice had to be forced to delegate) -------------------------------------------------------------------------
+    d16 = [_item(_t(e), f"long turn ({e['data'].get('chars')} chars) forwarded to the PA by Voice, GPT-Live never delegated it", request=_cut(e["data"].get("request"), 160))
+           for e in _kind(events, "voice.live.long_turn_forwarded")]
+    d16 += [_item(_t(e), f"voice promised work, delegated by Voice (promise guard)", promised=_cut(e["data"].get("promised"), 100)) for e in _kind(events, "voice.live.promise_guard")]
+    found.append(_anomaly("D16", "Safety nets fired: Voice forced a delegation GPT-Live did not make", "medium", d16,
+                          "`voice.live.long_turn_forwarded` / `voice.live.delegation status=forced_by_long_turn|forced_by_promise`: the request reached the PA only thanks to the guard. "
+                          "Each one is a prompt/behaviour miss of the voice, even if the person was served."))
 
     # D15 - Speech-brain runs (publications) ------------------------------------------------------------------------------------------------------------------------------------
     d15 = []
@@ -796,7 +805,7 @@ def _parse(value: Any) -> datetime | None:
 # --------------------------------------------------------------------------- scorecard
 
 
-def scorecard(report: dict[str, Any], delegations: list[dict[str, Any]], utterances: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def scorecard(report: dict[str, Any], delegations: list[dict[str, Any]], utterances: list[dict[str, Any]], events: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     summary = report["summary"]
     rows: list[dict[str, Any]] = []
 
@@ -806,8 +815,9 @@ def scorecard(report: dict[str, Any], delegations: list[dict[str, Any]], utteran
     exchanges_with_speech = summary["exchanges_with_person_speech"]
     row("Real session of at least 10 exchanges", f">= {MIN_EXCHANGES} exchanges with person speech", str(exchanges_with_speech), exchanges_with_speech >= MIN_EXCHANGES)
     chit = summary["chit_chat_speech_end_to_first_audio_s"]
+    sources = Counter(str(e["data"].get("end_source") or "unknown") for e in _kind(events or [], "voice.live.turn_first_audio"))
     row("Chit-chat first word", "< 1.5 s after end of speech, every turn",
-        f"n={chit['n']}, p50={_f(chit['p50'])} s, p95={_f(chit['p95'])} s, max={_f(chit['max'])} s, {summary['chit_chat_over_target']} over" if chit["n"]
+        f"n={chit['n']}, p50={_f(chit['p50'])} s, p95={_f(chit['p95'])} s, max={_f(chit['max'])} s, {summary['chit_chat_over_target']} over; end of turn from {dict(sources)}" if chit["n"]
         else "no `voice.live.turn_first_audio kind=chit_chat` measured (indicative, exchange.first_audio_ms of all exchanges with speech: "
              f"n={summary['speech_end_to_first_audio_s']['n']}, p50={_f(summary['speech_end_to_first_audio_s']['p50'])} s, p95={_f(summary['speech_end_to_first_audio_s']['p95'])} s)",
         None if not chit["n"] else summary["chit_chat_over_target"] == 0)
@@ -934,7 +944,7 @@ def review(events: list[dict[str, Any]], *, window: str, window_end: datetime | 
         "window": window, "events": len(events), "person_words_source": source, "report": report,
         "transcript": transcript_rows(events, delegations, utterances, source, timings), "utterances": utterances,
         "orb": orb, "lifecycle": lifecycle, "delegations": delegations, "speech_runs": speech_runs,
-        "anomalies": anomalies, "scorecard": scorecard(report, delegations, utterances), "server_log": server,
+        "anomalies": anomalies, "scorecard": scorecard(report, delegations, utterances, events), "server_log": server,
         "symphonia": {"root": str(symphonia) if symphonia else None, "runs_root": str(runs_root) if runs_root else None},
         "trace_features": {"user_turn": bool(_kind(events, "voice.live.user_turn")), "session_config": bool(_kind(events, "voice.live.session_config")),
                            "turn_first_audio": bool(_kind(events, "voice.live.turn_first_audio")),

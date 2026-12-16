@@ -112,6 +112,7 @@ def scenario() -> list[dict]:
              ev(250, "live.lifecycle.stopped", session_id=SESSION, state="stopped")]
     # the delegated exchanges (user words + voice acknowledgement)
     rows += [exchange(25, "delegated", DICTATION, "C'est très clair, je m'en occupe.", close="commentary", delegated=True, ids=["item_1"], duration=3000),
+             exchange(101, "delegated", "Ouais", "Je regarde.", delegated=True, ids=["item_3"]),
              exchange(72, "delegated", "Fais le point sur le projet Alpha", "Je vérifie.", delegated=True, ids=["item_2"], started_ago_ms=3000, ended_ago_ms=1500, user_ended_ago_ms=2500)]
     return sorted(rows, key=lambda row: row["ts"])
 
@@ -295,9 +296,13 @@ def test_d13_request_shorter_than_the_speech(result):
     assert "request carried 40 chars" in item["text"] and "bouton de partage" in item["said_tail"]
 
 
-def test_d14_delegated_acknowledgement_and_unbacked_promise(result):
-    texts = " ".join(i["text"] for i in anomaly(result, "D14")["items"])
-    assert "promised work without delegating" in texts
+def test_d14_delegated_acknowledgement(result):
+    assert any("delegated an acknowledgement" in i["text"] for i in anomaly(result, "D14")["items"])
+
+
+def test_d16_safety_nets_that_forced_a_delegation(result):
+    texts = " ".join(i["text"] for i in anomaly(result, "D16")["items"])
+    assert "promise guard" in texts
 
 
 # ----------------------------------------------------------------------------- scorecard, output
