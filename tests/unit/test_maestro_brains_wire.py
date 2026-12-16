@@ -134,7 +134,8 @@ def test_speech_settings_and_graph_states_parse() -> None:
     for payload in graphs.values():
         mb.validate_graph_state(payload)
     bound = {e["kind"]: (e["from"], e["to"], e["fallback"]) for e in graphs["speech_bound"]["edges"]}
-    assert bound["direct_answer"] == ("task", "voice", False) and "legacy_speech" not in bound  # F2
+    # S12 (G3) : le PA ne parle jamais à la voix : ni `direct_answer` (retiré du contrat partagé), ni repli quand Speech est liée.
+    assert "direct_answer" not in bound and "legacy_speech" not in bound and "direct_answer" not in mb.GRAPH_EDGE_KINDS
 
 
 def test_the_deadline_fallback_publication_parses_and_v1_publications_have_none() -> None:

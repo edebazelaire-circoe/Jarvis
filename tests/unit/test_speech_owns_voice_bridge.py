@@ -5,8 +5,7 @@ Ce que ces tests tiennent :
 - Speech liée ET drapeau `speech_owned` : le tour rend `COMPLETED` (écran, historique) et AUCUN `SPEECH` ; l'échec d'un tour
   de même ; hors de ces deux conditions le chemin d'aujourd'hui est inchangé octet pour octet (L7) ; une panne qui
   empêche tout compte rendu (Symphonia injoignable) garde la phrase d'erreur de Core ;
-- l'attente de Voice : acquittement NEUTRE (aucun mot de Task) puis, si le tour dure, de VRAIS points d'étape (Slice 06,
-  F5 : jamais un accusé sans contenu), rythmés, jamais après la réponse ; jamais pour un tour tapé ni Speech non liée ;
+- l'attente de Voice : plus rien (Slice 12 : ni accusé neutre ni point d'étape de Core, ils viennent de Speech) ;
 - la séance Live : le point d'étape est un commentary encadré, sans délégation, qui ne compte pas comme résultat ;
 - aucun autre chemin ne porte du texte de Task à Voice (preuve par le code).
 """
@@ -22,8 +21,7 @@ import pytest
 
 from jarvis.adapters.symphonia_brain import FEATURES, SymphoniaTimings
 from jarvis.domain.speech_bridge import (
-    LIVE_PROGRESS_FRAME, NEUTRAL_ACK_TEXT, NOTICE_CHANNEL_KEY, NOTICE_CHANNEL_QUIET, is_progress_work_id,
-    live_commentary, progress_slot, progress_work_id,
+    LIVE_PROGRESS_FRAME, live_commentary, progress_slot, progress_work_id,
 )
 from jarvis.domain.symphonia_assistant import TurnOutcome, TurnStatus, WireError
 from jarvis.domain.v2 import BrainRunStatus, BrainTurnSource, SpeechKind, SpeechRequest
@@ -39,9 +37,7 @@ from tests.unit.test_symphonia_brain_backend import (
 __all__ = ["symphonia"]  # the fixture, re-exported for pytest
 
 #: Points d'étape resserrés (mêmes règles, délais divisés) : le premier après 150 ms de tour, puis au plus un par 250 ms.
-FAST = replace(TIMINGS, progress_first_after_s=0.15, progress_every_s=0.25, briefing_deadline_s=1.0)
-STEPS = ((0.05, 3, "Je lis votre agenda."), (0.2, 7, "J'ai trouvé trois cartes, je regarde la deuxième."),
-         (0.3, 9, "Je prépare la réponse."))
+FAST = replace(TIMINGS, briefing_deadline_s=1.0)
 
 
 async def bound_backend(symphonia, tmp_path, *, timings: SymphoniaTimings = FAST, bound: bool = True):
@@ -114,10 +110,9 @@ async def test_bound_and_owned_the_turn_has_no_speech_event_and_no_task_text_rea
     assert sink.events[1].speech_pending is True, "the orb waits for the Speech briefing, not the end of the PA turn"
     (owned,) = journal.of("turn.speech_owned")
     assert owned["outcome"] == "done" and ANSWER not in repr(journal.rows)
-    # What Voice receives while it waits carries nothing of Task: the fixed neutral acknowledgement, then real progress.
-    assert all(ANSWER not in str(notice) for notice in notices)
-    assert notices[0] == {NOTICE_CHANNEL_KEY: NOTICE_CHANNEL_QUIET, "text": NEUTRAL_ACK_TEXT}
-    assert "Task" not in NEUTRAL_ACK_TEXT and journal.of("ack.neutral")
+    # What Voice receives while it waits carries nothing of Task (S12: no acknowledgement, no progress from Core).
+    assert notices == [], "Slice 12: Task says nothing to Voice any more, not even a neutral acknowledgement"
+    assert not journal.of("ack.neutral")
 
 
 async def test_owned_but_speech_not_bound_the_core_says_the_answer_as_before(symphonia, tmp_path) -> None:
@@ -134,7 +129,7 @@ async def test_owned_but_speech_not_bound_the_core_says_the_answer_as_before(sym
     assert sink.events[1].speech_pending is False, "Core says it itself: nothing more to wait for"
     assert not journal.of("turn.speech_owned")
     assert journal.of("turn.speech_owned_unbound") == [] or journal.of("turn.speech_owned_unbound")[0]["outcome"] == "done"
-    assert notices == [], "Speech not bound: no neutral acknowledgement, no progress (L7: today's path)"
+    assert notices == [], "Speech not bound: Core says the answer, nothing else goes to Voice"
 
 
 async def test_bound_without_the_flag_keeps_todays_path_and_stops_waiting(symphonia, tmp_path) -> None:
@@ -147,7 +142,6 @@ async def test_bound_without_the_flag_keeps_todays_path_and_stops_waiting(sympho
         await backend.close()
 
     assert sink.kinds() == ["accepted", "completed", "speech"] and sink.events[2].speech.text == ANSWER
-    assert not journal.of("progress.said"), "the answer is spoken by Core at once: no progress over it"
     assert all(notice.get("kind") != SpeechKind.PROGRESS.value for notice in notices)
 
 
@@ -177,73 +171,6 @@ async def test_a_failed_turn_with_a_report_is_told_by_speech_but_an_unreachable_
 
 
 # ---------------------------------------------------------------------- l'attente de Voice
-
-
-async def test_a_slow_turn_gives_real_progress_with_content_and_no_empty_ack(symphonia, tmp_path) -> None:
-    """Un tour de 3 outils : au plus 2 points d'étape dits, chacun avec le contenu de Symphonia, jamais un accusé vide,
-    et rien après la réponse."""
-
-    symphonia.default_script = TurnScript(speech_owned=True, delay_s=0.6, progress=STEPS)
-    backend, journal = await bound_backend(symphonia, tmp_path)
-    try:
-        turn = asyncio.ensure_future(backend.run_turn(a_turn(), STATE, RecordingSink()))
-        notices = await drain(backend, seconds=0.5)
-        await asyncio.wait_for(turn, 5)
-        after_answer = await drain(backend, seconds=0.4)
-    finally:
-        await backend.close()
-
-    neutral, *said = notices
-    assert neutral["text"] == NEUTRAL_ACK_TEXT
-    assert 1 <= len(said) <= 2, "at most two spoken updates for a three-tool turn"
-    corr = "corr-1"
-    for notice in said:
-        assert notice["kind"] == "progress" and notice["supersedes_key"] == progress_slot(corr)
-        assert is_progress_work_id(notice["work_id"]) and 1 <= notice["ttl_s"] <= 10
-        assert notice["text"] in {label for _, _, label in STEPS}, "the words are Symphonia's real step, nothing invented"
-    assert [row["seq"] for row in journal.of("progress.said")] == [int(n["work_id"].split(":")[1]) for n in said]
-    assert not [n for n in [*notices, *after_answer] if n.get("kind") == "ack"], "no contentless acknowledgement any more"
-    assert not [n for n in after_answer if n.get("kind") == "progress"], "nothing after the answer"
-    assert not journal.of("ack.reflex_said") and ANSWER not in repr(notices) and ANSWER not in repr(journal.rows)
-
-
-async def test_a_short_turn_or_a_turn_without_content_says_nothing_on_top(symphonia, tmp_path) -> None:
-    symphonia.default_script = TurnScript(speech_owned=True, delay_s=0.1, progress=((0.02, 2, "Je lis votre agenda."),))
-    backend, journal = await bound_backend(symphonia, tmp_path, timings=replace(FAST, progress_first_after_s=5.0))
-    try:
-        await backend.run_turn(a_turn(), STATE, RecordingSink())
-        symphonia.default_script = TurnScript(speech_owned=True, delay_s=0.5)  # no step to say: silence, not « je m'en occupe »
-        await backend.run_turn(a_turn(correlation_id="corr-2"), STATE, RecordingSink())
-        notices = await drain(backend, seconds=0.2)
-    finally:
-        await backend.close()
-    assert [n for n in notices if n.get("kind") in {"ack", "progress"}] == [] and not journal.of("progress.said")
-
-
-async def test_the_same_step_is_never_said_twice_and_a_stopped_turn_says_nothing_more(symphonia, tmp_path) -> None:
-    symphonia.default_script = TurnScript(speech_owned=True, delay_s=0.8, progress=((0.02, 4, "Je lis votre agenda."),))
-    backend, journal = await bound_backend(symphonia, tmp_path)
-    try:
-        turn = asyncio.ensure_future(backend.run_turn(a_turn(), STATE, RecordingSink()))
-        notices = await drain(backend, seconds=0.6)
-        turn.cancel()
-        await asyncio.gather(turn, return_exceptions=True)
-        later = await drain(backend, seconds=0.3)
-    finally:
-        await backend.close()
-    assert [n["text"] for n in notices if n.get("kind") == "progress"] == ["Je lis votre agenda."]
-    assert not [n for n in later if n.get("kind") == "progress"]
-
-
-async def test_a_typed_turn_and_an_unbound_speech_get_no_acknowledgement(symphonia, tmp_path) -> None:
-    symphonia.default_script = TurnScript(speech_owned=True)
-    backend, journal = await bound_backend(symphonia, tmp_path)
-    try:
-        await backend.run_turn(a_turn(source=BrainTurnSource.TEXT), STATE, RecordingSink())
-        notices = await drain(backend, seconds=0.2)
-    finally:
-        await backend.close()
-    assert notices == [] and not journal.of("ack.neutral")
 
 
 async def test_the_deadline_comes_from_the_speech_settings_and_bounds_the_window(symphonia, tmp_path) -> None:
@@ -292,8 +219,8 @@ def test_what_voice_said_as_a_progress_goes_back_to_speech_like_any_output() -> 
 def test_the_live_rules_state_the_briefing_rule_and_the_prompt_id_moved() -> None:
     from jarvis.domain.live_prompt import MAESTRO_LIVE_OPERATING_RULES, MAESTRO_LIVE_PROMPT_ID
 
-    assert MAESTRO_LIVE_PROMPT_ID == "maestro.live.assistant.v3.1"
-    for phrase in ("Speech keeps your context", "NO result", "Point d'étape", "pre-announce"):
+    assert MAESTRO_LIVE_PROMPT_ID == "maestro.live.assistant.v4"
+    for phrase in ("Speech keeps your context", "Point d'étape", "pre-announce"):
         assert phrase in MAESTRO_LIVE_OPERATING_RULES
     assert MAESTRO_LIVE_OPERATING_RULES.count("ONE very short phrase") == 1  # one place, said once
 
@@ -313,7 +240,7 @@ def test_no_second_path_carries_task_text_to_voice() -> None:
     opening = source[source.index("async def _open_by_voice"):source.index("async def _greeting_unsent")]
     assert "text=OPENING_TEXT" in opening and "answer" not in opening
     settle_success = source[source.index("async def _settle_success"):source.index("async def _settle_failure")]
-    settle_failure = source[source.index("async def _settle_failure"):source.index("# -- l'attente de Voice")]
+    settle_failure = source[source.index("async def _settle_failure"):source.index("    def _emit(self, kind: str, message: str, *, level: str = \"info\", data: dict[str, object] | None = None) -> None:\n        self._diagnostics.emit(JOURNAL_PREFIX", source.index("async def _settle_failure"))]
     assert "_speech_owns(" in settle_success and "_speech_owns(" in settle_failure
     assert settle_success.index("_speech_owns(") < settle_success.index("BrainEventKind.SPEECH")
     assert settle_failure.index("_speech_owns(") < settle_failure.index("BrainEventKind.SPEECH")
@@ -321,7 +248,7 @@ def test_no_second_path_carries_task_text_to_voice() -> None:
     # Plus the two Symphonia on-screen notices (Slices 13/15): an event settled on screen and a Board grill question,
     # both Symphonia's own text, never a word of Task.
     assert source.count('"kind": SpeechKind.RESULT.value') == 4  # + `_event_interrupt_notice`, `_question_notice`
-    assert source.count("push_voice_wait(") == 3  # definition, neutral acknowledgement, progress
+    assert "push_voice_wait" not in source  # S12: no content-free wait, no progress from Core
 
 
 async def test_a_legacy_prose_announcement_while_speech_is_bound_is_traced(symphonia, tmp_path) -> None:
@@ -333,64 +260,6 @@ async def test_a_legacy_prose_announcement_while_speech_is_bound_is_traced(symph
     finally:
         await backend.close()
     assert notices[0]["text"] == "Le Chief a fini." and journal.of("announcement.legacy_while_bound")
-
-
-async def test_a_real_core_publishes_the_neutral_context_and_the_progress_and_never_the_answer(symphonia, tmp_path) -> None:
-    """Bout à bout sur un vrai Core : un tour de la voix dont Speech possède la parole donne `brain.context.requested`
-    (acquittement neutre), `brain.speech.requested` `progress` (point d'étape typé) et AUCUN `brain.speech.requested` qui
-    porte la réponse du PA."""
-
-    import aiohttp
-    from aiohttp.test_utils import TestServer
-
-    from jarvis.core.v2_app import JarvisCoreApplication
-    from jarvis.domain.speech_bridge import BRAIN_CONTEXT_REQUESTED
-    from jarvis.protocol.server import LocalProtocolServer
-    from tests.unit.test_symphonia_brain_backend import QUESTION
-
-    token = "t" * 48
-    symphonia.default_script = TurnScript(speech_owned=True, delay_s=0.5, progress=STEPS)
-    symphonia.brains_payload = _brains_with_speech_bound()
-    backend, journal = backend_for(symphonia, tmp_path, timings=FAST)
-    core = JarvisCoreApplication(data_root=tmp_path / "data", brain_backend=backend, diagnostics=journal)
-    await core.start()
-    server = TestServer(LocalProtocolServer(core, host="127.0.0.1", port=0, token=token,
-                                            assistant_status=backend.assistant_status)._app())
-    await server.start_server()
-    queue = core.events.subscribe(max_queue=512)
-    seen: list = []
-    try:
-        await backend.start_connection()
-        await until(lambda: backend.connection.speech_brain_bound is True)
-        conversation_id = (await core.sessions.current()).binding.conversation_id
-        async with aiohttp.ClientSession(headers={"Authorization": f"Bearer {token}"}) as http:
-            body = {"content": QUESTION, "correlation_id": "voice:1", "source": "realtime", "addressing": "addressed"}
-            async with http.post(f"http://127.0.0.1:{server.port}/v1/conversations/{conversation_id}/brain-turns",
-                                 json=body) as response:
-                assert response.status == 202
-
-            async def collect() -> None:
-                while True:
-                    seen.append(await queue.get())
-
-            collector = asyncio.ensure_future(collect())
-            await until(lambda: not core.brain.active_turn_count)
-            await until(lambda: journal.of("progress.said") and journal.of("turn.speech_owned"), timeout=5)
-            await asyncio.sleep(0.2)
-            collector.cancel()
-    finally:
-        core.events.unsubscribe(queue)
-        await server.close()
-        await core.stop()
-        await backend.close()
-
-    context = [item for item in seen if item.message_type == BRAIN_CONTEXT_REQUESTED]
-    spoken = [item.payload for item in seen if item.message_type == "brain.speech.requested"]
-    assert [item.payload["text"] for item in context] == [NEUTRAL_ACK_TEXT]
-    assert spoken, "the progress is a typed notice Core accepted"
-    assert all(payload["kind"] == "progress" and is_progress_work_id(payload["work_id"]) for payload in spoken)
-    assert not [payload for payload in spoken if ANSWER in str(payload.get("text"))]
-    assert not [item for item in seen if ANSWER in str(item.payload) and item.message_type == "brain.speech.requested"]
 
 
 # ---------------------------------------------------------------------- l'ordonnanceur : pas de chevauchement
@@ -465,7 +334,7 @@ async def test_a_progress_never_starts_after_the_answer_was_asked_for(scheduler_
                                            created_offset_s=1))
         await wait_for(lambda: scheduler.pending_count == 1)
         await core.publish(speech_envelope("Votre prochain rendez-vous est demain.", kind=SpeechKind.RESULT,
-                                           work_id="direct_answer:corr-1", supersedes_key="brain-turn:corr-1",
+                                           work_id="brain-turn:corr-1", supersedes_key="brain-turn:corr-1",
                                            created_offset_s=2))
         await release_surface(scheduler, held)
         await wait_for(lambda: len(session.spoken) == 1)

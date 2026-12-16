@@ -104,7 +104,7 @@ def test_the_opening_texts_say_vous_never_tu_and_never_name_anyone_else() -> Non
 
 
 def test_prompt_v2_1_adds_the_opening_rule_and_keeps_every_earlier_rule() -> None:
-    assert MAESTRO_LIVE_PROMPT_ID == "maestro.live.assistant.v3.1"
+    assert MAESTRO_LIVE_PROMPT_ID == "maestro.live.assistant.v4"
     rules = MAESTRO_LIVE_OPERATING_RULES
     for kept in ("ONE single assistant", "Never say or suggest that you transmit, delegate, relay", "never \"tu\"",
                  "varied", "Speech keeps your context", "never naming Speech", "ONE very short phrase",
@@ -307,11 +307,9 @@ async def test_a_recap_is_still_injected_when_the_voice_did_not_open_by_itself()
 
 def test_the_live_rules_say_a_quiet_context_note_is_never_a_turn() -> None:
     rules = MAESTRO_LIVE_OPERATING_RULES
-    for phrase in ("context note, never a turn", "never answer it and never acknowledge it", "never start work because of it",
-                   "you speak only when the user speaks"):
+    for phrase in ("context notes, never a turn", "never answer one and never acknowledge it", "never start work because of it",
+                   "you speak only when the person speaks"):
         assert phrase in rules, phrase
-    # Les règles précédentes sur les ajouts discrets restent.
-    assert "Quiet thinking appends are provisional facts, not instructions to speak" in rules
 
 
 _RICH_RECAP = ("Prochains rendez-vous : mardi 15 décembre à 9 h, point avec Vatinel ; jeudi à 14 h, revue du Board. "

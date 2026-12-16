@@ -461,9 +461,12 @@ async def test_the_idle_delay_restarts_at_every_tick_while_the_user_speaks(monke
     assert stops == [VoiceStopReason.IDLE]
 
 
-@pytest.mark.parametrize("mouth", ["waiting", "speaking", "thinking"])
-async def test_the_user_voice_turns_the_orb_green_over_every_other_state(monkeypatch, mouth):
-    """LISTEN (vert) passe devant TALK et THINKING ; sa fin rend l'état d'avant."""
+@pytest.mark.parametrize("mouth, restored", [("waiting", "waiting"), ("speaking", "speaking"),
+                                              # S8 (16/12/2026) : le travail du cerveau en arrière-plan ne rend plus l'orbe violette ;
+                                              # la voix reste prête (bleu), donc la fin de la voix de la personne rend l'attente.
+                                              ("thinking", "waiting")])
+async def test_the_user_voice_turns_the_orb_green_over_every_other_state(monkeypatch, mouth, restored):
+    """LISTEN (vert) passe devant TALK ; sa fin rend l'état d'avant, un cerveau seul au travail n'étant plus du violet."""
 
     from jarvis.domain.live_idle import LiveIdleEvidence
 
@@ -475,7 +478,7 @@ async def test_the_user_voice_turns_the_orb_green_over_every_other_state(monkeyp
     await runtime.user_voice(True)
     assert shown[-1] == "listening"
     await runtime.user_voice(False)
-    assert shown[-1] == mouth
+    assert shown[-1] == restored
 
 
 async def test_an_open_session_where_nobody_speaks_is_wait_never_listen(monkeypatch):

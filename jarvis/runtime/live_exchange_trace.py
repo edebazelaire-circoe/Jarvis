@@ -68,6 +68,8 @@ class LiveExchangeTrace:
         self._speech_end_ns: int | None = None
         self._delegated_since_end = False
         self._commentary_since_end = False
+        #: Slice 12: the person's turn went to both brains as an utterance; the voice staying quiet is not a lost turn.
+        self._utterance_since_end = False
         self._provider_vad_seen = False
         # S9 (supervision, logging only): the person's spoken turn reassembled across transcript fragments.
         self._turn_deltas: list[str] = []
@@ -108,7 +110,8 @@ class LiveExchangeTrace:
     def _report_no_response(self, reason: str, now: int) -> None:
         """S9: the provider ended the person's turn and nothing (audio, delegation, relay) followed: say so."""
         ended = self._speech_end_ns
-        if ended is None or self._delegated_since_end or self._commentary_since_end:
+        if (ended is None or self._delegated_since_end or self._commentary_since_end
+                or self._utterance_since_end):
             return  # delegated / relayed: the PA owns the answer, the voice staying quiet is not a lost turn
         waited_ms = max(0, (now - ended) // 1_000_000)
         if reason == "person_resumed" and waited_ms < NO_RESPONSE_REPORT_MS:
@@ -143,7 +146,7 @@ class LiveExchangeTrace:
                 # Faute de VAD fournisseur, la fin de la parole est le dernier mot transcrit (un peu après la vraie fin :
                 # la mesure est un majorant honnête du délai que la personne perçoit, pas un minorant).
                 self._speech_end_ns = now
-                self._delegated_since_end = self._commentary_since_end = False
+                self._delegated_since_end = self._commentary_since_end = self._utterance_since_end = False
         current.last_user_ns = now
 
     def model_delta(self, text: str) -> None:
@@ -162,7 +165,7 @@ class LiveExchangeTrace:
         self._provider_vad_seen = True
         self._speech_end_ns = self._clock_ns()
         self._turn_stopped_ns = self._speech_end_ns
-        self._delegated_since_end = self._commentary_since_end = False
+        self._delegated_since_end = self._commentary_since_end = self._utterance_since_end = False
 
     def speech_started(self) -> None:
         """The person spoke again before any audio: the previous end of turn is void."""
@@ -208,6 +211,10 @@ class LiveExchangeTrace:
         current = self._current or self._open(self._clock_ns())
         if delegation_id not in current.delegations:
             current.delegations.append(delegation_id)
+
+    def utterance_sent(self) -> None:
+        """Slice 12: the person's turn reached Core for both brains: the answer comes from them, not from the voice."""
+        self._utterance_since_end = True
 
     def commentary(self, *, progress: bool = False) -> None:
         """A commentary append is about to be spoken: the model's own answer, if any, is over. `progress`: it is a real

@@ -11,14 +11,9 @@ simulated. Every step is traced in `voice.live.delegation` with its timing (`doc
 The delegation never awaits a tool result -- it is fire-and-forget, and the provider keeps it open until a commentary
 append carries its `delegation_id`.
 
-Direct answer (`maestro-fluid-conversation`, Slice 03, F2 -- supersedes L4 of `maestro-speech-owns-voice`): the PA's
-answer to a direct request is said AT ONCE by the voice. The backend emits the `SPEECH` of the turn with work id
-`direct_answer:<correlation>` (`LIVE_DIRECT_FRAME`), scoped to this delegation as its result (`note_result` / `pa_result`
-fire); Speech only receives the report afterwards, as context (`answer_spoken`), and never republishes it. An answer that
-arrives while the session is closed is replayed once at the next opening (`DirectAnswerKeeper`, Core
-`arm_direct_answer_replay`). Only a stamped `speech_owned` outcome (failure, empty answer, older server) keeps the previous
-Speech-owned path: no `SPEECH` for the turn, a content-free acknowledgement (`session.thinking`), real progress
-points (`speech_progress:*`, one at most every ~10 s, none after the answer), then Speech's briefing (`speech_publication:*`, session context).
+Not used in Maestro (Symphonia assistant mode, `maestro-fluid-conversation` Slice 12, G1): the voice there never delegates;
+`LiveFrontendSession` declares no delegation and sends each finished speaking turn through `LiveUtteranceSender` instead.
+This controller remains the path of the local modes (JARVIS' own brain).
 """
 from __future__ import annotations
 

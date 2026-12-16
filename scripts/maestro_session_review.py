@@ -78,6 +78,12 @@ PROGRESS_REQUIRED_AFTER_S = 10.0
 MIN_EXCHANGES = 10
 
 FRAGMENT_CAP = 12  # evidence lines printed per detector
+#: S12 (the voice only converses): a person turn must reach the brains within this time of its end (quiet 1.2 s + send), D17.
+UTTERANCE_SENT_WITHIN_S = 8.0
+#: S12: a cut-to-accepted time above this is a slow hand-over to Core (D17).
+UTTERANCE_SLOW_MS = 3000
+#: S12: a Speech SPEAK / verbatim publication queued for the voice must be said within this time, else D18.
+SPEAK_SAID_WITHIN_S = 120.0
 
 
 # --------------------------------------------------------------------------- small helpers
@@ -532,10 +538,13 @@ def detect(events: list[dict[str, Any]], report: dict[str, Any], delegations: li
     found: list[dict[str, Any]] = []
     exchanges = sorted(_kind(events, "voice.live.exchange"), key=_t)
     session_stops = sorted(_t(e) for e in _kind(events, "live.lifecycle.stopped"))
+    converse = is_converse_only(events)
 
     # D1 - answer produced but never said (and why) / said then cut -------------------------------------------------
+    # S12: the voice no longer delegates; D1 / D2 / D13 / D14 / D16 describe the delegation world and are retired for such a session
+    # (their evidence is the delegation trace, which no longer exists): D17 / D18 replace them.
     d1, d1b = [], []
-    for d in delegations:
+    for d in ([] if converse else delegations):
         produced = d["completed"] or d["direct"]
         if produced is None:
             reason = "session closed before the PA answered" if d["closed"] else "PA turn never completed in the window"
@@ -559,14 +568,15 @@ def detect(events: list[dict[str, Any]], report: dict[str, Any], delegations: li
             why = "queued but never started"
         d1.append(_item(_t(produced), f"{d['delegation_id']}: PA answer ({d['answer_chars']} chars) produced, never said - {why}",
                         answer=_cut(d["answer_text"], 200) if d["answer_text"] else None, correlation=d["correlation_id"]))
-    found.append(_anomaly("D1", "PA answer produced but never said", "high", d1 + d1b,
-                          "The answer reached Jarvis (`turn_completed` / `turn.direct_answer`) but no `voice.speech.started kind=result` completed for it. "
-                          "Reason from `voice.speech.abandoned|expired|superseded`, the session stop, or the absence of any `voice.speech.queued`."))
+    if not converse:
+        found.append(_anomaly("D1", "PA answer produced but never said", "high", d1 + d1b,
+                              "The answer reached Jarvis (`turn_completed` / `turn.direct_answer`) but no `voice.speech.started kind=result` completed for it. "
+                              "Reason from `voice.speech.abandoned|expired|superseded`, the session stop, or the absence of any `voice.speech.queued`."))
 
     # D2 - substantial person speech with no delegation and no substantive voice answer -----------------------------
     offered_times = sorted(_t(d["offered"] or d["submitted"]) for d in delegations)
     d2 = []
-    for u in utterances:
+    for u in ([] if converse else utterances):
         if u["chars"] < SUBSTANTIAL_PERSON_CHARS:
             continue
         window_end = u["end"] + timedelta(seconds=ANSWER_WINDOW_S)
@@ -579,9 +589,10 @@ def detect(events: list[dict[str, Any]], report: dict[str, Any], delegations: li
         if not delegated and not answered:
             d2.append(_item(u["start"], f"{u['chars']} chars said, nothing delegated and no substantive answer within {int(ANSWER_WINDOW_S)} s",
                             said=_cut(u["text"], 220)))
-    found.append(_anomaly("D2", "Substantial person speech with no delegation and no substantive voice answer", "high", d2,
-                          f"Person utterance >= {SUBSTANTIAL_PERSON_CHARS} chars (reassembled across fragments) followed, within {int(ANSWER_WINDOW_S)} s, by neither a "
-                          f"`voice.live.delegation offered` nor a voice answer >= {SUBSTANTIVE_VOICE_CHARS} chars nor a result speech."))
+    if not converse:
+        found.append(_anomaly("D2", "Substantial person speech with no delegation and no substantive voice answer", "high", d2,
+                              f"Person utterance >= {SUBSTANTIAL_PERSON_CHARS} chars (reassembled across fragments) followed, within {int(ANSWER_WINDOW_S)} s, by neither a "
+                              f"`voice.live.delegation offered` nor a voice answer >= {SUBSTANTIVE_VOICE_CHARS} chars nor a result speech."))
 
     # D3 - choppy turn-taking ------------------------------------------------------------------------------------------
     d3: list[dict[str, Any]] = []
@@ -767,22 +778,25 @@ def detect(events: list[dict[str, Any]], report: dict[str, Any], delegations: li
         if chars is not None and before and before[-1]["chars"] > chars * 1.15 + 20:
             d13.append(_item(started, f"{d['delegation_id']}: request carried {chars} chars but the person had said {before[-1]['chars']} chars just before",
                              said_tail=_cut(before[-1]["text"][chars:], 160)))
-    found.append(_anomaly("D13", "Request shorter than what the person said", "high", d13,
-                          "Reassembled person utterance (ending <= 30 s before the delegation) is > 15% longer than `request_chars` sent to the PA."))
+    if not converse:
+        found.append(_anomaly("D13", "Request shorter than what the person said", "high", d13,
+                              "Reassembled person utterance (ending <= 30 s before the delegation) is > 15% longer than `request_chars` sent to the PA."))
 
     # D14 - delegated acknowledgements / promises without delegation --------------------------------------------------------------------------------------------------------------
     d14 = [_item(_parse(row["offered_at"]), f"delegated an acknowledgement: '{_cut(row['user_text'] or row['heard_before_delegation'], 80)}'")
            for row in report["requests"] if row["acknowledgement_delegated"]]
-    found.append(_anomaly("D14", "Delegated acknowledgements", "medium", d14,
-                          "Request text that is only 'ouais' / 'allô' / 'ok' (F3)."))
+    if not converse:
+        found.append(_anomaly("D14", "Delegated acknowledgements", "medium", d14,
+                              "Request text that is only 'ouais' / 'allô' / 'ok' (F3)."))
 
     # D16 - safety nets fired (the voice had to be forced to delegate) -------------------------------------------------------------------------
     d16 = [_item(_t(e), f"long turn ({e['data'].get('chars')} chars) forwarded to the PA by Voice, GPT-Live never delegated it", request=_cut(e["data"].get("request"), 160))
            for e in _kind(events, "voice.live.long_turn_forwarded")]
     d16 += [_item(_t(e), f"voice promised work, delegated by Voice (promise guard)", promised=_cut(e["data"].get("promised"), 100)) for e in _kind(events, "voice.live.promise_guard")]
-    found.append(_anomaly("D16", "Safety nets fired: Voice forced a delegation GPT-Live did not make", "medium", d16,
-                          "`voice.live.long_turn_forwarded` / `voice.live.delegation status=forced_by_long_turn|forced_by_promise`: the request reached the PA only thanks to the guard. "
-                          "Each one is a prompt/behaviour miss of the voice, even if the person was served."))
+    if not converse:
+        found.append(_anomaly("D16", "Safety nets fired: Voice forced a delegation GPT-Live did not make", "medium", d16,
+                              "`voice.live.long_turn_forwarded` / `voice.live.delegation status=forced_by_long_turn|forced_by_promise`: the request reached the PA only thanks to the guard. "
+                              "Each one is a prompt/behaviour miss of the voice, even if the person was served."))
 
     # D15 - Speech-brain runs (publications) ------------------------------------------------------------------------------------------------------------------------------------
     d15 = []
@@ -792,6 +806,72 @@ def detect(events: list[dict[str, Any]], report: dict[str, Any], delegations: li
         if run.get("total_s") is not None and run["total_s"] >= 20:
             d15.append(_item(_parse(run.get("start")), f"{run['run']}: Speech run took {run['total_s']:.1f} s"))
     found.append(_anomaly("D15", "Speech-brain runs failed or slow", "low", d15, "`event-<agent>-<stamp>` Symphonia runs of the window with a non-completed status, a rejected output, or >= 20 s."))
+
+    if converse:
+        found.extend(detect_converse(events, utterances))
+    return found
+
+
+def is_converse_only(events: list[dict[str, Any]]) -> bool:
+    """S12: the Live session declared no delegation (`voice.live.session_config delegation=none`) or traced an utterance."""
+
+    return (any(e["data"].get("delegation") == "none" for e in _kind(events, "voice.live.session_config"))
+            or bool(_kind(events, "voice.live.utterance_sent") or _kind(events, "voice.live.utterance_failed")
+                    or _kind(events, "core.brain.symphonia.utterance.dropped")))
+
+
+def detect_converse(events: list[dict[str, Any]], utterances: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """D17 / D18 (S12): a person turn never handed to the brains, a Speech SPEAK never said."""
+
+    sent = sorted(_kind(events, "voice.live.utterance_sent"), key=_t)
+    failed = sorted(_kind(events, "voice.live.utterance_failed"), key=_t)
+    d17: list[dict[str, Any]] = []
+    for e in failed:
+        d = e["data"]
+        d17.append(_item(_t(e), f"{d.get('utterance_id')}: {d.get('chars')} chars NOT handed to Core after {d.get('attempts')} attempt(s) "
+                                f"({d.get('exception_type')}, HTTP {d.get('http_status')}, {d.get('code')})", end_reason=d.get("end_reason")))
+    for e in sorted(_kind(events, "core.brain.symphonia.utterance.dropped") + _kind(events, "core.brain.symphonia.utterance.refused"), key=_t):
+        d = e["data"]
+        d17.append(_item(_t(e), f"{d.get('utterance_id')}: LOST by Core's outbox ({e['kind'].rsplit('.', 1)[-1]}: {d.get('reason') or d.get('code')}, "
+                                f"{d.get('chars')} chars, HTTP {d.get('status')})"))
+    for e in sent:
+        d = e["data"]
+        if (d.get("cut_to_accepted_ms") or 0) >= UTTERANCE_SLOW_MS or (d.get("attempts") or 1) > 1:
+            d17.append(_item(_t(e), f"{d.get('utterance_id')}: handed over slowly ({d.get('cut_to_accepted_ms')} ms from the cut, {d.get('attempts')} attempt(s))",
+                             end_reason=d.get("end_reason")))
+    if sent or failed:
+        # Person turns with no utterance trace: only judged when the session sent utterances at all (older traces have none).
+        marks = [_t(e) for e in sent + failed]
+        for u in utterances:
+            if u["chars"] < 3:
+                continue
+            window_end = u["end"] + timedelta(seconds=UTTERANCE_SENT_WITHIN_S)
+            if not any(u["start"] - timedelta(seconds=1) <= m <= window_end for m in marks):
+                d17.append(_item(u["start"], f"{u['chars']} chars said, no `voice.live.utterance_sent` within {int(UTTERANCE_SENT_WITHIN_S)} s", said=_cut(u["text"], 200)))
+    found = [_anomaly("D17", "Person turn never handed to the brains (or slowly)", "high", d17,
+                      "`voice.live.utterance_failed`; `utterance_sent` with `cut_to_accepted_ms` >= 3 s or more than one attempt; a person turn with no "
+                      f"`utterance_sent` within {int(UTTERANCE_SENT_WITHIN_S)} s of its end. Symphonia's own `core.brain.symphonia.utterance.*` events (queued / retry / refused / dropped) say where it was lost.")]
+    said_ids: dict[str, datetime] = {}
+    for e in events:
+        if e["kind"] in {"voice.speech.started", "voice.speech.completed"}:
+            work = str(e["data"].get("work_id") or "")
+            if work.startswith("speech_publication:"):
+                said_ids.setdefault(work.rsplit(":", 1)[-1], _t(e))
+    end = max((_t(e) for e in events), default=None)
+    d18: list[dict[str, Any]] = []
+    for e in sorted(_kind(events, "core.brain.symphonia.speech.received"), key=_t):
+        d = e["data"]
+        if d.get("delivery") not in {"speak", "verbatim"} or d.get("outcome") not in {"queued", "revised"}:
+            continue
+        said = said_ids.get(str(d.get("announcement_id")))
+        withdrawn = any(str(d.get("announcement_id")) in (x["data"].get("supersedes") or []) for x in _kind(events, "core.brain.symphonia.speech.received"))
+        if said is None and not withdrawn and end is not None and (end - _t(e)).total_seconds() >= SPEAK_SAID_WITHIN_S:
+            d18.append(_item(_t(e), f"Speech {d.get('delivery')} publication {d.get('announcement_id')} queued for the voice, never said within {int(SPEAK_SAID_WITHIN_S)} s"))
+        elif said is not None and (said - _t(e)).total_seconds() >= SPEAK_SAID_WITHIN_S:
+            d18.append(_item(_t(e), f"Speech {d.get('delivery')} publication {d.get('announcement_id')} said {int((said - _t(e)).total_seconds())} s after it was queued"))
+    found.append(_anomaly("D18", "Speech SPEAK never said (or said very late)", "high", d18,
+                          "`core.brain.symphonia.speech.received` (speak / verbatim, queued) with no `voice.speech.started` of the same `speech_publication:<delivery>:<announcement_id>`. "
+                          "Since S12 nothing holds a publication for a PA turn: it is said as soon as the voice and the person are quiet."))
     return found
 
 
@@ -861,6 +941,9 @@ def _group_speech_brain(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+LANES = ["SESSION", "STATE", "PERSON", "UTTERANCE", "BARGE-IN", "VOICE", "DELEGATE", "PROGRESS", "PA ANSWER"]
+
+
 def transcript_rows(events: list[dict[str, Any]], delegations: list[dict[str, Any]], utterances: list[dict[str, Any]], source: str,
                     timings: dict[int, dict[str, Any]]) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
@@ -910,6 +993,11 @@ def transcript_rows(events: list[dict[str, Any]], delegations: list[dict[str, An
             add(_t(event), "TRUNCATION", f"append on {data.get('channel')} cut: {data.get('dropped_bytes')} bytes dropped ({data.get('chunks')}/{data.get('segments')} segments)")
         elif kind == "voice.live.turn_no_response":
             add(_t(event), "NO-RESPONSE", f"voice gave nothing after the person's turn ({data.get('reason')}, {data.get('waited_ms')} ms)")
+        elif kind == "voice.live.utterance_sent":
+            add(_t(event), "UTTERANCE", f"person turn handed to Core for both brains ({data.get('chars')} chars, {data.get('end_reason')}, quiet {data.get('quiet_ms')} ms, "
+                                        f"send {data.get('send_ms')} ms, {data.get('attempts')} attempt(s)): {_cut(data.get('text'), 200)}", utterance=data.get("utterance_id"))
+        elif kind == "voice.live.utterance_failed":
+            add(_t(event), "UTTERANCE", f"person turn NOT handed to Core ({data.get('chars')} chars, {data.get('exception_type')}, HTTP {data.get('http_status')})", utterance=data.get("utterance_id"))
         elif kind == "voice.live.promise_guard":
             add(_t(event), "GUARD", f"voice promised work without delegating; delegated by Voice: {_cut(data.get('promised'), 100)}")
         elif kind in {"live.lifecycle.bound", "live.lifecycle.stopped"}:
@@ -919,7 +1007,7 @@ def transcript_rows(events: list[dict[str, Any]], delegations: list[dict[str, An
         elif kind == "voice.live.session_config":
             add(_t(event), "SESSION", f"GPT-Live session config: model {data.get('model')}, voice {data.get('voice')}, turn detection {data.get('turn_detection')}, instructions {data.get('instructions_chars')} chars")
     rows = _group_speech_brain(rows)
-    rows.sort(key=lambda r: (r["t"], ["SESSION", "STATE", "PERSON", "BARGE-IN", "VOICE", "DELEGATE", "PROGRESS", "PA ANSWER"].index(r["lane"]) if r["lane"] in ["SESSION", "STATE", "PERSON", "BARGE-IN", "VOICE", "DELEGATE", "PROGRESS", "PA ANSWER"] else 9))
+    rows.sort(key=lambda r: (r["t"], LANES.index(r["lane"]) if r["lane"] in LANES else 9))
     return rows
 
 

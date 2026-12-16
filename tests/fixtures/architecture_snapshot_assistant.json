@@ -471,33 +471,6 @@
       "binding": "fixed:assistant_containment.duplex"
     },
     {
-      "id": "core.speech->voice.speech_in",
-      "source": {
-        "node": "core",
-        "port": "speech"
-      },
-      "target": {
-        "node": "voice",
-        "port": "speech_in"
-      },
-      "channel": "speech",
-      "purpose": "Repli : Speech ne tourne pas, les annonces du PA sont dites telles quelles par la voix",
-      "enabled": true,
-      "mutability": "governed",
-      "locked_reason": "",
-      "impact_when_disabled": "Speech tourne : c'est lui qui parle (arête Speech vers Voice).",
-      "applies": null,
-      "pending": null,
-      "governed_by": {
-        "kind": "brain_config",
-        "node": "luna",
-        "field": "role_enabled"
-      },
-      "binding": "fixed:brain.speech.requested",
-      "label": "réponse directe",
-      "fallback": false
-    },
-    {
       "id": "core.events->tool_brain.wake",
       "source": {
         "node": "core",
