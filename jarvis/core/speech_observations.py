@@ -29,7 +29,7 @@ import secrets
 from jarvis.core.voice_ledger import VoiceLedgerService
 from jarvis.domain.brain_context import estimate_heard_text
 from jarvis.domain.maestro_brains import MAX_OBSERVATION_TEXT_CHARS, VoiceObservation
-from jarvis.domain.speech_bridge import parse_publication_work_id
+from jarvis.domain.speech_bridge import parse_progress_publication_work_id, parse_publication_work_id
 from jarvis.domain.symphonia_assistant import format_instant
 from jarvis.domain.voice_events import VoicePlaybackStatus
 from jarvis.domain.voice_frontend import FrontendState
@@ -129,7 +129,8 @@ class SpeechObservationFeed:
         if not text.strip() and not played:
             return None  # ni dit ni joué : rien à rapporter (une parole jamais commencée n'est pas un énoncé)
         publication = parse_publication_work_id(speech.correlation.backend_work_id)
-        announcement_id = publication[1] if publication else None
+        announcement_id = (publication[1] if publication
+                           else parse_progress_publication_work_id(speech.correlation.backend_work_id))
         candidate_id = self._candidate_of(announcement_id) if announcement_id else None
         if candidate_id and basis == "confirmed" and not cut and speech.state != VoiceSpeechState.UNSPOKEN:
             self._on_confirmed_spoken(candidate_id)

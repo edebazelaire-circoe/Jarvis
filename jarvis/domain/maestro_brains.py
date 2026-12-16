@@ -46,7 +46,7 @@ DEGRADED_REASONS = HOLDER_REASONS | READINESS_REASONS
 #: Clés des réglages propres à un rôle (contrat § 3.3) : Speech (Slice 02), UI (Slice 05). Symphonia les valide ;
 #: Maestro les lit telles quelles (aucun second schéma ici), ce tableau ne fait que les nommer.
 ROLE_SETTING_KEYS = {"speech": frozenset({"rebrief_max_items", "hot_path_max_tool_calls", "task_query_max_per_wake",
-                                          "briefing_deadline_ms"}),
+                                          "briefing_deadline_ms", "run_model", "run_reasoning"}),
                      "ui": frozenset({"max_mutations_per_run", "preferred_forms"})}
 SOURCES = frozenset({"assignment", "default", "none", "client"})
 SUBSCRIPTION_STATUSES = frozenset({"active", "suspended", "pending"})
@@ -64,8 +64,11 @@ PATH_MARKS = ("T0", "T1", "T2", "T3", "T4", "T5", "T6", "T7")
 MARK_OWNERS = {"T0": "voice", "T1": "voice", "T_ack": "voice", "T2": "core", "T3": "task", "T3p": "task",
                "T4": "event_module", "T5": "speech", "T6": "core", "T7": "voice"}
 ACTIVITY_MARKS = {"task": frozenset({"T3", "T3p"}), "speech": frozenset({"T3", "T4", "T5"}), "ui": frozenset()}
+#: `run_model` / `run_reasoning` (maestro-fluid-conversation Slice 11, G5) : le modèle et la réflexion des tours de Speech, des
+#: textes choisis chez Symphonia (jamais bornés ici, seulement non vides) ; les autres réglages sont des entiers bornés.
+SPEECH_TEXT_SETTINGS = {"run_model": "sonnet-5.5-claude", "run_reasoning": "rapid"}
 SPEECH_SETTING_DEFAULTS = {"rebrief_max_items": 12, "hot_path_max_tool_calls": 3, "task_query_max_per_wake": 2,
-                           "briefing_deadline_ms": 12_000}
+                           "briefing_deadline_ms": 12_000, **SPEECH_TEXT_SETTINGS}
 SPEECH_SETTING_RANGES = {"rebrief_max_items": (0, 12), "hot_path_max_tool_calls": (1, 6),
                          "task_query_max_per_wake": (0, 4), "briefing_deadline_ms": (2_000, 30_000)}
 SPEECH_DEADLINE = "speech_deadline"
@@ -649,8 +652,9 @@ def emits_task_report(trigger: str) -> bool:
     return True
 
 
-def parse_speech_settings(settings: object) -> dict[str, int]:
-    """Réglages de Speech (contrat § 3.3) : clés fermées, entiers bornés ; les défauts complètent."""
+def parse_speech_settings(settings: object) -> dict[str, int | str]:
+    """Réglages de Speech (contrat § 3.3) : clés fermées, entiers bornés (et `run_model` / `run_reasoning`, textes non vides) ;
+    les défauts complètent."""
     data = {} if settings is None else settings
     if not isinstance(data, Mapping):
         raise WireError("settings must be an object")
@@ -659,6 +663,11 @@ def parse_speech_settings(settings: object) -> dict[str, int]:
         raise WireError(f"undeclared Speech settings {sorted(map(str, unknown))}")
     out = dict(SPEECH_SETTING_DEFAULTS)
     for key, value in data.items():
+        if key in SPEECH_TEXT_SETTINGS:
+            if not isinstance(value, str) or not value.strip() or len(value) > 80:
+                raise WireError(f"{key} must be a non-empty text of at most 80 characters")
+            out[key] = value
+            continue
         low, high = SPEECH_SETTING_RANGES[key]
         if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
             raise WireError(f"{key} must be an integer {low}..{high}")
@@ -773,7 +782,7 @@ def observations_request(observations: tuple[VoiceObservation, ...]) -> dict[str
 __all__ = [
     "ACTIVITY_MARKS", "BRAINS_PATH", "BRAIN_ROLES", "DEGRADED_REASONS", "FALLBACK_ID_PREFIX", "FALLBACK_MARKERS",
     "GRAPH_EDGE_KINDS", "LATENCY_MARKS", "MAESTRO_GRAPH_IDS", "MARK_OWNERS", "READINESS_REASONS", "ROLE_SETTING_KEYS",
-    "SPEECH_ANNOUNCEMENT_KIND", "SPEECH_DEADLINE", "SPEECH_SETTING_DEFAULTS", "BrainActivity", "BrainBinding",
+    "SPEECH_ANNOUNCEMENT_KIND", "SPEECH_DEADLINE", "SPEECH_SETTING_DEFAULTS", "SPEECH_TEXT_SETTINGS", "BrainActivity", "BrainBinding",
     "BrainSubscription", "BrainsSnapshot", "EligibleAgent", "SourceRef", "SpeechAnnouncement", "SpeechPublication",
     "SpeechQuery", "SpeechQueryAnswer", "TaskAnswered", "TaskReport", "VoiceObservation", "emits_task_report",
     "is_speech_announcement", "observations_request", "parse_speech_settings", "validate_graph_state",
