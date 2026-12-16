@@ -12,14 +12,14 @@ from jarvis.adapters.openai_live_frontend import OpenAILiveFrontend, aiohttp_liv
 from jarvis.domain.live_prompt import ASSISTANT_PROMPT_COMPATIBILITY
 from jarvis.domain.prompt_registry import PromptTarget
 from jarvis.domain.speech_bridge import (
-    REFLEX_STILL_QUIET_S, is_reflex_work_id, live_commentary, parse_event_interrupt_work_id,
-    parse_publication_work_id, parse_question_opened_work_id, reflex_index,
+    is_progress_work_id, live_commentary, parse_event_interrupt_work_id,
+    parse_publication_work_id, parse_question_opened_work_id,
 )
 from jarvis.domain.v2 import PlaybackCursor, ProtocolEnvelope, SpeechRequest
 from jarvis.domain.voice_architecture import DuplexVoiceConfig, VoiceModelRef
 from jarvis.domain.voice_events import (
     AssistantAudioChunk, AssistantGenerationFinished, AssistantPlaybackEvidence, AssistantTranscriptDelta,
-    UserTranscriptDelta, VoiceDelegationRequested,
+    UserSpeechActivity, UserTranscriptDelta, VoiceDelegationRequested, VoiceSpeechPhase,
     VoiceFrontendFailed, VoicePlaybackStatus, VoiceUsageSource, VoiceUsageUpdated,
 )
 from jarvis.domain.voice_frontend import (
@@ -29,6 +29,7 @@ from jarvis.domain.voice_frontend import (
 )
 from jarvis.domain.speech_bridge import CONTEXT_BRIEFING_KEY
 from jarvis.runtime.conversation_context import selected_voice_context
+from jarvis.domain.backchannel import is_open_offer
 from jarvis.runtime.live_delegation import LiveDelegationController, delegation_correlation_id
 from jarvis.runtime.live_exchange_trace import LiveExchangeTrace
 from jarvis.runtime.live_primary_owner import DurableLiveSessionOwner
@@ -143,12 +144,14 @@ class LiveFrontendSession:
         #: dernière délégation : sans elle, une délégation vide n'a rien perdu (réveil, bruit), jamais un « pas entendu ».
         self._user_spoke_since_delegation = False
         #: Voix de GPT-Live : a-t-il dit des mots depuis les derniers mots de la personne, et quand pour la dernière fois.
-        #: Sert à écarter un accusé réflexe sans contenu quand il a déjà parlé (`reflex_wanted`).
         self._model_spoke_since_user = False
         self._last_model_words_ns: int | None = None
         #: Filet « promesse sans délégation » (`live_promise_guard`) : mots du modèle depuis ceux de la personne, délégation
         #: (réelle ou forcée) déjà faite pour cette demande, tâche du filet en attente.
         self._model_text_since_user: deque[str] = deque(maxlen=64)
+        #: Dernière parole COMPLÈTE de la voix avant que la personne reprenne (survit à `_model_text_since_user`, vidée à la
+        #: parole suivante) : sert à savoir si une offre / une question attend un oui (`backchannel.is_open_offer`).
+        self._last_assistant_utterance = ""
         self._delegated_since_user = False
         self._promise_task: asyncio.Task | None = None
         self.promise_grace_s = PROMISE_GRACE_S
@@ -363,22 +366,6 @@ class LiveFrontendSession:
             self._model_text_since_user.append(delta)
             self._last_model_words_ns = self._monotonic_ns()
 
-    def reflex_wanted(self, work_id: object) -> tuple[bool, str]:
-        """Un accusé réflexe sans contenu a-t-il encore sa place ? (au plus UN accusé par demande, jamais sur des mots.)
-
-        Accusé 0 : non si GPT-Live a déjà dit des mots depuis ceux de la personne (« Je m'en occupe. » à la
-        délégation). « Toujours dessus » (1) : non si la voix a parlé depuis moins de `REFLEX_STILL_QUIET_S`."""
-
-        index = reflex_index(work_id)
-        if index is None:
-            return True, ""
-        if index == 0:
-            return (False, "voice_already_acknowledged") if self._model_spoke_since_user else (True, "")
-        last = self._last_model_words_ns
-        if last is not None and (self._monotonic_ns() - last) / 1e9 < REFLEX_STILL_QUIET_S:
-            return False, "voice_spoke_recently"
-        return True, ""
-
     def hold_pending_request(self) -> None:
         """Keep the accumulated request while a delegation is being dispatched.
 
@@ -409,7 +396,13 @@ class LiveFrontendSession:
         self._request_bytes = 0
         self._request_model_spoke, self._request_model_delta = False, ""
         self._user_spoke_since_delegation = False
+        self._last_assistant_utterance = ""  # l'offre a reçu sa réponse
         return text
+
+    def assistant_offer_open(self) -> bool:
+        """La dernière parole de la voix était-elle une question ou une offre qui attend la réponse de la personne ?"""
+
+        return is_open_offer(self._last_assistant_utterance)
 
     def user_spoke_since_delegation(self) -> bool:
         """La personne a-t-elle dit quelque chose (transcrit) depuis l'ouverture ou la dernière délégation ?"""
@@ -475,14 +468,14 @@ class LiveFrontendSession:
         # en contexte de session et ne compte pas comme résultat (`pa_result`). La prise d'acte d'un évènement de l'écran
         # (Slice 13) non plus, ni une question du grill à poser (Slice 15) : elles ne sont la réponse d'aucune délégation.
         publication = (parse_publication_work_id(request.work_id) is not None
-                       or is_reflex_work_id(request.work_id)
+                       or is_progress_work_id(request.work_id)
                        or parse_event_interrupt_work_id(request.work_id) is not None
                        or parse_question_opened_work_id(request.work_id) is not None)
         delegation = None if publication else self._delegation_of(request.correlation_id)
         if self._delegations is not None and not publication:
             self._delegations.note_result(request.correlation_id, kind=getattr(request.kind, "value", None),
                                           scoped=delegation is not None)
-        self.exchanges.commentary()
+        self.exchanges.commentary(progress=is_progress_work_id(request.work_id))
         # La réponse d'une délégation de CETTE séance part sur son `delegation_id` (contrat fournisseur : « include it
         # unchanged in updates about this task ») ; l'accueil, les annonces du PA et une réponse d'avant une
         # reconnexion partent en contexte de session (`null`), comme avant.
@@ -658,6 +651,9 @@ class LiveFrontendSession:
             if event.payload.delta.strip():
                 self._user_spoke_since_delegation = True
                 self._model_spoke_since_user = False
+                said = " ".join("".join(self._model_text_since_user).split())
+                if said:
+                    self._last_assistant_utterance = said
                 self._model_text_since_user.clear()
                 self._delegated_since_user = False
         elif isinstance(event.payload, AssistantTranscriptDelta) and not self._request_held and self._request_deltas:
@@ -746,7 +742,13 @@ class LiveFrontendSession:
 
         payload = event.payload
         try:
-            if isinstance(payload, UserTranscriptDelta):
+            if isinstance(payload, UserSpeechActivity):
+                # S4 : la fin de parole du fournisseur (VAD), repère du « premier mot < 1,5 s » (`voice.live.turn_first_audio`).
+                if payload.phase is VoiceSpeechPhase.STOPPED:
+                    self.exchanges.speech_stopped()
+                else:
+                    self.exchanges.speech_started()
+            elif isinstance(payload, UserTranscriptDelta):
                 self.exchanges.user_delta(payload.delta)
             elif isinstance(payload, AssistantTranscriptDelta):
                 self.exchanges.model_delta(payload.delta)

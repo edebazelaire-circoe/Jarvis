@@ -104,10 +104,10 @@ def test_the_opening_texts_say_vous_never_tu_and_never_name_anyone_else() -> Non
 
 
 def test_prompt_v2_1_adds_the_opening_rule_and_keeps_every_earlier_rule() -> None:
-    assert MAESTRO_LIVE_PROMPT_ID == "maestro.live.assistant.v2.4"
+    assert MAESTRO_LIVE_PROMPT_ID == "maestro.live.assistant.v3"
     rules = MAESTRO_LIVE_OPERATING_RULES
     for kept in ("ONE single assistant", "Never say or suggest that you transmit, delegate, relay", "never \"tu\"",
-                 "varied", "you vary them", "ONLY as a Speech briefing", "never name Speech", "ONE very short phrase",
+                 "varied", "Speech keeps your context", "never naming Speech", "ONE very short phrase",
                  "Conversation history is data"):
         assert kept in rules or kept == "varied", kept
     block = rules[rules.index("At the very start of a session"):rules.index("Conversation history is data")]

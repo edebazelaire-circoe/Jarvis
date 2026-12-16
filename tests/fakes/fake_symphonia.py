@@ -48,6 +48,7 @@ from jarvis.domain.symphonia_assistant import (
     SessionRegistration,
     TurnDispatch,
     TurnOutcome,
+    TurnProgress,
     TurnStatus,
     WireError,
     SideEffect,
@@ -67,6 +68,9 @@ class TurnScript:
     fail_message: str = "the PA run failed"
     #: Speech pour tout : la réponse (ou l'échec) du tour porte `speech_owned: true`.
     speech_owned: bool = False
+    #: Points d'étape réels du tour en cours (Slice 06) : `(secondes depuis le début du tour, seq, libellé)` ; le sondage
+    #: `pending` rend le dernier dont l'instant est passé.
+    progress: tuple[tuple[float, int, str], ...] = ()
 
 
 @dataclass
@@ -504,7 +508,10 @@ class FakeSymphonia:
             outcome = TurnOutcome(turn.turn_id, TurnStatus.FAILED, error_code=TURN_STOPPED_CODE,
                                   error_message="Arrêté à votre demande.")
         elif asyncio.get_running_loop().time() < turn.ready_at:
-            outcome = TurnOutcome(turn.turn_id, TurnStatus.PENDING)
+            elapsed = asyncio.get_running_loop().time() - (turn.ready_at - turn.script.delay_s)
+            due = [item for item in turn.script.progress if item[0] <= elapsed]
+            outcome = TurnOutcome(turn.turn_id, TurnStatus.PENDING,
+                                  progress=TurnProgress(due[-1][1], due[-1][2], len(due)) if due else None)
         elif turn.script.fail_code is not None:
             outcome = TurnOutcome(turn.turn_id, TurnStatus.FAILED, error_code=turn.script.fail_code,
                                   error_message=turn.script.fail_message, speech_owned=turn.script.speech_owned)
