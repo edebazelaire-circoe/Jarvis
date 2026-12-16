@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+import sys
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -51,6 +52,19 @@ IDLE_AWAIT_REPLY_S = 12.0
 #: le websocket est coupé de notre côté, et l'index « une seule session Live non résolue » de Core empêche toute
 #: ouverture tant que l'ancienne n'est pas soldée. Sans cela une fermeture ratée bloquait la voix pour de bon.
 UNCONFIRMED_CLOSE_ACK_AFTER_S = 8.0
+
+def _visual_source() -> str:
+    """S9 (supervision, logging only): the two callers above `_visual`, e.g. `_on_brain_work>_dispatch`."""
+
+    try:
+        frame, names = sys._getframe(2), []
+        while frame is not None and len(names) < 2:
+            names.append(frame.f_code.co_name)
+            frame = frame.f_back
+        return ">".join(names)
+    except Exception:  # noqa: BLE001 - evidence only
+        return ""
+
 
 def activation_source_for_label(label: object, *, manual_key: str = "f9") -> ExplicitAddressSource | None:
     """UN seul endroit où l'étiquette d'un détecteur devient une source d'activation.
@@ -422,7 +436,10 @@ class PersistentVoiceRuntime:
                 return self._signal_visual(displayed)
             self._trace("voice.visual", "Orb state changed", data={
                 "requested": state, "displayed": displayed,
-                "brain_working": bool(self._brain_working), "brain_busy": bool(self._brain_busy)})
+                "brain_working": bool(self._brain_working), "brain_busy": bool(self._brain_busy),
+                # S9 (supervision): the other inputs of `_displayed`, and who asked for this state.
+                "user_voice": bool(self._user_voice), "previous": previous,
+                "source": _visual_source()})
         self._signal_visual(displayed)
 
     def _signal_visual(self, displayed: str) -> None:

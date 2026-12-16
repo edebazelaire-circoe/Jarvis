@@ -308,7 +308,7 @@ class LiveDelegationController:
                 return
             timing = self._timings.get(correlation_id)
             self._trace("brain_turn_submitted", offset_ms=trigger.offset_ms, delegation_id=trigger.delegation_id,
-                        correlation_id=correlation_id, request_chars=len(text),
+                        correlation_id=correlation_id, request_chars=len(text), request_text=text[:2000],
                         submit_ms=self._elapsed_ms(timing.offered_ns) if timing is not None else None)
         except asyncio.CancelledError:
             raise

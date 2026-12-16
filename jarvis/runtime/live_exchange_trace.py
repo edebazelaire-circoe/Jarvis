@@ -29,6 +29,13 @@ import time
 #: Transcript characters kept per side in one record (the voice ledger keeps the full canonical text).
 MAX_TRACE_CHARS = 2000
 
+#: S9 (supervision): the person's words of one spoken turn (`voice.live.user_turn`), kept whole up to this bound.
+MAX_USER_TURN_CHARS = 4000
+
+#: S9: a provider end of turn with no output at all for this long, then the person speaking again, is traced
+#: (`voice.live.turn_no_response`): the voice let a whole turn go by in silence.
+NO_RESPONSE_REPORT_MS = 2000
+
 
 @dataclass(slots=True)
 class _Exchange:
@@ -62,9 +69,66 @@ class LiveExchangeTrace:
         self._delegated_since_end = False
         self._commentary_since_end = False
         self._provider_vad_seen = False
+        # S9 (supervision, logging only): the person's spoken turn reassembled across transcript fragments.
+        self._turn_deltas: list[str] = []
+        self._turn_started_ns: int | None = None
+        self._turn_stopped_ns: int | None = None
+        self._turn_model_audio_age_ms: int | None = None
+        self._turn_index = 0
+        self._last_flush_ns: int | None = None
+        self._last_model_audio_ns: int | None = None
+
+    def _flush_user_turn(self, reason: str) -> None:
+        """S9: journal what the person said in this spoken turn, whole (`voice.live.user_turn`). Evidence only."""
+        deltas, self._turn_deltas = self._turn_deltas, []
+        started, stopped = self._turn_started_ns, self._turn_stopped_ns
+        age, self._turn_model_audio_age_ms = self._turn_model_audio_age_ms, None
+        self._turn_started_ns = self._turn_stopped_ns = None
+        speech_ms = None if started is None or stopped is None else max(0, (stopped - started) // 1_000_000)
+        if not deltas and not (speech_ms is not None and speech_ms >= 800):
+            return
+        journal = self._journal_of()
+        if journal is None:
+            return
+        now = self._clock_ns()
+        text = " ".join("".join(deltas).split())
+        self._turn_index += 1
+        try:
+            journal.emit("voice.live.user_turn", "The person's spoken turn", level="info", data={
+                **self._ids(), "turn_index": self._turn_index, "flush_reason": reason,
+                "text": text[:MAX_USER_TURN_CHARS], "chars": len(text), "fragments": len(deltas),
+                "speech_ms": speech_ms,
+                # How long before this turn started the voice last produced audio: None = never, small = barge-in.
+                "model_audio_age_ms_at_start": age,
+                "since_previous_turn_ms": None if self._last_flush_ns is None else max(0, (now - self._last_flush_ns) // 1_000_000)})
+        except Exception:  # noqa: BLE001 - argued: evidence only, never stops the voice
+            pass
+        self._last_flush_ns = now
+
+    def _report_no_response(self, reason: str, now: int) -> None:
+        """S9: the provider ended the person's turn and nothing (audio, delegation, relay) followed: say so."""
+        ended = self._speech_end_ns
+        if ended is None or self._delegated_since_end or self._commentary_since_end:
+            return  # delegated / relayed: the PA owns the answer, the voice staying quiet is not a lost turn
+        waited_ms = max(0, (now - ended) // 1_000_000)
+        if reason == "person_resumed" and waited_ms < NO_RESPONSE_REPORT_MS:
+            return
+        journal = self._journal_of()
+        if journal is None:
+            return
+        try:
+            journal.emit("voice.live.turn_no_response", "The person's turn got no output from the voice", level="warning",
+                         data={**self._ids(), "reason": reason, "waited_ms": waited_ms,
+                               "pending_user_chars": len("".join(self._turn_deltas).strip())})
+        except Exception:  # noqa: BLE001 - argued: evidence only, never stops the voice
+            pass
 
     def user_delta(self, text: str) -> None:
         now = self._clock_ns()
+        if text:
+            self._turn_deltas.append(text)
+            if self._turn_started_ns is None:
+                self._turn_started_ns = now
         current = self._current
         if current is not None and current.model:
             self.close("user_spoke_again")
@@ -97,12 +161,19 @@ class LiveExchangeTrace:
         """The provider's VAD says the person stopped speaking: start the end-of-turn -> first-audio clock."""
         self._provider_vad_seen = True
         self._speech_end_ns = self._clock_ns()
+        self._turn_stopped_ns = self._speech_end_ns
         self._delegated_since_end = self._commentary_since_end = False
 
     def speech_started(self) -> None:
         """The person spoke again before any audio: the previous end of turn is void."""
+        now = self._clock_ns()
+        self._report_no_response("person_resumed", now)
+        self._flush_user_turn("person_resumed")
         self._provider_vad_seen = True
         self._speech_end_ns = None
+        self._turn_started_ns = now
+        self._turn_model_audio_age_ms = (None if self._last_model_audio_ns is None
+                                         else max(0, (now - self._last_model_audio_ns) // 1_000_000))
 
     def _emit_turn_first_audio(self, now: int) -> None:
         ended, self._speech_end_ns = self._speech_end_ns, None
@@ -124,12 +195,16 @@ class LiveExchangeTrace:
     def model_audio(self) -> None:
         """First audible output chunk of the exchange (silent PCM is filtered by the caller)."""
         self._emit_turn_first_audio(self._clock_ns())
+        self._last_model_audio_ns = self._clock_ns()
+        if self._turn_deltas:
+            self._flush_user_turn("voice_answered")
         current = self._current
         if current is not None and current.first_audio_ns is None:
             current.first_audio_ns = self._clock_ns()
 
     def delegation(self, delegation_id: str) -> None:
         self._delegated_since_end = True
+        self._flush_user_turn("delegation")
         current = self._current or self._open(self._clock_ns())
         if delegation_id not in current.delegations:
             current.delegations.append(delegation_id)
@@ -151,6 +226,9 @@ class LiveExchangeTrace:
         return self._current
 
     def close(self, reason: str) -> dict[str, object] | None:
+        if reason == "session_closed":
+            self._report_no_response(reason, self._clock_ns())
+            self._flush_user_turn(reason)
         current, self._current = self._current, None
         if current is None or not (current.user or current.model or current.delegations):
             return None
@@ -175,6 +253,7 @@ class LiveExchangeTrace:
 
         end = max(value for value in (current.last_model_ns, current.last_user_ns, current.started_ns)
                   if value is not None)
+        closed_ns = self._clock_ns()
         record = {
             **self._ids(), "kind": kind, "close_reason": reason,
             "delegated": bool(current.delegations), "delegation_ids": list(current.delegations),
@@ -186,6 +265,10 @@ class LiveExchangeTrace:
             "response_ms": ms(current.first_model_ns, current.user_before_model_ns),
             "first_audio_ms": ms(current.first_audio_ns, current.user_before_model_ns or current.last_user_ns),
             "duration_ms": ms(end, current.started_ns),
+            # S9 (supervision): when it happened. The record is journaled at CLOSE, which can come long after the last
+            # activity (a delegated exchange closes when the PA answers): these place the exchange in time.
+            "started_ago_ms": ms(closed_ns, current.started_ns), "ended_ago_ms": ms(closed_ns, end),
+            "user_ended_ago_ms": ms(closed_ns, current.last_user_ns),
         }
         journal = self._journal_of()
         if journal is not None:
