@@ -61,6 +61,7 @@ class LiveExchangeTrace:
         self._speech_end_ns: int | None = None
         self._delegated_since_end = False
         self._commentary_since_end = False
+        self._provider_vad_seen = False
 
     def user_delta(self, text: str) -> None:
         now = self._clock_ns()
@@ -72,6 +73,13 @@ class LiveExchangeTrace:
             current = self._current = _Exchange(now)
         if text:
             current.user.append(text)
+            if not self._provider_vad_seen:
+                # S8 (16/12/2026 : 0 `turn_first_audio` en séance réelle) : le fil GPT-Live n'émet AUCUN évènement de début /
+                # fin de parole (`session.input_transcript.delta` seulement), donc `speech_stopped` n'était jamais appelé.
+                # Faute de VAD fournisseur, la fin de la parole est le dernier mot transcrit (un peu après la vraie fin :
+                # la mesure est un majorant honnête du délai que la personne perçoit, pas un minorant).
+                self._speech_end_ns = now
+                self._delegated_since_end = self._commentary_since_end = False
         current.last_user_ns = now
 
     def model_delta(self, text: str) -> None:
@@ -87,11 +95,13 @@ class LiveExchangeTrace:
 
     def speech_stopped(self) -> None:
         """The provider's VAD says the person stopped speaking: start the end-of-turn -> first-audio clock."""
+        self._provider_vad_seen = True
         self._speech_end_ns = self._clock_ns()
         self._delegated_since_end = self._commentary_since_end = False
 
     def speech_started(self) -> None:
         """The person spoke again before any audio: the previous end of turn is void."""
+        self._provider_vad_seen = True
         self._speech_end_ns = None
 
     def _emit_turn_first_audio(self, now: int) -> None:
@@ -105,7 +115,9 @@ class LiveExchangeTrace:
         try:
             journal.emit("voice.live.turn_first_audio", "End of the person's turn to the voice's first audio",
                          level="info", data={**self._ids(), "kind": kind, "delegated": self._delegated_since_end,
-                                             "speech_end_to_first_audio_ms": max(0, (now - ended) // 1_000_000)})
+                                             "speech_end_to_first_audio_ms": max(0, (now - ended) // 1_000_000),
+                                             "end_source": "provider_vad" if self._provider_vad_seen
+                                             else "last_user_transcript"})
         except Exception:  # noqa: BLE001 - argued: evidence only, never stops the voice
             pass
 

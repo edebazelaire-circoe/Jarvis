@@ -16,7 +16,7 @@ TUTOIEMENT = re.compile(r"\b(tu|te|toi|ton|ta|tes|t')\b|t'écoute", re.IGNORECAS
 
 def test_the_rules_are_versioned_past_the_third_party_v1():
     # v3 (maestro-fluid-conversation S4) : la voix converse ; v2 = v1.1 + briefing de Speech.
-    assert MAESTRO_LIVE_PROMPT_ID == "maestro.live.assistant.v3"
+    assert MAESTRO_LIVE_PROMPT_ID == "maestro.live.assistant.v3.1"
 
 
 def test_the_speech_texts_given_to_voice_keep_one_entity_and_vous():
@@ -67,7 +67,10 @@ def test_v3_makes_the_voice_the_conversation_and_keeps_the_delegation_rules():
         "a progress point",  # F5
         "your very first action is the client delegation tool call",  # reste de v2.4
         "is NEVER said without a delegation made in the same turn",
-        "at most ONE very short first-person",
+        "you are never silent: confirm in ONE short",  # v3.1
+        "Très bien, ce sera fait. Voulez-vous faire autre chose en attendant",
+        "Everything the person tells you that is meant for the work is delegated, whole",
+        "stay completely silent",
     ):
         assert phrase in rules, phrase
     assert "ONLY in these cases" in rules and "Everything else needs a client delegation" not in rules  # v2.4 retirée
