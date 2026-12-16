@@ -1200,7 +1200,8 @@ class SymphoniaConnection:
             payload = await self.call("POST", path, json_body=request.to_payload(), operation="utterance")
             return SendOutcome("ack", ack=UtteranceAck.from_payload(payload, expected_id=request.utterance_id))
         except WireError as exc:
-            return SendOutcome("retry", code=exc.code)  # 2xx mal formé : le rejeu du même id ne peut pas doubler le tour
+            # 2xx hors contrat : Symphonia a pris le tour (202), un rejeu n'y changerait rien ; tracé, jamais rejoué.
+            return SendOutcome("ack", ack=None, code=exc.code)
         except SymphoniaCallError as error:
             if error.reaction is RefusalReaction.REREGISTER:
                 self.report(error)

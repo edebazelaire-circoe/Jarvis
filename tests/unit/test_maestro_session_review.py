@@ -384,6 +384,13 @@ def test_d17_failed_and_slow_hand_overs_are_flagged(tmp_path):
     assert "NOT handed to Core after 7 attempt(s)" in texts and "handed over slowly (4100 ms" in texts
 
 
+def test_d17_a_turn_lost_by_the_core_outbox_is_flagged_loudly(tmp_path):
+    lost = ev(40, "core.brain.symphonia.utterance.dropped", level="error", utterance_id=f"live:{SESSION}:3", reason="too_old", chars=900, attempt=12)
+    refused = ev(41, "core.brain.symphonia.utterance.refused", level="error", utterance_id=f"live:{SESSION}:4", code="maestro_session_closed", status=409, chars=12)
+    texts = " ".join(i["text"] for i in anomaly(converse_result(tmp_path, lost, refused), "D17")["items"])
+    assert "LOST by Core's outbox (dropped: too_old, 900 chars" in texts and "refused: maestro_session_closed" in texts
+
+
 def test_d18_a_speak_publication_never_said_is_flagged_and_a_said_one_is_not(tmp_path):
     queued = lambda t, ann: ev(t, "core.brain.symphonia.speech.received", announcement_id=ann, candidate_id="c", mode="spoken", verbatim=False,
                                supersedes=[], outcome="queued", delivery="speak", withdrawn=[])

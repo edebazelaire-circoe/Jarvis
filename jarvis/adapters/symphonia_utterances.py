@@ -19,8 +19,9 @@ from jarvis.domain.symphonia_assistant import UtteranceAck, UtteranceRequest
 MAX_PENDING = 32
 #: Pauses entre deux essais d'un même tour (secondes) ; la dernière se répète jusqu'à l'âge maximal.
 RETRY_DELAYS_S = (0.5, 1.0, 2.0, 4.0, 8.0)
-#: Un tour qui n'a pas pu partir en si longtemps ne veut plus rien dire : il est abandonné et tracé.
-MAX_AGE_S = 180.0
+#: Un tour qui n'a pas pu partir en si longtemps (15 min : un redémarrage de Symphonia ne doit pas perdre une longue explication)
+#: est abandonné ; l'abandon est TOUJOURS une trace `error` (`utterance.dropped`), relevée par la revue (D17).
+MAX_AGE_S = 900.0
 #: Identifiants déjà reçus gardés pour reconnaître le rejeu d'un appelant (Voice → Core réessaie avec le même id).
 SEEN_LIMIT = 512
 
@@ -81,7 +82,7 @@ class UtteranceOutbox:
             lost = next((entry for entry in self._queue if entry is not self._inflight), None)
             if lost is not None:
                 self._queue.remove(lost)
-                self._emit("utterance.dropped", "tour de parole abandonné : file pleine", level="warning",
+                self._emit("utterance.dropped", "tour de parole PERDU : file pleine", level="error",
                            data={"utterance_id": lost.request.utterance_id, "reason": "queue_full",
                                  "chars": len(lost.request.text)})
         self._queue.append(_Entry(request, self._clock()))
@@ -140,17 +141,17 @@ class UtteranceOutbox:
                 ack = outcome.ack
                 self._emit("utterance.sent", "tour de parole remis à Symphonia", data={
                     **data, "replayed": bool(ack and ack.replayed), "task": ack.task if ack else None,
-                    "speech": ack.speech if ack else None})
+                    "speech": ack.speech if ack else None, "response_invalid": outcome.code if ack is None else None})
                 continue
             if outcome.kind == "refused":
                 self._done(entry)
-                self._emit("utterance.refused", "tour de parole refusé par Symphonia : jamais rejoué", level="warning",
+                self._emit("utterance.refused", "tour de parole refusé par Symphonia : jamais rejoué", level="error",
                            data={**data, "code": outcome.code, "status": outcome.status})
                 continue
             if self._clock() - entry.queued_at > self._max_age_s:
                 self._done(entry)
-                self._emit("utterance.dropped", "tour de parole abandonné : Symphonia injoignable trop longtemps",
-                           level="warning", data={**data, "reason": "too_old", "code": outcome.code})
+                self._emit("utterance.dropped", "tour de parole PERDU : Symphonia injoignable trop longtemps",
+                           level="error", data={**data, "reason": "too_old", "code": outcome.code})
                 continue
             self._emit("utterance.retry", "tour de parole non remis : même identifiant rejoué", level="warning",
                        data={**data, "code": outcome.code, "status": outcome.status})

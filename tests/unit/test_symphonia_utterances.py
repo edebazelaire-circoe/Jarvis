@@ -4,6 +4,8 @@ d'envoi bornée (même id rejoué, jamais un `4xx`), et l'envoi réel contre le 
 from __future__ import annotations
 
 import asyncio
+import json
+from pathlib import Path
 import re
 
 import pytest
@@ -42,8 +44,10 @@ def test_the_utterance_body_round_trips_exactly_the_contract_fields():
 @pytest.mark.parametrize("change, code", [
     ({"text": ""}, "utterance_text_empty"), ({"text": "   "}, "utterance_text_empty"),
     ({"text": "é" * (MAX_UTTERANCE_UTF8 // 2 + 1)}, "utterance_too_long"),
-    ({"end_reason": "silence"}, "utterance_end_reason"), ({"utterance_id": ""}, "maestro_wire_invalid"),
-    ({"utterance_id": "x" * 129}, "maestro_wire_invalid"), ({"started_at": "yesterday"}, "maestro_wire_invalid"),
+    ({"end_reason": "silence"}, "utterance_end_reason"), ({"utterance_id": ""}, "utterance_id_invalid"),
+    ({"utterance_id": "x" * 129}, "utterance_id_invalid"), ({"utterance_id": "live 1/2"}, "utterance_id_invalid"),
+    ({"started_at": "yesterday"}, "utterance_instant"), ({"started_at": "2026-12-16T11:31:02+01:00"}, "utterance_instant"),
+    ({"ended_at": "2026-12-16T11:31:01.000Z"}, "utterance_instant"),
 ])
 def test_an_invalid_utterance_is_refused_before_anything_leaves(change, code):
     with pytest.raises(WireError) as refused:
@@ -59,12 +63,98 @@ def test_the_body_has_exactly_the_contract_fields():
     assert UtteranceRequest.from_payload({**BODY, "text": "é" * (MAX_UTTERANCE_UTF8 // 2)})  # exactly at the bound
 
 
-def test_the_acknowledgement_must_echo_the_id_and_is_read_leniently():
-    ack = UtteranceAck.from_payload({"utterance_id": "live:S:1", "replayed": True, "task": "replayed", "speech": "grouped", "more": 1},
+def test_the_acknowledgement_must_echo_the_id_and_follow_the_contract():
+    ack = UtteranceAck.from_payload({"utterance_id": "live:S:1", "replayed": True, "task": "replayed", "speech": "grouped"},
                                     expected_id="live:S:1")
     assert (ack.replayed, ack.task, ack.speech) == (True, "replayed", "grouped")
     with pytest.raises(WireError):
         UtteranceAck.from_payload({"replayed": False}, expected_id="live:S:1")
+
+
+# ---------------------------------------------------------------------- la fixture partagée avec Symphonia (Slice 10)
+
+FIXTURE = json.loads((Path(__file__).resolve().parents[1] / "fixtures" / "maestro_brains" / "utterances.json").read_text("utf-8"))
+
+
+def case_body(case: dict):
+    """Un cas `text_repeat` porte son texte généré : `char` répété `count` fois."""
+
+    body = case["body"]
+    if "text_repeat" in case:
+        repeat = case["text_repeat"]
+        body = {**body, "text": repeat["char"] * repeat["count"]}
+    return body
+
+
+def test_the_fixture_limits_are_the_ones_the_client_enforces():
+    assert FIXTURE["limits"]["text_max_bytes"] == MAX_UTTERANCE_UTF8 and FIXTURE["limits"]["utterance_id_max_chars"] == 128
+    assert set(FIXTURE["limits"]["end_reasons"]) == {"quiet", "voice_answered", "session_closed"}
+
+
+@pytest.mark.parametrize("case", FIXTURE["valid"], ids=lambda case: case["case"])
+def test_every_valid_fixture_body_is_accepted_and_round_trips(case):
+    body = case_body(case)
+    assert UtteranceRequest.from_payload(body).to_payload() == body
+
+
+@pytest.mark.parametrize("case", FIXTURE["invalid"], ids=lambda case: case["case"])
+def test_every_invalid_fixture_body_is_refused_by_the_client_before_it_leaves(case):
+    with pytest.raises(WireError):
+        UtteranceRequest.from_payload(case_body(case))
+
+
+@pytest.mark.parametrize("payload", FIXTURE["response_examples"], ids=lambda payload: f"{payload['utterance_id'][-2:]}-{payload['task']}")
+def test_every_response_example_is_read(payload):
+    ack = UtteranceAck.from_payload(payload, expected_id=payload["utterance_id"])
+    assert (ack.replayed, ack.task, ack.speech) == (payload["replayed"], payload["task"], payload["speech"])
+
+
+@pytest.mark.parametrize("case", FIXTURE["invalid_responses"], ids=lambda case: case["case"])
+def test_every_invalid_fixture_response_is_refused(case):
+    with pytest.raises(WireError):
+        UtteranceAck.from_payload(case["payload"], expected_id=case["payload"]["utterance_id"])
+
+
+async def post_raw(symphonia, body):
+    """`POST …/utterances` du faux Symphonia avec un cookie et un protocole valides ; rend (statut, JSON)."""
+
+    import aiohttp
+
+    return await post_raw_to(symphonia, next(iter(symphonia.sessions.values())).record.session_id, body)
+
+
+async def post_raw_to(symphonia, session_id, body):
+    import aiohttp
+
+    token = next(iter(symphonia.user_sessions))
+    async with aiohttp.ClientSession() as http:
+        async with http.post(f"{symphonia.origin}/api/maestro/sessions/{session_id}/utterances", json=body,
+                             headers={"X-Maestro-Protocol": "1", "Cookie": f"symphonia_session_{symphonia.port}={token}"}) as response:
+            return response.status, await response.json()
+
+
+async def test_the_fake_symphonia_serves_the_shared_contract_fixture(symphonia, tmp_path):  # noqa: F811
+    backend, _journal = backend_for(symphonia, tmp_path)
+    try:
+        await connected(backend)
+        for case in FIXTURE["valid"]:
+            status, answer = await post_raw(symphonia, case_body(case))
+            assert status == FIXTURE["route"]["success_status"], case["case"]
+            UtteranceAck.from_payload(answer, expected_id=case_body(case)["utterance_id"])
+        status, answer = await post_raw(symphonia, case_body(FIXTURE["valid"][0]))
+        assert (status, answer["replayed"], answer["task"]) == (202, True, "replayed"), "the same id again is a replay"
+        for case in FIXTURE["invalid"]:
+            status, answer = await post_raw(symphonia, case_body(case))
+            assert (status, answer["code"]) == (case["status"], case["code"]), case["case"]
+        session_id = next(iter(symphonia.sessions.values())).record.session_id
+    finally:
+        await backend.close()
+    refusals = {item["case"]: item for item in FIXTURE["session_refusals"]}
+    assert symphonia.sessions[session_id].state == "closed", "Core closed its Maestro Session on stop"
+    status, answer = await post_raw_to(symphonia, session_id, case_body(FIXTURE["valid"][0]))
+    assert (status, answer["code"]) == (refusals["closed_session"]["status"], refusals["closed_session"]["code"])
+    status, answer = await post_raw_to(symphonia, "mae_unknown", case_body(FIXTURE["valid"][0]))
+    assert (status, answer["code"]) == (refusals["unknown_session"]["status"], refusals["unknown_session"]["code"])
 
 
 # ---------------------------------------------------------------------- la boîte d'envoi
@@ -142,6 +232,12 @@ async def test_the_outbox_is_bounded_oldest_first_and_traces_what_it_drops():
     assert "live:S:2" not in seen and dropped[0]["utterance_id"] == "live:S:2"
 
 
+def test_the_outbox_keeps_a_turn_fifteen_minutes_and_every_drop_is_an_error_trace():
+    from jarvis.adapters.symphonia_utterances import MAX_AGE_S
+
+    assert MAX_AGE_S == 900.0, "a Symphonia restart must not lose a long explanation"
+
+
 async def test_a_turn_that_symphonia_never_takes_is_dropped_after_its_age_and_traced():
     journal = Journal()
 
@@ -153,6 +249,7 @@ async def test_a_turn_that_symphonia_never_takes_is_dropped_after_its_age_and_tr
     await until(lambda: journal.of("utterance.dropped"))
     await outbox.close()
     assert journal.of("utterance.dropped")[0]["reason"] == "too_old"
+    assert [level for kind, level, _ in journal.rows if kind == "utterance.dropped"] == ["error"]
 
 
 # ---------------------------------------------------------------------- contre le faux Symphonia

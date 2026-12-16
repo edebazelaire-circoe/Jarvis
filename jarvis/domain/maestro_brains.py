@@ -430,7 +430,8 @@ def is_speech_announcement(payload: object) -> bool:
 # ---------------------------------------------------------------------- « Speech pour tout » (contrat § 13)
 
 _QUERY_ID = re.compile(r"sq_[0-9a-f]{32}")
-TASK_STATUSES = frozenset({"completed", "needs_user", "failed", "progress"})
+#: `ignored` (maestro-fluid-conversation S10/S12, G3) : le PA a reçu le tour de parole et n'avait rien à faire dans Symphonia.
+TASK_STATUSES = frozenset({"completed", "needs_user", "failed", "progress", "ignored"})
 TASK_TRIGGERS = frozenset({"delegated_mission_wake", "direct_turn"})  # `speech_query` n'émet JAMAIS de compte rendu
 QUERY_TURN_TRIGGER = "speech_query"
 VOICE_DELIVERIES = frozenset({"speech_brain", "legacy_announcement", "none"})
@@ -439,8 +440,9 @@ ANSWER_CODES = {"pending": frozenset({"task_query_pending"}),
                 "refused": frozenset({"task_query_depth", "task_query_budget", "task_query_not_found"})}
 GRAPH_EDGE_KINDS = {"delegation": ("voice", "task"), "observations": ("voice", "speech"), "reports": ("task", "speech"),
                     "queries": ("speech", "task"), "briefing": ("speech", "voice"), "ui_requests": ("task", "ui"),
-                    "direct_answer": ("task", "voice"), "legacy_speech": ("task", "voice")}
-SPEECH_BOUND_EDGES = frozenset({"observations", "reports", "queries", "briefing", "direct_answer"})
+                    "legacy_speech": ("task", "voice")}
+#: S12 (G3) : plus d'arête `direct_answer` (le PA ne parle jamais à la voix), retirée du contrat partagé avec Symphonia.
+SPEECH_BOUND_EDGES = frozenset({"observations", "reports", "queries", "briefing"})
 SPEECH_UNBOUND_EDGES = frozenset({"legacy_speech"})
 
 

@@ -1499,6 +1499,16 @@ MAX_UTTERANCE_ID_CHARS = 128
 MAX_UTTERANCE_UTF8 = 32768
 UTTERANCE_END_REASONS = frozenset({"quiet", "voice_answered", "session_closed"})
 UTTERANCE_ID_PREFIX = "live:"
+_UTTERANCE_ID = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
+_UTTERANCE_INSTANT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z")
+UTTERANCE_TASK_STATES = frozenset({"started", "grouped", "replayed"})
+UTTERANCE_SPEECH_STATES = frozenset({"woken", "grouped", "unbound"})
+
+
+def _utterance_instant(value: object, name: str) -> datetime:
+    if not isinstance(value, str) or not _UTTERANCE_INSTANT.fullmatch(value):
+        raise WireError(f"{name} must be a UTC ISO 8601 instant ending in Z", "utterance_instant")
+    return parse_instant(value, name)
 
 
 def utterance_id(session_id: str, number: int) -> str:
@@ -1518,15 +1528,17 @@ class UtteranceRequest:
     end_reason: str
 
     def __post_init__(self) -> None:
-        _text(self.utterance_id, "utterance_id", MAX_UTTERANCE_ID_CHARS)
+        if not isinstance(self.utterance_id, str) or not _UTTERANCE_ID.fullmatch(self.utterance_id):
+            raise WireError("utterance_id must be 1 to 128 characters of [A-Za-z0-9_.:-]", "utterance_id_invalid")
         if not isinstance(self.text, str) or not self.text.strip():
             raise WireError("text is required", "utterance_text_empty")
         if len(self.text.encode("utf-8")) > MAX_UTTERANCE_UTF8:
             raise WireError("text exceeds 32768 bytes", "utterance_too_long")
         if self.end_reason not in UTTERANCE_END_REASONS:
             raise WireError("end_reason must be quiet, voice_answered or session_closed", "utterance_end_reason")
-        parse_instant(self.started_at, "started_at")
-        parse_instant(self.ended_at, "ended_at")
+        started = _utterance_instant(self.started_at, "started_at")
+        if _utterance_instant(self.ended_at, "ended_at") < started:
+            raise WireError("ended_at must not be before started_at", "utterance_instant")
 
     def to_payload(self) -> dict[str, Any]:
         return {"utterance_id": self.utterance_id, "text": self.text, "started_at": self.started_at,
@@ -1550,13 +1562,18 @@ class UtteranceAck:
 
     @classmethod
     def from_payload(cls, payload: object, *, expected_id: str) -> UtteranceAck:
-        data = _object(payload, "utterance acknowledgement")
-        echoed = data.get("utterance_id")
-        if echoed != expected_id:
-            raise WireError("utterance_id echo is missing or differs", "utterance_echo_mismatch")
-        task, speech = data.get("task"), data.get("speech")
-        return cls(expected_id, data.get("replayed") is True, task if isinstance(task, str) else None,
-                   speech if isinstance(speech, str) else None)
+        fields = frozenset({"utterance_id", "replayed", "task", "speech"})
+        data = _object(payload, "utterance response", allowed=fields, required=fields)
+        if data["utterance_id"] != expected_id:
+            raise WireError("utterance_id echo differs", "utterance_echo_mismatch")
+        replayed, task, speech = _bool(data["replayed"], "replayed"), data["task"], data["speech"]
+        if task not in UTTERANCE_TASK_STATES:
+            raise WireError("task must be started, grouped or replayed", "utterance_response_task")
+        if speech not in UTTERANCE_SPEECH_STATES:
+            raise WireError("speech must be woken, grouped or unbound", "utterance_response_speech")
+        if replayed != (task == "replayed"):
+            raise WireError("replayed and task=replayed go together", "utterance_response_task")
+        return cls(expected_id, replayed, task, speech)
 
 
 # ---------------------------------------------------------------------- état exposé (Core, Control Center, lanceur)

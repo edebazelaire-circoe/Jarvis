@@ -358,6 +358,9 @@ class FakeSymphonia:
         refused = self._authenticate(request) or self._protocol(request)
         if refused is not None:
             return refused
+        found = self.sessions.get(request.match_info["session_id"])
+        if found is not None and found.state == "closed":
+            return _refusal(409, "maestro_session_closed", "Cette session Maestro est fermée.")
         session = self._live_session(request.match_info["session_id"])
         if isinstance(session, web.Response):
             return session
@@ -365,16 +368,19 @@ class FakeSymphonia:
         if self.utterance_refusals:
             status, code = self.utterance_refusals.pop(0)
             return _refusal(status, code, "Refus forcé du tour de parole.")
-        body = await request.json()
-        fields = {"utterance_id", "text", "started_at", "ended_at", "end_reason"}
-        if not isinstance(body, dict) or set(body) != fields:
-            return _refusal(400, "utterance_invalid", "Tour de parole hors contrat.")
-        utterance_id, text = body["utterance_id"], body["text"]
-        if (not isinstance(utterance_id, str) or not 1 <= len(utterance_id) <= 128 or not isinstance(text, str)
-                or not text.strip() or body["end_reason"] not in ("quiet", "voice_answered", "session_closed")):
-            return _refusal(400, "utterance_invalid", "Tour de parole hors contrat.")
-        if len(text.encode("utf-8")) > 32768:
-            return _refusal(413, "utterance_too_long", "Tour de parole trop long.")
+        try:
+            body = await request.json()
+        except ValueError:
+            return _refusal(400, "maestro_utterance_invalid", "Corps non JSON.", field="", reason="not_json")
+        # Même contrat que `tests/fixtures/maestro_brains/utterances.json` (codes `maestro_utterance_invalid` / `_too_long`).
+        from jarvis.domain.symphonia_assistant import UtteranceRequest, WireError
+        try:
+            UtteranceRequest.from_payload(body)
+        except WireError as exc:
+            if exc.code == "utterance_too_long":
+                return _refusal(413, "maestro_utterance_too_long", "Tour de parole trop long.", field="text")
+            return _refusal(400, "maestro_utterance_invalid", str(exc), field="utterance")
+        utterance_id = body["utterance_id"]
         replayed = any(item["utterance_id"] == utterance_id for item in self.utterances)
         if not replayed:
             self.utterances.append(body)

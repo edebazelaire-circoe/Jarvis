@@ -816,7 +816,8 @@ def is_converse_only(events: list[dict[str, Any]]) -> bool:
     """S12: the Live session declared no delegation (`voice.live.session_config delegation=none`) or traced an utterance."""
 
     return (any(e["data"].get("delegation") == "none" for e in _kind(events, "voice.live.session_config"))
-            or bool(_kind(events, "voice.live.utterance_sent") or _kind(events, "voice.live.utterance_failed")))
+            or bool(_kind(events, "voice.live.utterance_sent") or _kind(events, "voice.live.utterance_failed")
+                    or _kind(events, "core.brain.symphonia.utterance.dropped")))
 
 
 def detect_converse(events: list[dict[str, Any]], utterances: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -829,6 +830,10 @@ def detect_converse(events: list[dict[str, Any]], utterances: list[dict[str, Any
         d = e["data"]
         d17.append(_item(_t(e), f"{d.get('utterance_id')}: {d.get('chars')} chars NOT handed to Core after {d.get('attempts')} attempt(s) "
                                 f"({d.get('exception_type')}, HTTP {d.get('http_status')}, {d.get('code')})", end_reason=d.get("end_reason")))
+    for e in sorted(_kind(events, "core.brain.symphonia.utterance.dropped") + _kind(events, "core.brain.symphonia.utterance.refused"), key=_t):
+        d = e["data"]
+        d17.append(_item(_t(e), f"{d.get('utterance_id')}: LOST by Core's outbox ({e['kind'].rsplit('.', 1)[-1]}: {d.get('reason') or d.get('code')}, "
+                                f"{d.get('chars')} chars, HTTP {d.get('status')})"))
     for e in sent:
         d = e["data"]
         if (d.get("cut_to_accepted_ms") or 0) >= UTTERANCE_SLOW_MS or (d.get("attempts") or 1) > 1:

@@ -21,3 +21,6 @@ jarvis/capabilities/** text eol=lf
 # Empreinte figée : `tests/unit/test_maestro_activity.py` hache les octets exacts de ce fixture ;
 # extrait en CRLF sous Windows (core.autocrlf=true), son empreinte ne correspondait plus.
 tests/fixtures/maestro_activity/** text eol=lf
+
+# maestro-fluid-conversation: shared contract fixtures, byte-identical with Symphonia (never CRLF).
+tests/fixtures/maestro_brains/*.json text eol=lf

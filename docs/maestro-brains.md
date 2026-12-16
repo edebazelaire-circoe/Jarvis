@@ -410,7 +410,7 @@ quel, au PA (Task Brain) et au Speech Brain ; la voix converse, et ne dit que sa
 - **Voice → Core → Symphonia.** `LocalCoreClient.submit_utterance` → `POST /v1/conversations/<id>/utterances` (202 mis en file ; 400 / 413
   corps ; 404 `utterances_unavailable` hors mode assistant ; 503 Core qui s'arrête) → `SymphoniaPersonalAssistantBrainBackend.submit_utterance`
   → `UtteranceOutbox` (`adapters/symphonia_utterances.py` : file bornée de 32, ordonnée, un envoi à la fois, **même `utterance_id`
-  rejoué** tant que Symphonia n'a pas accusé, jamais un `4xx`, session à ré-enregistrer = nouvel essai sur la nouvelle session, âge max 180 s)
+  rejoué** tant que Symphonia n'a pas accusé, jamais un `4xx`, session à ré-enregistrer = nouvel essai sur la nouvelle session, âge max 15 min, tout abandon = trace `error` relevée par D17)
   → `POST /api/maestro/sessions/<id>/utterances` (contrat du README de la tâche). `utterance_id` = `live:<séance>:<n>` ; Voice rejoue
   vers Core avec le même id (6 essais) ; un accroc de Symphonia ne perd rien.
 - **Observations.** Dès le premier tour de parole envoyé, Core n'envoie plus les `user_heard` (Symphonia les enregistre depuis le

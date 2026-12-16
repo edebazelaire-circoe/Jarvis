@@ -1089,12 +1089,6 @@
           "fallback": false
         },
         {
-          "kind": "direct_answer",
-          "from": "task",
-          "to": "voice",
-          "fallback": false
-        },
-        {
           "kind": "ui_requests",
           "from": "task",
           "to": "ui",
@@ -1421,12 +1415,6 @@
         {
           "kind": "briefing",
           "from": "speech",
-          "to": "voice",
-          "fallback": false
-        },
-        {
-          "kind": "direct_answer",
-          "from": "task",
           "to": "voice",
           "fallback": false
         },
