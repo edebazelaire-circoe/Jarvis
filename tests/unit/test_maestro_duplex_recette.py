@@ -267,11 +267,10 @@ def test_the_whole_recette_runs_against_a_fake_gpt_live_and_reports_without_the_
     assert session["echoed_model"] == "gpt-live-1.1-2026-11-20" and session["echo_accepted_by_adapter"] is True
     assert session["billed_seconds"] == 3
     delegation = steps["delegation"]["facts"]
-    assert delegation["delegations"] == ["del_fake"] and delegation["pa_turns"] == [recette.UTTERANCE]
-    assert delegation["commentary_segments"] >= 2 and delegation["commentary_on_delegation"] is True
+    assert delegation["utterances"] == [recette.UTTERANCE] and delegation["pa_turns"] == []
+    assert delegation["commentary_segments"] >= 2 and delegation["commentary_on_session"] is True
     assert delegation["commentary_max_utf8"] <= 450
-    assert {row["status"] for row in delegation["delegation_timings"]} >= {"offered", "brain_turn_submitted",
-                                                                           "pa_result"}
+    assert delegation["delegation_timings"] == [], "no delegation trace: the voice only converses"
     custom = steps["custom-session"]["facts"]
     assert custom["voice_sent"] == {"id": "voice_fake_created"} and custom["performance_note_sent"] is True
     preview = steps["preview"]["facts"]

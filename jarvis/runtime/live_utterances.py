@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import time
 
-from jarvis.domain.symphonia_assistant import MAX_UTTERANCE_UTF8, format_instant, utterance_id
+from jarvis.domain.symphonia_assistant import MAX_UTTERANCE_UTF8, utterance_id
 
 #: Silence après le DERNIER mot transcrit qui clôt le tour de parole (secondes). Départ : 1,2 s, à mesurer dans la trace
 #: (`voice.live.utterance_sent`, `quiet_ms` : le silence réellement attendu ; `voice.live.user_turn` : la parole) puis à régler
@@ -54,6 +54,12 @@ class _Pending:
     quiet_ms: int
     cut_ns: int
     chars: int
+
+
+def _instant(moment: datetime) -> str:
+    """`2026-12-16T11:31:02.120Z` : UTC, millisecondes toujours présentes (le contrat les montre ainsi)."""
+
+    return moment.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def _retryable(failure: BaseException) -> bool:
@@ -166,8 +172,8 @@ class LiveUtteranceSender:
             return False
         now_ns = self._clock_ns()
         self._number += 1
-        pending = _Pending(utterance_id(self.session_id, self._number), text, format_instant(started),
-                           format_instant(ended), reason,
+        pending = _Pending(utterance_id(self.session_id, self._number), text, _instant(started),
+                           _instant(ended), reason,
                            0 if last_word_ns is None else max(0, (now_ns - last_word_ns) // 1_000_000), now_ns,
                            len(text))
         if truncated:

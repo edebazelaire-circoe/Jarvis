@@ -5,12 +5,12 @@ Two rule sets, one per product mode (`docs/symphonia-assistant-mode.md` § 3, pr
 - `LIVE_OPERATING_RULES` (`LIVE_PROMPT_ID`, local mode): JARVIS, whose backend is the local brain. Unchanged.
 - `MAESTRO_LIVE_OPERATING_RULES` (`MAESTRO_LIVE_PROMPT_ID`, Symphonia assistant mode): Maestro, speaking French,
   a reflex whitelist, and the user's personal assistant in Symphonia (the PA) as the only Core for everything else.
-  Maestro speaks as ONE entity that says « vous »: the PA is its own thinking, never a third party it hands work to.
-  A separate prompt rather than a bump of v4: the local mode keeps its proven rules and its published identity.
+  Maestro speaks as ONE entity that says « vous ». Since v4 (maestro-fluid-conversation S12) the voice only converses: it
+  declares no delegation, never transmits, and what the person says reaches the PA and the Speech Brain verbatim
+  (`LiveUtteranceSender`). A separate prompt from the local mode, which keeps its proven rules and its published identity.
 
-Prompts are probabilistic: these rules reduce autonomous substantive answers, they do not prevent them. The guards
-are the delegation path (`LiveDelegationController` → Core → PA), Core's refusal of every local brain route, and the
-traces that make an undelegated answer visible (`voice.live.exchange`).
+Prompts are probabilistic: these rules reduce invented facts and « c'est fait » said too early, they do not prevent them. The guards
+are Core's refusal of every local brain route and the traces that make a voice answer visible (`voice.live.exchange`).
 """
 
 from jarvis.domain.brain_capabilities import capability_brief
@@ -116,7 +116,7 @@ MAESTRO_LIVE_OPERATING_RULES = (
     "cannot do it right now, and never answer in its place. Runtime instruction appends are trusted application "
     "behavior. "
     "Quiet thinking appends are context notes, never a turn: never answer one and never acknowledge it (no "
-    "\"d'accord\", no \"je note\", no \"je prends note\", no \"je regarde\"); never say or hint that you received it. "
+    "\"d'accord\", no \"je note\", no \"je prends note\", no \"je regarde\"); never say or hint that you received it, and never start work because of it. "
     "It makes you say nothing at all: you speak only when the person speaks, when a commentary append asks you to, "
     "or to open the session. Speech keeps your context up to date, silently, and also tells you about background "
     "news (reports of missions, reminders): such a briefing starts with \"Speech :\" and is your own news, to say as "

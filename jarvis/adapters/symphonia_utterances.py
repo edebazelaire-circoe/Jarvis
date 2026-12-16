@@ -57,6 +57,7 @@ class UtteranceOutbox:
         self._seen: OrderedDict[str, None] = OrderedDict()
         self._wake = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
+        self._inflight: _Entry | None = None
         self._closed = False
 
     @property
@@ -76,10 +77,13 @@ class UtteranceOutbox:
         while len(self._seen) > SEEN_LIMIT:
             self._seen.popitem(last=False)
         if len(self._queue) >= self._max_pending:
-            lost = self._queue.popleft()
-            self._emit("utterance.dropped", "tour de parole abandonné : file pleine", level="warning",
-                       data={"utterance_id": lost.request.utterance_id, "reason": "queue_full",
-                             "chars": len(lost.request.text)})
+            # Le plus ancien qui n'est pas en cours d'envoi (celui-là part, il est déjà chez Symphonia peut-être).
+            lost = next((entry for entry in self._queue if entry is not self._inflight), None)
+            if lost is not None:
+                self._queue.remove(lost)
+                self._emit("utterance.dropped", "tour de parole abandonné : file pleine", level="warning",
+                           data={"utterance_id": lost.request.utterance_id, "reason": "queue_full",
+                                 "chars": len(lost.request.text)})
         self._queue.append(_Entry(request, self._clock()))
         self._emit("utterance.queued", "tour de parole en file pour Symphonia", data={
             "utterance_id": request.utterance_id, "chars": len(request.text), "end_reason": request.end_reason,
@@ -105,6 +109,11 @@ class UtteranceOutbox:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
 
+    def _done(self, entry: _Entry) -> None:
+        self._inflight = None
+        if entry in self._queue:
+            self._queue.remove(entry)
+
     async def _run(self) -> None:
         while not self._closed:
             if not self._queue:
@@ -113,6 +122,7 @@ class UtteranceOutbox:
                     await self._wake.wait()
                 continue
             entry = self._queue[0]
+            self._inflight = entry
             request = entry.request
             started = self._clock()
             try:
@@ -126,19 +136,19 @@ class UtteranceOutbox:
                     "send_ms": int((self._clock() - started) * 1000),
                     "age_ms": int((self._clock() - entry.queued_at) * 1000), "chars": len(request.text)}
             if outcome.kind == "ack":
-                self._queue.popleft()
+                self._done(entry)
                 ack = outcome.ack
                 self._emit("utterance.sent", "tour de parole remis à Symphonia", data={
                     **data, "replayed": bool(ack and ack.replayed), "task": ack.task if ack else None,
                     "speech": ack.speech if ack else None})
                 continue
             if outcome.kind == "refused":
-                self._queue.popleft()
+                self._done(entry)
                 self._emit("utterance.refused", "tour de parole refusé par Symphonia : jamais rejoué", level="warning",
                            data={**data, "code": outcome.code, "status": outcome.status})
                 continue
             if self._clock() - entry.queued_at > self._max_age_s:
-                self._queue.popleft()
+                self._done(entry)
                 self._emit("utterance.dropped", "tour de parole abandonné : Symphonia injoignable trop longtemps",
                            level="warning", data={**data, "reason": "too_old", "code": outcome.code})
                 continue

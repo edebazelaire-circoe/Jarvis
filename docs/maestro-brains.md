@@ -157,7 +157,15 @@ entendre que rien n'a marché. Un drapeau reçu alors que Speech n'est plus lié
 version de fil neuve, aucun descripteur de capacité : un descripteur serait vu par le PA comme un outil `maestro.*`).
 Un Symphonia qui ne reçoit pas l'en-tête n'envoie pas le drapeau.
 
-**L'attente de Voice (L6, remplacée par F5, Slice 06).** Pendant que le PA travaille, Voice reçoit par les notices du
+> **Retiré par `maestro-fluid-conversation` Slice 12 (G1-G4, 2026-12-16).** La voix ne délègue plus : chaque tour de parole fini part
+> tel quel à Symphonia (§ *La voix converse seulement (S12)* ci-dessous), le PA ne parle jamais à la voix, Speech seul la nourrit.
+> Ne subsistent de ce chapitre que : le drapeau `speech_owned` (un échec / une réponse que Symphonia confie à Speech), le cadre
+> de point d'étape `LIVE_PROGRESS_FRAME` (les points d'étape viennent de Speech) et le repli de Core quand Speech n'est pas
+> liée. **Supprimés** : l'accusé neutre (`NEUTRAL_ACK_TEXT`), le rythme `ProgressPacer` et `progress.said`, la réponse directe
+> (`direct_answer:<corrélation>`, `DirectAnswerKeeper`, `arm_direct_answer_replay`, `DIRECT_ANSWERS_STALE_HEADER`, raison
+> `direct_answer_late`), l'attente d'un « tour en vol » avant une parole de Speech (`announcement.held`, `_turns_in_flight`).
+
+**L'attente de Voice (L6, remplacée par F5, Slice 06).** *[Historique, retiré en S12]* Pendant que le PA travaille, Voice reçoit par les notices du
 backend (`next_notices`, rendues aussitôt, même pendant le tour) :
 1. un **acquittement neutre** (`NEUTRAL_ACK_TEXT`, `speech_bridge.py`) : contexte discret (`thinking`, jamais une
    parole) : la demande est partie, un briefing suivra, n'invente rien. Texte fixe, aucun mot de Task ;
@@ -234,7 +242,7 @@ Retour du Human : « encore beaucoup d'erreurs, saccadé, Alfred très silencieu
   parole demandée ; il coupait aussi les notes de contexte (`thinking`, ~800 octets perdus 3 fois). Seul un append PARLÉ
   s'arrête sous le verrou.
 
-### Points d'étape réels (S6, task `maestro-fluid-conversation`, F5)
+### Points d'étape réels (S6, task `maestro-fluid-conversation`, F5) — *rythme retiré en S12 : il est chez Symphonia*
 
 Pendant un tour du PA, la personne entend ce qui se passe vraiment, brièvement, au lieu d'un accusé vide. **Aucun appel de
 modèle** : les faits viennent de Symphonia (voir Symphonia `docs/concepts/maestro-brains.md` § 15.4).
@@ -287,7 +295,7 @@ repli ; bascule en cours de tour dans les deux sens : dite exactement une fois ;
 dans l'ordre, une fois chacun ; bavardage : rien envoyé à Live. **Non éprouvé** : la tenue du vrai GPT-Live face à une
 délégation jamais « répondue » (F9), l'audio réel, la latence avec un vrai modèle de Speech (recette Windows).
 
-### Réponse directe : dite tout de suite (tâche `maestro-fluid-conversation`, Slice 03, F2) — [construit]
+### Réponse directe : dite tout de suite (tâche `maestro-fluid-conversation`, Slice 03, F2) — [RETIRÉ en Slice 12 : G3, le PA ne parle plus à la voix]
 
 **Décision (Human, 2026-12-15)** : pour un tour de la voix, la réponse du PA est dite **tout de suite** par la voix, avec ses
 mots ; elle ne repasse plus par la publication de Speech (46 s médiane demande → réponse, dont 14 s d'attente de Speech après la
@@ -379,3 +387,40 @@ Journal : `core.brain.symphonia.ui.done` (capacité, issue, ids), `ui.refused` (
 chemin heureux, `observed` périmé, refus du propriétaire, indisponible ; descripteurs = fixture),
 `tests/unit/test_maestro_ui_ownership.py` (publication, refus `ui_delegated`, Tool Brain local effacé, lecture des rôles,
 vrai Core servant `ui_perceive` / `ui_present`).
+
+
+### La voix converse seulement (tâche `maestro-fluid-conversation`, Slice 12, G1 et G2)
+
+**Décision (Human, 2026-12-16, en séance vocale)** : GPT-Live ne délègue jamais. Ce que dit la personne part de toute façon, tel
+quel, au PA (Task Brain) et au Speech Brain ; la voix converse, et ne dit que sa propre conversation et ce que Speech publie.
+
+- **`session.start`** (`OpenAILiveFrontend(delegation=False)`, posé quand le mode est assistant) ne déclare plus
+  `"delegation": {"type": "client"}` ; une `session.delegation.created` qui arriverait quand même est ignorée (aucun évènement,
+  aucun orbe violet, aucun `brain_pending`). Les modes locaux gardent la délégation, `LiveDelegationController`, le filtre
+  d'acquiescements, les garde-fous `live_promise_guard` : ils ne servent plus qu'eux.
+- **Prompt `maestro.live.assistant.v4`** (`live_prompt.py`) : la voix converse, n'a aucun outil, ne transmet rien ; pour une action
+  « c'est noté, ce sera fait… » (jamais « c'est fait » sans une publication de Speech qui le dit) ; pour une information qu'elle n'a
+  pas, elle dit une fois qu'elle regarde et attend Speech ; elle dit les publications (speak / verbatim / point d'étape), tient
+  les notes discrètes pour du contexte, se tait pendant que la personne réfléchit.
+- **Fin de tour sans VAD ni transcription finale** (`jarvis/runtime/live_utterances.py`, `LiveUtteranceSender`) : le tour se clôt
+  `quiet` (**`END_OF_TURN_QUIET_S` = 1,2 s** après le dernier mot transcrit, constante unique à régler d'après `voice.live.utterance_sent.quiet_ms`),
+  `voice_answered` (la voix commence à répondre, sauf la queue d'une réponse que la personne vient de couper :
+  `VOICE_ANSWER_MIN_GAP_S`, lecture verrouillée), ou `session_closed`. Texte reconstruit des mots reçus (≤ 32 Kio, 4096 fragments,
+  les plus anciens d'abord), un tour vide ne part jamais, les mots dits après la coupe ouvrent le tour suivant.
+- **Voice → Core → Symphonia.** `LocalCoreClient.submit_utterance` → `POST /v1/conversations/<id>/utterances` (202 mis en file ; 400 / 413
+  corps ; 404 `utterances_unavailable` hors mode assistant ; 503 Core qui s'arrête) → `SymphoniaPersonalAssistantBrainBackend.submit_utterance`
+  → `UtteranceOutbox` (`adapters/symphonia_utterances.py` : file bornée de 32, ordonnée, un envoi à la fois, **même `utterance_id`
+  rejoué** tant que Symphonia n'a pas accusé, jamais un `4xx`, session à ré-enregistrer = nouvel essai sur la nouvelle session, âge max 180 s)
+  → `POST /api/maestro/sessions/<id>/utterances` (contrat du README de la tâche). `utterance_id` = `live:<séance>:<n>` ; Voice rejoue
+  vers Core avec le même id (6 essais) ; un accroc de Symphonia ne perd rien.
+- **Observations.** Dès le premier tour de parole envoyé, Core n'envoie plus les `user_heard` (Symphonia les enregistre depuis le
+  tour) ; les `voice_output` continuent.
+- **Parole de Speech.** Une publication sort dès que la voix et la personne se taisent : `next_notices` ne retient plus rien pour
+  un « tour en vol » ; ajout `commentary` de séance (jamais un `delegation_id`).
+- **Orbe.** Bleu tant que seuls les cerveaux travaillent ; la voix ne produit plus de `realtime.brain_pending`, donc plus de violet de délégation.
+- **Journal** : `voice.live.utterance_sent` (`utterance_id`, `chars`, `end_reason`, `quiet_ms`, `attempts`, `outcome`, `send_ms`,
+  `cut_to_accepted_ms`, `text`), `voice.live.utterance_failed`, `voice.live.utterance_truncated` ; côté Core
+  `core.brain.symphonia.utterance.{queued,sent,retry,refused,dropped,replayed}`. Revue : `docs/maestro-supervision.md` (D17, D18).
+- **Preuves** : `tests/unit/test_live_utterances.py`, `tests/unit/test_symphonia_utterances.py`, `tests/integration/test_maestro_duplex_delegation.py`
+  (réécrit : la voix converse), `tests/unit/test_openai_live_frontend.py`, `tests/integration/test_duplex_orb_states.py`.
+

@@ -101,6 +101,33 @@ async def test_start_uses_live_client_delegation_and_waits_for_started(model):
     assert frontend.expires_at == 99
 
 
+@pytest.mark.asyncio
+async def test_a_voice_that_only_converses_declares_no_delegation_and_ignores_the_providers():
+    """S12 (maestro-fluid-conversation G1) : Maestro n'envoie aucune délégation au `session.start` ; si le fournisseur en crée
+    une quand même, elle est ignorée (aucun évènement, aucun identifiant retenu)."""
+
+    transport = FakeLiveTransport()
+    frontend = OpenAILiveFrontend(lambda: asyncio.sleep(0, result=transport), delegation=False)
+    await_start = asyncio.create_task(frontend.start(config(), operation=op("start-1")))
+    while not transport.sent:
+        await asyncio.sleep(0)
+    assert "delegation" not in transport.sent[0]["session"]
+    assert set(transport.sent[0]["session"]) == {"model", "instructions", "audio", "store", "input"}
+    transport.push({"type": "session.started", "session": {"id": "opaque", "expires_at": 99}})
+    await await_start
+    iterator = frontend.events()
+    assert (await anext(iterator)).payload == FrontendLifecycleChanged(FrontendState.STARTING)
+    assert (await anext(iterator)).payload == FrontendLifecycleChanged(FrontendState.ACTIVE)
+    transport.push({"type": "session.delegation.created", "event_id": "d1", "offset_ms": 25,
+                    "delegation": {"id": "delegation-opaque", "type": "delegation", "target": "client"}})
+    transport.push({"type": "session.input_transcript.delta", "event_id": "i1", "delta": "plan B", "start_ms": 10, "end_ms": 20})
+    nxt = await anext(iterator)
+    assert isinstance(nxt.payload, UserTranscriptDelta), "the delegation was ignored, the next event is the person's words"
+    unknown = await frontend.append_quiet_context(VoiceTextUpdate("fact"), operation=op("a", delegation="delegation-opaque"))
+    assert unknown.status is VoiceOperationStatus.REJECTED, "an ignored delegation id is never accepted on an append"
+    await iterator.aclose()
+
+
 def test_supported_live_models_are_exact_and_default_to_1_1():
     assert LIVE_MODELS == ("gpt-live-1.1", "gpt-live-1")
     assert DEFAULT_LIVE_MODEL == "gpt-live-1.1"

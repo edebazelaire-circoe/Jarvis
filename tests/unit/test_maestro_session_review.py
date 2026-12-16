@@ -336,3 +336,59 @@ def test_cli_writes_the_review_and_survives_a_missing_symphonia(tmp_path, capsys
 
 def test_server_log_warnings_of_the_window_are_listed(result):
     assert result["server_log"]["total"] == 1 and result["server_log"]["groups"][0]["message"] == "slow thing"
+
+
+# ----------------------------------------------------------------------------- S12: the voice only converses
+
+
+def converse_events(*extra: dict) -> list[dict]:
+    rows = [ev(0, "launcher.start"),
+            ev(3, "voice.live.session_config", session_id=SESSION, model="gpt-live-1.1", voice="cedar", turn_detection="provider_managed",
+               instructions_chars=5600, delegation="none", assistant_mode=True),
+            ev(10, "voice.live.user_turn", session_id=SESSION, turn_index=1, text="Crée un dossier Factures dans le projet Alpha.", chars=45,
+               fragments=7, speech_ms=2500, flush_reason="voice_answered", model_audio_age_ms_at_start=None, since_previous_turn_ms=None),
+            ev(11.3, "voice.live.utterance_sent", session_id=SESSION, utterance_id=f"live:{SESSION}:1", chars=45, end_reason="quiet", quiet_ms=1210,
+               attempts=1, outcome="accepted", send_ms=40, cut_to_accepted_ms=45, text="Crée un dossier Factures dans le projet Alpha."),
+            ev(30, "voice.live.user_turn", session_id=SESSION, turn_index=2, text="Et note aussi que la facture 42 manque.", chars=40,
+               fragments=7, speech_ms=2500, flush_reason="quiet", model_audio_age_ms_at_start=None, since_previous_turn_ms=20000)]
+    return [*rows, *extra]
+
+
+def converse_result(tmp_path, *extra: dict) -> dict:
+    events = list(review_module.bench.read_events(write_trace(tmp_path / "trace.jsonl", converse_events(*extra))))
+    begin, end = review_module.bench.launch_window(events, -1)
+    window = [e for e in events if e["_t"] >= begin]
+    return review_module.review(window, window="test", window_end=window[-1]["_t"], symphonia=None, begin=begin)
+
+
+def test_a_voice_that_does_not_delegate_retires_the_delegation_detectors(tmp_path):
+    result = converse_result(tmp_path)
+    ids = {a["id"] for a in result["anomalies"]}
+    assert {"D17", "D18"} <= ids
+    assert not ids & {"D1", "D2", "D13", "D14", "D16"}, "the delegation world is not judged on a session without delegation"
+    assert any(row["lane"] == "UTTERANCE" and "45 chars" in row["text"] for row in result["transcript"])
+
+
+def test_d17_a_person_turn_never_handed_to_the_brains_is_flagged(tmp_path):
+    result = converse_result(tmp_path)
+    (item,) = anomaly(result, "D17")["items"]
+    assert "40 chars said, no `voice.live.utterance_sent`" in item["text"] and "facture 42" in item["said"]
+
+
+def test_d17_failed_and_slow_hand_overs_are_flagged(tmp_path):
+    failed = ev(31.5, "voice.live.utterance_failed", level="error", session_id=SESSION, utterance_id=f"live:{SESSION}:2", chars=40, end_reason="quiet",
+                attempts=7, exception_type="ClientConnectorError", http_status=None, code=None, retryable=True, send_ms=20000)
+    slow = ev(11.4, "voice.live.utterance_sent", session_id=SESSION, utterance_id=f"live:{SESSION}:9", chars=5, end_reason="quiet", quiet_ms=1200,
+              attempts=3, outcome="accepted", send_ms=4000, cut_to_accepted_ms=4100, text="Merci.")
+    texts = " ".join(i["text"] for i in anomaly(converse_result(tmp_path, failed, slow), "D17")["items"])
+    assert "NOT handed to Core after 7 attempt(s)" in texts and "handed over slowly (4100 ms" in texts
+
+
+def test_d18_a_speak_publication_never_said_is_flagged_and_a_said_one_is_not(tmp_path):
+    queued = lambda t, ann: ev(t, "core.brain.symphonia.speech.received", announcement_id=ann, candidate_id="c", mode="spoken", verbatim=False,
+                               supersedes=[], outcome="queued", delivery="speak", withdrawn=[])
+    said = ev(21, "voice.speech.started", kind="result", work_id="speech_publication:speak:mann_said", speech_id="s1")
+    result = converse_result(tmp_path, queued(20, "mann_said"), said, queued(22, "mann_lost"), ev(400, "voice.lifecycle.state", state="active", code=None))
+    (item,) = anomaly(result, "D18")["items"]
+    assert "mann_lost" in item["text"] and "never said" in item["text"]
+

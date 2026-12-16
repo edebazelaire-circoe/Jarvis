@@ -355,6 +355,24 @@ def test_what_voice_heard_goes_back_when_the_utterance_is_closed() -> None:
     assert [item.text for item in feed.take_batch()] == ["Et demain"]
 
 
+def test_what_voice_heard_no_longer_goes_back_once_symphonia_records_the_utterances_but_what_it_said_still_does() -> None:
+    """S12 : une voix qui envoie les tours de parole (`POST …/utterances`) ne dit plus ce qu'elle a entendu ; ce qu'elle a dit part toujours."""
+
+    sent_utterances = [False]
+    spoken: list[str] = []
+    feed = SpeechObservationFeed(session_id=lambda: MAESTRO, enabled=lambda: True, candidate_of=lambda aid: None,
+                                 on_confirmed_spoken=spoken.append, user_heard=lambda: not sent_utterances[0],
+                                 clock=lambda: datetime(2026, 12, 9, 9, 0, tzinfo=timezone.utc))
+    first = VoiceUserRecord(VoiceCorrelation(SESSION, turn_id="turn-1"), "tr-1", 1, "Bonjour Maestro.", True, UserCommitSource.PROVIDER)
+    feed.observe("conv", _snapshot(users=(first,)))
+    assert [item.kind for item in feed.take_batch()] == ["user_heard"]
+    sent_utterances[0] = True
+    second = VoiceUserRecord(VoiceCorrelation(SESSION, turn_id="turn-2"), "tr-2", 1, "Crée un dossier.", True, UserCommitSource.PROVIDER)
+    said = _speech("s-said", confirmed="Très bien, c'est noté.")
+    feed.observe("conv", _snapshot(users=(first, second), speeches=(said,)))
+    assert [(item.kind, item.text) for item in feed.take_batch()] == [("voice_output", "Très bien, c'est noté.")]
+
+
 def test_nothing_leaves_while_speech_is_not_bound_and_batches_hold_32_at_most() -> None:
     feed, _ = _feed(enabled=False)
     many = [_speech(f"s-{index}", confirmed=f"Phrase {index}.") for index in range(40)]
@@ -394,7 +412,7 @@ def _brains_with_speech_bound() -> dict:
     return payload
 
 
-async def test_the_long_poll_feeds_quiet_context_at_once_and_speech_after_the_turn(symphonia, tmp_path):
+async def test_the_long_poll_feeds_quiet_context_and_speech_at_once_even_during_a_pa_turn(symphonia, tmp_path):
     symphonia.default_script = TurnScript(delay_s=0.6)
     backend, journal = backend_for(symphonia, tmp_path)
     try:
@@ -405,11 +423,11 @@ async def test_the_long_poll_feeds_quiet_context_at_once_and_speech_after_the_tu
                                                          expires_in=600)))
         symphonia.queue_publication(**_split(wire("cand-ctx", "silent_context", ("Rendez-vous à 14 h 30.",))))
         quiet = await asyncio.wait_for(backend.next_notices(), 5)  # during the turn: the quiet one passes
-        relay = asyncio.ensure_future(backend.next_notices())
-        await until(lambda: journal.of("announcement.held"))
-        assert not relay.done(), "a spoken publication waits for the turn in flight"
+        # S12 (G4) : « la parole sort dès que la voix est libre » -- aucun tour du PA en vol ne la retient plus.
+        spoken = await asyncio.wait_for(backend.next_notices(), 5)
+        assert not turn.done(), "the publication did not wait for the PA turn"
         await asyncio.wait_for(turn, 5)
-        spoken = await asyncio.wait_for(relay, 5)
+        assert not journal.of("announcement.held")
     finally:
         await backend.close()
 
