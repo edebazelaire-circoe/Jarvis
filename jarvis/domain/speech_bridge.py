@@ -211,6 +211,37 @@ def progress_slot(correlation_id: str) -> str:
     return f"{PROGRESS_WORK_PREFIX}slot:{_progress_digest(correlation_id)}"
 
 
+#: Un point d'étape de Symphonia (Slice 11) est une publication `speak` ordinaire dont le `candidate_id` est
+#: `progress:<turn_id>:<n>`. Jarvis la dit avec le cadre `LIVE_PROGRESS_FRAME`, jamais après un résultat du même tour.
+PROGRESS_CANDIDATE_PREFIX = "progress:"
+_PROGRESS_CANDIDATE = re.compile(r"progress:([A-Za-z0-9_.:-]{1,128}):(\d{1,6})")
+PROGRESS_PUBLICATION_WORK_PREFIX = PROGRESS_WORK_PREFIX + "pub:"
+
+
+def parse_progress_candidate(candidate_id: object) -> tuple[str, int] | None:
+    """`(turn_id, n)` d'un candidat `progress:<turn_id>:<n>`, sinon `None`."""
+
+    match = _PROGRESS_CANDIDATE.fullmatch(candidate_id) if isinstance(candidate_id, str) else None
+    return None if match is None else (match.group(1), int(match.group(2)))
+
+
+def progress_publication_work_id(announcement_id: str) -> str:
+    """Le `work_id` d'un point d'étape publié par Speech : `speech_progress:pub:<annonce>` (garde le lien à l'annonce)."""
+
+    if not _ANNOUNCEMENT_ID.fullmatch(announcement_id):
+        raise ValueError("a progress publication needs an announcement id")
+    return PROGRESS_PUBLICATION_WORK_PREFIX + announcement_id
+
+
+def parse_progress_publication_work_id(work_id: object) -> str | None:
+    """L'`announcement_id` d'un `work_id` de point d'étape publié, sinon `None`."""
+
+    if not isinstance(work_id, str) or not work_id.startswith(PROGRESS_PUBLICATION_WORK_PREFIX):
+        return None
+    announcement_id = work_id[len(PROGRESS_PUBLICATION_WORK_PREFIX):]
+    return announcement_id if _ANNOUNCEMENT_ID.fullmatch(announcement_id) else None
+
+
 def is_progress_work_id(work_id: object) -> bool:
     return isinstance(work_id, str) and work_id.startswith(PROGRESS_WORK_PREFIX)
 
@@ -369,10 +400,23 @@ class BridgeItem:
     text: str
     slot: str
     expires_at: datetime | None
+    #: Le tour du PA que cette publication concerne (`turn_id` de l'annonce, sinon la référence `home_turn`).
+    turn_id: str | None = None
+
+    @property
+    def progress_turn(self) -> str | None:
+        """Le tour d'un point d'étape (`progress:<turn_id>:<n>`) ; `None` pour toute autre publication."""
+
+        parsed = parse_progress_candidate(self.candidate_id)
+        return None if parsed is None or self.delivery is Delivery.QUIET else parsed[0]
 
     @property
     def work_id(self) -> str | None:
-        return None if self.delivery is Delivery.QUIET else publication_work_id(self.delivery, self.announcement_id)
+        if self.delivery is Delivery.QUIET:
+            return None
+        if self.progress_turn is not None:
+            return progress_publication_work_id(self.announcement_id)
+        return publication_work_id(self.delivery, self.announcement_id)
 
     def ttl_s(self, now: datetime) -> float | None:
         if self.expires_at is None:
@@ -468,7 +512,8 @@ class PublicationInbox:
         self._remember(self._fingerprints, cid, digest)
         text = line if delivery is Delivery.QUIET else spoken_text(publication, announcement.content)
         revised = self._pending.pop(cid, None) is not None
-        self._pending[cid] = BridgeItem(aid, cid, delivery, text, slot, expires_at)
+        turn = announcement.turn_id or next((ref.ref for ref in publication.source_refs if ref.kind == "home_turn"), None)
+        self._pending[cid] = BridgeItem(aid, cid, delivery, text, slot, expires_at, turn)
         self.received += 1
         while len(self._pending) > self.MAX_PENDING:
             self._pending.popitem(last=False)
@@ -531,7 +576,8 @@ class PublicationInbox:
 __all__ = [
     "BRAIN_CONTEXT_REQUESTED", "BridgeItem", "CONTEXT_BRIEFING_KEY", "Delivery", "EVENT_INTERRUPT_REASON",
     "EVENT_INTERRUPT_WORK_PREFIX", "LIVE_EVENT_FRAME", "LIVE_OPENING_FRAME", "LIVE_OPENING_RECAP_FRAME", "OPENING_RECAP_WORK_PREFIX", "is_opening_recap_work_id", "opening_recap_work_id", "LIVE_QUESTION_FRAME",
-    "LIVE_PROGRESS_FRAME", "LIVE_SPEAK_FRAME", "LIVE_VERBATIM_FRAME", "MAX_BRIEFING_CHARS",
+    "LIVE_PROGRESS_FRAME", "PROGRESS_CANDIDATE_PREFIX", "PROGRESS_PUBLICATION_WORK_PREFIX", "parse_progress_candidate",
+    "parse_progress_publication_work_id", "progress_publication_work_id", "LIVE_SPEAK_FRAME", "LIVE_VERBATIM_FRAME", "MAX_BRIEFING_CHARS",
     "NOTICE_CHANNEL_KEY", "NOTICE_CHANNEL_QUIET", "OPENING_BY_VOICE_TURN_TEXT", "OPENING_TEXT", "OPENING_WORK_PREFIX",
     "PublicationInbox", "QUESTION_OPENED_WORK_PREFIX", "QUESTION_SLOT_PREFIX", "QUIET_HEADER", "PROGRESS_WORK_PREFIX",
     "Receipt", "STANDING_HEADER", "briefing_line", "event_interrupt_work_id",

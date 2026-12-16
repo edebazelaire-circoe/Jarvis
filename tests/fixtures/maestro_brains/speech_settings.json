@@ -4,7 +4,9 @@
     "rebrief_max_items": 6,
     "hot_path_max_tool_calls": 2,
     "task_query_max_per_wake": 0,
-    "briefing_deadline_ms": 12000
+    "briefing_deadline_ms": 12000,
+    "run_model": "opus-5.5-claude",
+    "run_reasoning": "balanced"
   },
   "bounds": {
     "hot_path_max_tool_calls": [

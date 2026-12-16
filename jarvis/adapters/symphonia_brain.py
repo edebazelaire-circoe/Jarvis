@@ -69,7 +69,7 @@ from jarvis.core.speech_observations import SpeechObservationFeed
 from jarvis.domain.maestro_brains import BRAINS_PATH, BrainsSnapshot, SpeechAnnouncement, observations_request
 from jarvis.domain.speech_bridge import (
     NOTICE_CHANNEL_KEY, NOTICE_CHANNEL_QUIET, OPENING_BY_VOICE_TURN_TEXT, OPENING_TEXT,
-    BridgeItem, PublicationInbox, event_interrupt_work_id, opening_work_id,
+    BridgeItem, Delivery, PublicationInbox, event_interrupt_work_id, opening_work_id, progress_slot,
     question_opened_work_id, question_slot_key, quiet_context_texts,
 )
 from jarvis.domain.brain_notice import MAX_NOTICE_TTL_S, MIN_NOTICE_TTL_S
@@ -401,6 +401,8 @@ class SymphoniaConnection:
             user_heard=lambda: not self.utterances_sent)
         #: Vrai dès qu'un tour de parole a été reçu de la voix (Slice 12) : Symphonia les enregistre elle-même.
         self.utterances_sent = False
+        #: Tours du PA dont un résultat de Speech a été remis à la voix (bornée) : `progress:<tour>:<n>` ne se dit plus après.
+        self.resulted_turns: OrderedDict[str, None] = OrderedDict()
         self._observations_ready = asyncio.Event()
         self._observation_task: asyncio.Task[None] | None = None
         #: Slice 12 : boîte d'envoi des tours de parole (`POST …/utterances`) ; Symphonia les enregistre elle-même, donc
@@ -994,6 +996,14 @@ class SymphoniaConnection:
         if isinstance(deadline_ms, int) and not isinstance(deadline_ms, bool) and deadline_ms > 0:
             self.briefing_deadline_s = deadline_ms / 1000.0
 
+    def note_result_turn(self, turn_id: str) -> None:
+        """Un résultat de Speech est remis pour ce tour du PA : ses points d'étape suivants ne se disent plus."""
+
+        self.resulted_turns.pop(turn_id, None)
+        self.resulted_turns[turn_id] = None
+        while len(self.resulted_turns) > 256:
+            self.resulted_turns.popitem(last=False)
+
     @property
     def speech_brain_bound(self) -> bool | None:
         """Le rôle Speech lu au dernier rafraîchissement ; `None` avant toute lecture réussie."""
@@ -1472,7 +1482,8 @@ class SymphoniaPersonalAssistantBrainBackend:
                              if item.kind == ANNOUNCEMENT_KIND_QUESTION_OPENED),
                            *self._legacy_report_notices([item for item in announcements
                                                          if item.kind != ANNOUNCEMENT_KIND_QUESTION_OPENED]),
-                           *(self._spoken_notice(item, connection.now()) for item in ready)]
+                           *(self._spoken_notice(item, connection.now(), resulted=self._resulted_in(ready))
+                             for item in ready)]
                 notices = [item for item in notices if item is not None]
                 if notices:
                     return tuple(notices)
@@ -1548,13 +1559,35 @@ class SymphoniaPersonalAssistantBrainBackend:
             notices.append({NOTICE_CHANNEL_KEY: NOTICE_CHANNEL_QUIET, "text": text, **data})
         return notices
 
-    def _spoken_notice(self, item: BridgeItem, now: datetime) -> dict[str, object] | None:
+    @staticmethod
+    def _resulted_in(items: list[BridgeItem]) -> frozenset[str]:
+        """Les tours dont un RÉSULTAT (publication parlée qui n'est pas un point d'étape) est dans ce lot."""
+
+        return frozenset(item.turn_id for item in items
+                         if item.turn_id and item.progress_turn is None and item.delivery is not Delivery.QUIET)
+
+    def _spoken_notice(self, item: BridgeItem, now: datetime,
+                       resulted: frozenset[str] = frozenset()) -> dict[str, object] | None:
         ttl = item.ttl_s(now)
         if ttl is not None and ttl < MIN_NOTICE_TTL_S:
             self._log_expired([item])
             return None
         data = {"announcement_id": item.announcement_id, "candidate_id": item.candidate_id,
                 "delivery": item.delivery.value, "slot": item.slot, "chars": len(item.text)}
+        turn = item.progress_turn
+        if turn is not None:
+            # Slice 12 / Slice 11 Symphonia : un point d'étape est une publication `speak` `progress:<tour>:<n>`, dit avec le
+            # cadre « Point d'étape », jamais après un résultat du même tour (déjà dit, ou dans ce lot).
+            if turn in self.connection.resulted_turns or turn in resulted:
+                self._emit("progress.dropped_after_result", "point d'étape de Symphonia non dit : le résultat du tour est déjà là",
+                           data={**data, "turn_id": turn})
+                return None
+            self._emit("progress.relayed", "point d'étape de Symphonia confié à la parole de Core (cadre « Point d'étape »)",
+                       data={**data, "turn_id": turn})
+            return {"text": item.text, "kind": SpeechKind.PROGRESS.value, "supersedes_key": progress_slot(turn),
+                    "ttl_s": None if ttl is None else min(ttl, MAX_NOTICE_TTL_S), "work_id": item.work_id}
+        if item.turn_id and item.delivery is not Delivery.QUIET:
+            self.connection.note_result_turn(item.turn_id)
         self._emit("speech.relayed", "publication de Speech confiée à la parole de Core", data=data)
         return {"text": item.text, "kind": SpeechKind.RESULT.value, "supersedes_key": item.slot,
                 "ttl_s": None if ttl is None else min(ttl, MAX_NOTICE_TTL_S), "work_id": item.work_id}
