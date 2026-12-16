@@ -241,6 +241,7 @@ class LiveExchangeTrace:
 
         end = max(value for value in (current.last_model_ns, current.last_user_ns, current.started_ns)
                   if value is not None)
+        closed_ns = self._clock_ns()
         record = {
             **self._ids(), "kind": kind, "close_reason": reason,
             "delegated": bool(current.delegations), "delegation_ids": list(current.delegations),
@@ -252,6 +253,10 @@ class LiveExchangeTrace:
             "response_ms": ms(current.first_model_ns, current.user_before_model_ns),
             "first_audio_ms": ms(current.first_audio_ns, current.user_before_model_ns or current.last_user_ns),
             "duration_ms": ms(end, current.started_ns),
+            # S9 (supervision): when it happened. The record is journaled at CLOSE, which can come long after the last
+            # activity (a delegated exchange closes when the PA answers): these place the exchange in time.
+            "started_ago_ms": ms(closed_ns, current.started_ns), "ended_ago_ms": ms(closed_ns, end),
+            "user_ended_ago_ms": ms(closed_ns, current.last_user_ns),
         }
         journal = self._journal_of()
         if journal is not None:
