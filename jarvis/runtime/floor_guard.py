@@ -87,6 +87,24 @@ def is_carry_on(text: str) -> bool:
     return all(word in _CARRY_ON_WORDS for word in words)
 
 
+_REJECTION = re.compile(
+    r"(?:\bc'est bon\b|\bj'ai compris\b|\bon a compris\b|\bta gueule\b|\bferme[- ]la\b|\btais[- ]toi\b|\barrete(?:z)?\b|\blaisse tomber\b|"
+    r"\blaissez tomber\b|\bon s'en fout\b|\bje m'en fous\b|\bok ok\b|\bstop\b|\bça suffit\b|\bca suffit\b|\bassez\b|\bj'ai deja entendu\b|"
+    r"\bj'ai deja compris\b|\bje sais deja\b|\bc'est deja dit\b|\bpas la peine\b|\bpas besoin\b)")
+REJECTION_MAX_WORDS = 9
+
+
+def is_rejection(text: str) -> bool:
+    """La personne a compris / ne veut plus l'entendre (« c'est bon », « j'ai compris », « arrête », « laisse tomber », « ta gueule ») :
+    ce que Maestro retenait ou allait redire est abandonné. Un tour court seulement : « arrête la lecture du board » est une demande."""
+
+    cleaned = re.sub(r"[?!.,;:…\"«»]", " ", _fold(text or ""))
+    words = cleaned.split()
+    if not words or len(words) > REJECTION_MAX_WORDS:
+        return False
+    return _REJECTION.search(" ".join(words)) is not None
+
+
 def subject_of(text: str, subject: str | None = None) -> str:
     """Le sujet d'une annonce : le champ `subject` de la publication s'il est là, sinon les premiers mots du texte."""
 
@@ -329,4 +347,4 @@ class AnnouncementHold:
 
 
 __all__ = ["AnnouncementHold", "DEFER", "FLOOR_HOLD_S", "HOLD", "PLAY", "FloorGuard", "GO_AHEAD_MAX_WORDS", "GRANT_S", "HOLD_AFTER_PERSON_S",
-           "SUBJECT_MAX_CHARS", "CARRY_ON_MAX_WORDS", "is_carry_on", "is_go_ahead", "subject_of"]
+           "SUBJECT_MAX_CHARS", "CARRY_ON_MAX_WORDS", "is_carry_on", "is_go_ahead", "is_rejection", "subject_of"]

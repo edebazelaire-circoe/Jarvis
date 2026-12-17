@@ -707,3 +707,139 @@ async def test_a_generated_but_never_played_reply_is_marked_unheard_in_the_excha
         assert exchange["model_chars"] > 0 and exchange["heard_chars"] == 0 and exchange["heard"] is False
     finally:
         await session.close()
+
+
+# ---------------------------------------------------------------------- S16b : ARRÊTER pendant une séance à garde de parole
+
+
+async def _stop_cleanly_after_cancelled_reader(*, with_held_reply: bool):
+    frontend = FakeVoiceFrontend()
+    session = await _session_with_turns(frontend)
+
+    async def consume():
+        async for _ in session.events():
+            pass
+
+    # Course réelle : la fermeture de `frontend.events()` demande plusieurs tours de boucle après l'annulation du lecteur ; `_close`
+    # relisait le fournisseur entre-temps (« events are single-consumer »). On ralentit cette fermeture.
+    real_events = frontend.events
+
+    async def slow_events():
+        agen = real_events()
+        try:
+            async for item in agen:
+                yield item
+        finally:
+            await asyncio.sleep(0.2)
+            await agen.aclose()
+
+    frontend.events = slow_events
+    skipped = []
+    session._trace_playback = lambda kind, message, data: skipped.append(kind) if kind == "voice.live.drain_skipped" else None
+    reader = asyncio.create_task(consume())
+    await asyncio.sleep(0.05)
+    if with_held_reply:
+        frontend.inject(_words(frontend, " merci"))
+        await asyncio.sleep(0.02)
+        frontend.inject(_audio(frontend, "held-reply"))  # retenue : la personne vient de parler
+        await asyncio.sleep(0.05)
+        assert session._held_outputs
+    reader.cancel()  # le pont est annulé par l'arrêt (ARRÊTER de la fenêtre)
+    await asyncio.gather(reader, return_exceptions=True)
+    result = await asyncio.wait_for(session.stop(), 5)
+    assert skipped == [], "l'arrêt a dû relire les évènements du fournisseur pendant qu'un lecteur les tenait encore"
+    return frontend, session, result
+
+
+@pytest.mark.parametrize("with_held_reply", [False, True])
+async def test_stop_after_the_reader_is_cancelled_is_clean_with_or_without_a_held_reply(with_held_reply):
+    """16:45:34 : `RuntimeError: VoiceFrontend events are single-consumer` à l'arrêt, processus Voix mort. Un seul lecteur des évènements
+    du fournisseur pendant toute la vie de la séance ; l'arrêt n'en relit jamais."""
+    frontend, session, result = await _stop_cleanly_after_cancelled_reader(with_held_reply=with_held_reply)
+    assert result is not None and session._closed
+    assert frontend._reader_active is False
+
+
+async def test_stop_while_the_reader_is_still_running_is_clean():
+    frontend = FakeVoiceFrontend()
+    session = await _session_with_turns(frontend)
+    seen = []
+
+    async def consume():
+        async for envelope in session.events():
+            seen.append(envelope)
+
+    reader = asyncio.create_task(consume())
+    await asyncio.sleep(0.05)
+    frontend.inject(_words(frontend, " bonjour"))
+    await asyncio.wait_for(session.stop(), 5)
+    await asyncio.wait_for(reader, 5)
+    assert session._closed and frontend._reader_active is False
+
+
+@pytest.mark.parametrize("with_held_reply", [False, True])
+async def test_closing_the_events_generator_releases_the_provider_reader_at_once(with_held_reply):
+    """Le pont abandonne `events()` pendant qu'il traite un évènement (le générateur est alors fermé par le ramasse-miettes, pas par une
+    annulation dans son `await`) : le générateur interne de la garde de parole et sa lecture du fournisseur devaient être fermés avant
+    que le lecteur soit déclaré fini. Sinon `_close` relisait `frontend.events()` : « events are single-consumer »."""
+    frontend = FakeVoiceFrontend()
+    session = await _session_with_turns(frontend)
+    agen = session.events()
+    frontend.inject(_words(frontend, " bonjour"))
+    if with_held_reply:
+        frontend.inject(_audio(frontend, "held-reply"))
+    first = await asyncio.wait_for(agen.__anext__(), 2)  # un évènement rendu au pont : on est suspendu au `yield`
+    assert first.message_type == "realtime.transcript_delta"
+    await agen.aclose()  # fermeture par le ramasse-miettes / le pont
+    assert frontend._reader_active is False, "le lecteur du fournisseur est resté pris après la fermeture de events()"
+    assert session._reading is False
+    result = await asyncio.wait_for(session.stop(), 5)
+    assert result is not None and session._closed
+
+
+@pytest.mark.parametrize("text", ["c'est bon", "Putain, c'est bon, j'ai compris", "arrête", "laisse tomber", "ta gueule", "on s'en fout", "ok ok",
+                                  "j'ai compris, merci"])
+def test_rejection_phrases_cancel(text):
+    from jarvis.runtime.floor_guard import is_rejection
+
+    assert is_rejection(text)
+
+
+@pytest.mark.parametrize("text", ["", "affiche-moi la page des boards", "arrête la lecture du board Vatinel et ouvre les notes de la veille s'il te plaît",
+                                  "note que c'est bon pour la réunion de demain matin avec toute l'équipe"])
+def test_real_requests_are_not_rejections(text):
+    from jarvis.runtime.floor_guard import is_rejection
+
+    assert not is_rejection(text)
+
+
+async def test_a_rejection_drops_the_unsaid_note_and_the_held_announcements_and_the_voice_is_not_told_again():
+    frontend = FakeVoiceFrontend()
+    session = await _session_with_turns(frontend)
+    cancelled = []
+    session.rejection_handler = cancelled.append
+    try:
+        await _cut_reply(frontend, session)
+        session._observe(_words(frontend, " putain c'est bon j'ai compris"))
+        session._utterances.cut("quiet")
+        await asyncio.sleep(0.1)
+        assert cancelled == ["rejection"]
+        assert _quiet_notes(frontend) == [] and not session._unsaid and not session._cut_outputs
+        assert list(session._floor_flush()) == [], "pas de reprise non plus : la personne ne veut plus l'entendre"
+    finally:
+        await session.close()
+
+
+async def test_the_unsaid_note_never_carries_what_the_person_already_heard():
+    frontend = FakeVoiceFrontend()
+    session = await _session_with_turns(frontend)
+    try:
+        session._recent_heard = "Le projet Vatinel est actif et aucune validation n'est attendue de votre part."
+        session._defer_unsaid("a", "aucune validation n'est attendue de votre part", "person_spoke")
+        await session._resume_unsaid()
+        assert _quiet_notes(frontend) == []
+        session._defer_unsaid("b", "Autre chose de nouveau à dire maintenant.", "person_spoke")
+        await session._resume_unsaid()
+        assert len(_quiet_notes(frontend)) == 1
+    finally:
+        await session.close()
