@@ -124,6 +124,8 @@ class LiveFrontendSession:
         self.floor_guard_enabled = self.converse_only
         #: Sorties retenues par la garde de parole : audio et transcript en attente, dans l'ordre d'arrivée.
         self._held_outputs: dict[str | None, list[tuple]] = {}
+        self._floor_wake = asyncio.Event()
+        self._floor_timer: asyncio.TimerHandle | None = None
         self._floor = FloorGuard(clock_ns=lambda: self._monotonic_ns(), on_event=self._on_floor_event)
         #: Rappel posé par l'ordonnanceur : la personne a donné la parole (« vas-y », « je t'écoute »), ce que Maestro retient part.
         self.go_ahead_handler = None
@@ -931,10 +933,16 @@ class LiveFrontendSession:
 
         if not self.floor_guard_enabled or not self._held_outputs:
             return
-        for output_id, verdict in self._floor.poll():
+        decided = self._floor.poll()
+        if self._held_outputs and any(self._floor.is_held(key) for key in self._held_outputs):
+            self._arm_floor_timer()  # une retenue reste ouverte : la personne a parlé entre-temps, nouveau reste à attendre
+        for output_id, verdict in decided:
             items = self._held_outputs.pop(output_id, [])
             if verdict != "release" or self._playback_suppressed:
                 continue
+            if self._utterances is not None:
+                # La réponse retenue commence maintenant, `FLOOR_HOLD_S` après le dernier mot : c'est la fin du tour de la personne.
+                self._utterances.voice_started(suppressed=False)
             for kind, first, second in items:
                 if kind == "env":
                     yield first
@@ -967,16 +975,22 @@ class LiveFrontendSession:
                 if verdict == HOLD:
                     # Retenue : l'audio attend, du début, que `FLOOR_HOLD_S` passe sans nouveau mot (`_floor_flush`).
                     self._held_outputs.setdefault(output_id, []).append(("audio", common, payload.audio.pcm))
+                    self._arm_floor_timer()
                     return
             yield from self._audio_envelopes(common, output_id, payload.audio.pcm)
         elif isinstance(payload, AssistantTranscriptDelta):
             envelope = ProtocolEnvelope(message_type="realtime.assistant_transcript_delta",
                                         payload={**common, "text": payload.delta})
-            if self.floor_guard_enabled and self._floor.is_muted(output_id):
-                return  # le transcript d'une réponse jetée n'est pas dit non plus (ni légendé, ni pris pour l'écho)
-            if self.floor_guard_enabled and self._floor.is_held(output_id):
-                self._held_outputs.setdefault(output_id, []).append(("env", envelope, None))
-                return
+            if self.floor_guard_enabled and payload.delta.strip():
+                # Les mots d'une réponse sont, comme son audio, le début d'une réponse : retenus tant que la personne parle, jetés
+                # avec elle (ni légendés, ni pris pour l'écho), rendus à la fin de la retenue.
+                verdict = self._floor.admit(output_id, 0)
+                if verdict == DROP:
+                    return
+                if verdict == HOLD:
+                    self._held_outputs.setdefault(output_id, []).append(("env", envelope, None))
+                    self._arm_floor_timer()
+                    return
             yield envelope
         elif isinstance(payload, UserTranscriptDelta):
             yield ProtocolEnvelope(message_type="realtime.transcript_delta",
@@ -999,16 +1013,16 @@ class LiveFrontendSession:
     async def events(self):
         self._reading = True
         self._reader_ended.clear()
-        quiet = 0
         try:
+            if self.floor_guard_enabled:
+                async for converted in self._events_with_floor():
+                    yield converted
+                return
+            quiet = 0
             async for event in self.frontend.events():
                 self._observe(event)
                 converted_any = False
                 for converted in self._legacy_events(event):
-                    converted_any = True
-                    yield converted
-                # Le fournisseur émet un bloc (même silencieux) toutes les 100 ms : chaque évènement fait avancer les retenues.
-                for converted in self._floor_flush():
                     converted_any = True
                     yield converted
                 # Un arriéré du fournisseur (séance liée pendant que la Voix se
@@ -1025,6 +1039,63 @@ class LiveFrontendSession:
             self._reading = False
             self._reader_ended.set()
 
+    async def _events_with_floor(self):
+        """Les évènements du fournisseur ET le réveil de la garde de parole (Slice 13).
+
+        Une réponse retenue part quand `FLOOR_HOLD_S` passe sans nouveau mot, même si le fournisseur n'envoie plus rien (une
+        courte réponse peut finir de s'écouler pendant la retenue) : un minuteur (`_arm_floor_timer`) lève `_floor_wake`."""
+
+        iterator = self.frontend.events().__aiter__()
+        pending = wake = None
+        quiet = 0
+        try:
+            while True:
+                pending = pending or asyncio.ensure_future(iterator.__anext__())
+                wake = wake or asyncio.ensure_future(self._floor_wake.wait())
+                done, _ = await asyncio.wait({pending, wake}, return_when=asyncio.FIRST_COMPLETED)
+                if wake in done:
+                    wake = None
+                    self._floor_wake.clear()
+                    for converted in self._floor_flush():
+                        yield converted
+                if pending in done:
+                    task, pending = pending, None
+                    try:
+                        event = task.result()
+                    except StopAsyncIteration:
+                        return
+                    self._observe(event)
+                    converted_any = False
+                    for converted in self._legacy_events(event):
+                        converted_any = True
+                        yield converted
+                    for converted in self._floor_flush():
+                        converted_any = True
+                        yield converted
+                    quiet = 0 if converted_any else quiet + 1
+                    if quiet >= READER_YIELD_EVERY:
+                        quiet = 0
+                        await asyncio.sleep(0)
+        finally:
+            for task in (pending, wake):
+                if task is not None and not task.done():
+                    task.cancel()
+            await asyncio.gather(*(t for t in (pending, wake) if t is not None), return_exceptions=True)
+
+    def _arm_floor_timer(self) -> None:
+        """Réveiller `events` quand la retenue la plus ancienne peut être décidée (reste du délai, puis une marge)."""
+
+        if self._closed:
+            return
+        age = self._floor.person_age_s()
+        delay = max(0.0, self._floor.hold_s - (age or 0.0)) + 0.01
+        if self._floor_timer is not None:
+            self._floor_timer.cancel()
+        try:
+            self._floor_timer = asyncio.get_running_loop().call_later(delay, self._floor_wake.set)
+        except RuntimeError:
+            self._floor_timer = None
+
     async def stop(self, reason: VoiceStopReason = VoiceStopReason.USER) -> VoiceOperationResult:
         if self._close_task is None:
             self._close_task = asyncio.create_task(self._close(reason), name="jarvis-live-session-close")
@@ -1036,6 +1107,8 @@ class LiveFrontendSession:
     async def _close(self, reason: VoiceStopReason) -> VoiceOperationResult:
         if self._closed:
             return self.stop_result
+        if self._floor_timer is not None:
+            self._floor_timer.cancel()
         if self._promise_task is not None:
             self._promise_task.cancel()
         if self._long_turn_task is not None:

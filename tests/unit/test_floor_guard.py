@@ -244,3 +244,35 @@ async def test_a_new_barge_in_during_the_append_still_stops_the_rest():
     text = " ".join(f"Point {index} du résultat complet du cerveau." for index in range(50))
     await session.speak(SpeechRequest(conversation_id="conversation", text=text, id="speech"), output_id="out")
     assert len([1 for kind, _, _ in frontend.calls if kind is VoiceOperationKind.SPOKEN_RESULT]) == 1
+
+
+async def test_a_short_held_reply_plays_after_the_hold_even_if_the_provider_sends_nothing_more():
+    """Une courte réponse finit de s'écouler pendant la retenue ; plus aucun évènement du fournisseur ne vient : un minuteur la rend."""
+    import time
+
+    frontend = FakeVoiceFrontend()
+    await _ready(frontend)
+    session = LiveFrontendSession(frontend, "live-session", converse_only=True)
+    received = []
+
+    async def consume():
+        async for envelope in session.events():
+            received.append((time.monotonic(), envelope.message_type))
+
+    reader = asyncio.create_task(consume())
+    try:
+        await asyncio.sleep(0)
+        frontend.inject(_words(frontend, " merci"))
+        await asyncio.sleep(0.05)
+        spoken_at = time.monotonic()
+        frontend.inject(_audio(frontend, "short-reply"))
+        await asyncio.sleep(0.3)
+        assert not [kind for _, kind in received if kind in {"realtime.output_started", "realtime.audio"}], "held, not played yet"
+        await asyncio.sleep(1.0)  # rien d'autre n'arrive du fournisseur
+        played = [(moment, kind) for moment, kind in received if kind in {"realtime.output_started", "realtime.audio"}]
+        assert [kind for _, kind in played] == ["realtime.output_started", "realtime.audio"]
+        assert played[0][0] - spoken_at <= FLOOR_HOLD_S + 0.15
+    finally:
+        reader.cancel()
+        await asyncio.gather(reader, return_exceptions=True)
+        await session.close()
