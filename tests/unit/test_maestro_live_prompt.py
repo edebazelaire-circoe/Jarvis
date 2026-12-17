@@ -15,18 +15,18 @@ TUTOIEMENT = re.compile(r"\b(tu|te|toi|ton|ta|tes|t')\b|t'écoute", re.IGNORECAS
 
 
 def test_the_rules_are_versioned_past_the_third_party_v1():
-    # v3 (maestro-fluid-conversation S4) : la voix converse ; v2 = v1.1 + briefing de Speech.
-    assert MAESTRO_LIVE_PROMPT_ID == "maestro.live.assistant.v3.1"
+    # v4 (maestro-fluid-conversation S12) : la voix converse seulement, rien n'est délégué.
+    assert MAESTRO_LIVE_PROMPT_ID == "maestro.live.assistant.v4"
 
 
 def test_the_speech_texts_given_to_voice_keep_one_entity_and_vous():
-    from jarvis.domain.speech_bridge import LIVE_PROGRESS_FRAME, NEUTRAL_ACK_TEXT
+    from jarvis.domain.speech_bridge import LIVE_PROGRESS_FRAME
 
     rules = MAESTRO_LIVE_OPERATING_RULES
     assert "at most say that you are waiting" not in rules
     speech_rule = rules[rules.index("Speech keeps your context"):]
     assert "assistant" not in speech_rule.split("At the very start")[0] and "never naming Speech" in speech_rule
-    for text in (NEUTRAL_ACK_TEXT, LIVE_PROGRESS_FRAME):
+    for text in (LIVE_PROGRESS_FRAME,):
         assert "assistant" not in text and not TUTOIEMENT.search(text), text
 
 
@@ -43,7 +43,7 @@ def test_maestro_says_vous_and_gives_no_tutoiement_example():
     assert 'with "vous", never "tu"' in rules
     quoted = re.findall(r'"([^"]+)"', rules)
     assert [example for example in quoted if TUTOIEMENT.search(example) and example != "tu"] == []
-    assert "Ok, très bien" in rules  # cité comme formule à proscrire
+    assert "C'est noté, ce sera fait" in rules  # l'exemple de confirmation d'une action est lui-même au vouvoiement
 
 
 def test_the_notices_speak_in_maestro_first_person_with_vous():
@@ -53,25 +53,27 @@ def test_the_notices_speak_in_maestro_first_person_with_vous():
         assert len(notice.encode("utf-8")) < 500
 
 
-def test_v3_makes_the_voice_the_conversation_and_keeps_the_delegation_rules():
-    """S4 (maestro-fluid-conversation F3-F5) : la voix converse seule, ne délègue que pour lire ou agir."""
+def test_v4_makes_the_voice_the_conversation_and_nothing_else():
+    """S12 (maestro-fluid-conversation G1) : la voix converse, ne délègue ni ne transmet, ne dit « c'est fait » que sur
+    publication ; elle dit ce que Speech publie et se tait pendant que la personne réfléchit."""
     rules = MAESTRO_LIVE_OPERATING_RULES
     for phrase in (
-        "You are the conversation",
+        "You are the conversation, and only the conversation",
+        "You have no tool",
         "Answer BY YOURSELF",
-        "You delegate ONLY in these cases",
-        "is NEVER a request and is never delegated",  # acquiescements
-        "a yes to your own question or offer",  # confirmation d'une offre = on agit
-        "the conversation goes on: you stay available",  # F4
-        "it reaches the work in progress",
-        "a progress point",  # F5
-        "your very first action is the client delegation tool call",  # reste de v2.4
-        "is NEVER said without a delegation made in the same turn",
-        "you are never silent: confirm in ONE short",  # v3.1
-        "Très bien, ce sera fait. Voulez-vous faire autre chose en attendant",
-        "Everything the person tells you that is meant for the work is delegated, whole",
+        "reaches the people who do the work anyway",
+        "C'est noté, ce sera fait. Voulez-vous autre chose en attendant ?",
+        "unless a commentary append says so",
+        "\"c'est fait\" belongs to a published result only",
+        "say once that you are looking",
+        "never repeat that you are looking",
+        "A commentary append that asks for a word-for-word reading is read exactly",
+        "Point d'étape",
         "stay completely silent",
+        "Quiet thinking appends are context notes, never a turn",
     ):
         assert phrase in rules, phrase
-    assert "ONLY in these cases" in rules and "Everything else needs a client delegation" not in rules  # v2.4 retirée
-    assert "If you hesitate, delegate" not in rules
+    # Everything of the delegation world is gone: the tool, the 4 s guard rule, « transmettre les explications ».
+    for gone in ("client delegation", "Delegation comes FIRST", "is delegated, whole", "nothing is lost"):
+        assert gone not in rules, gone
+    assert len(rules.encode("utf-8")) < 16384

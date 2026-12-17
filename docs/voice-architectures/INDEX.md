@@ -146,11 +146,14 @@ Maestro rules (`maestro.live.assistant.v2.4`, `domain/live_prompt.py`) and every
 the Symphonia PA; reflex exchanges are traced locally (`runtime/live_exchange_trace.py`). Contract:
 [symphonia-assistant-mode.md](../symphonia-assistant-mode.md) §§ 3 and 5 bis.
 
-Convergence and real-provider recette (2026-12-09, same task, Slice 05). The same French task list runs through Duplex
-1.1 and `continuous_brain` against one fake PA (`tests/integration/test_maestro_assistant_convergence.py`: one PA turn
-per business request in both, none for Duplex reflexes, no duplicate speech, failure said, one voice switch on the same
-PA conversation). The real-provider proof is `scripts/maestro_duplex_recette.py`, run on the Human's Windows PC; until
-it passes, the Duplex default is **shipped pending that recette**. Contract: symphonia-assistant-mode.md § 5 bis.
+Maestro Duplex only converses (task `maestro-fluid-conversation`, Slice 12). In Symphonia assistant mode GPT-Live declares no
+delegation and never acts: it converses and says what Speech publishes (`maestro.live.assistant.v4`). Each finished speaking turn
+(1.2 s of quiet after the last word, or the voice starting to answer, or the session closing) is sent verbatim, once, Voice -> Core
+(`POST /v1/conversations/<id>/utterances`) -> Symphonia (`POST /api/maestro/sessions/<id>/utterances`, same `utterance_id` replayed
+until acknowledged, 15 min bounded Core outbox), where the PA (acts in Symphonia or ignores) and the Speech Brain (alone feeds the
+voice) receive it in parallel. Review: [maestro-supervision.md](../maestro-supervision.md). The earlier convergence test of the two
+compositions is retired; the real-provider proof is `scripts/maestro_duplex_recette.py`, run on the Human's Windows PC. Local modes
+keep the client delegation described above.
 
 Original voices (Prompt-to-Voice, 2026-12-08, same task, Slice 03). Duplex reads its own voice selection
 (`live_voice`: a built-in name or a `voice_…` id of the local inventory `custom_voices`), separate from the shared

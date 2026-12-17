@@ -151,7 +151,7 @@ class OpenAILiveFrontend:
     def __init__(self, connector: LiveConnector, *, voice: str = "marin",
                  start_timeout_s: float = 15.0, ack_timeout_s: float = 15.0,
                  close_timeout_s: float = 5.0, queue_limit: int = 256,
-                 lifecycle_hooks=None) -> None:
+                 lifecycle_hooks=None, delegation: bool = True) -> None:
         if not callable(connector) or not isinstance(voice, str) or not voice.strip():
             raise ValueError("Live connector and voice are required")
         for value, name in ((start_timeout_s, "start"), (ack_timeout_s, "ack"), (close_timeout_s, "close")):
@@ -160,6 +160,9 @@ class OpenAILiveFrontend:
         if type(queue_limit) is not int or queue_limit < 1:
             raise ValueError("queue_limit must be positive")
         self._connector, self._voice = connector, voice
+        #: Vrai : `session.start` déclare la délégation client (modes locaux). Faux (Maestro, Slice 12, G1) : la voix converse
+        #: seulement, aucune délégation n'est déclarée et une `session.delegation.created` qui arriverait quand même est ignorée.
+        self._delegation = bool(delegation)
         self._start_timeout, self._ack_timeout, self._close_timeout = start_timeout_s, ack_timeout_s, close_timeout_s
         self._queue_limit = queue_limit
         self._events: deque[VoiceEvent] = deque()
@@ -361,13 +364,15 @@ class OpenAILiveFrontend:
             messages.append({"role": message.role.value, "content": [{"type": part_type, "text": message.text}]})
         if len(messages) > 128 or total > 8192:
             raise ValueError("Live initial context exceeds conservative token bound")
-        return {"type": "session.start", "event_id": event_id, "session": {
-            "model": config.mode.conversation_model.model_id, "instructions": instructions,
-            "delegation": {"type": "client"}, "audio": {
+        session: dict[str, object] = {
+            "model": config.mode.conversation_model.model_id, "instructions": instructions, "audio": {
                 "format": {"type": "audio/pcm", "rate": config.input_format.sample_rate_hz},
                 "output": {"voice": wire_voice(self._voice)},
             }, "store": False, "input": messages,
-        }}
+        }
+        if self._delegation:
+            session = {**session, "delegation": {"type": "client"}}
+        return {"type": "session.start", "event_id": event_id, "session": session}
 
     async def _read(self) -> None:
         try:
@@ -508,6 +513,8 @@ class OpenAILiveFrontend:
                 chunk = pcm[offset:offset + limit]
                 if not self._enqueue(AssistantAudioChunk(VoiceAudioChunk(chunk, self._config.input_format)), correlation=correlation, provider_event_id=provider_event):
                     return
+        elif kind == "session.delegation.created" and not self._delegation:
+            pass  # Maestro : la voix ne délègue jamais (G1) ; aucune délégation n'a été déclarée, celle-ci est ignorée
         elif kind == "session.delegation.created":
             delegation = value.get("delegation")
             if not isinstance(delegation, dict) or delegation.get("type") != "delegation" or delegation.get("target") != "client":

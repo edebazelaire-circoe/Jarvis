@@ -32,7 +32,7 @@ Join key: `core.brain.symphonia.turn_dispatched.turn_id` = the `assistant-<turn_
    with the origin of the end of turn: `provider_vad` or last word), request to first content p50 <= 15 s / p95 <= 30 s, a real progress
    point when the PA turn exceeds 10 s, 0 lost answers, <= 1 empty ack per request, 0 delegated acknowledgements. `NO DATA` = not measurable
    in this trace (never a pass).
-2. **Anomalies**, detectors D1 to D16, each with count, timestamps, evidence.
+2. **Anomalies**, detectors D1 to D18, each with count, timestamps, evidence.
 3. **Conversation transcript**: person (reassembled across all fragments, never cut), voice, `DELEGATE` (request sent to the PA),
    `PA ANSWER` (text, PA time, model, effort), `PROGRESS`, `SPEECH` lifecycle, `SPEECH-BRAIN` publications, `BARGE-IN`, `TRUNCATION`,
    `STATE` / `SESSION`. `~` = person text rebuilt from older logs.
@@ -62,6 +62,13 @@ Join key: `core.brain.symphonia.turn_dispatched.turn_id` = the `assistant-<turn_
 | D14 | delegated acknowledgement | request text only "ouais", "allo", "ok" |
 | D15 | Speech-brain runs failed or slow | non-completed status, rejected output, >= 20 s |
 | D16 | safety nets fired | `voice.live.long_turn_forwarded`, `forced_by_long_turn`, `voice.live.promise_guard` (S8 guards: the voice did not delegate on its own) |
+| D17 | person turn never handed to the brains (S12) | `voice.live.utterance_failed`; `utterance_sent` with `cut_to_accepted_ms` >= 3 s or more than one attempt; a person turn with no `utterance_sent` within 8 s of its end |
+| D18 | Speech SPEAK never said (S12) | `core.brain.symphonia.speech.received` (speak / verbatim, queued) with no `voice.speech.started` for its `speech_publication:<delivery>:<announcement_id>` within 120 s (or said that late) |
+
+**S12 (the voice only converses).** For a session whose `voice.live.session_config` says `delegation=none` (or that traced an utterance), the delegation
+detectors D1, D2, D13, D14 and D16 are **retired**: they describe a world with no delegation and would only fire falsely. D17 and D18 replace them. The
+scorecard keeps its rows; `Delegated acknowledgements` is trivially 0. The transcript gets an `UTTERANCE` lane (`voice.live.utterance_sent` / `_failed`).
+Older traces (delegation) are reviewed exactly as before.
 
 A `direct_answer_late` reason on `voice.speech.presentation_decided` (S8: a direct answer is never held for a later question) is visible in the
 trace, not a detector: its absence is what D1 checks.
@@ -78,6 +85,9 @@ trace, not a detector: its absence is what D1 checks.
 | `voice.live.delegation status=brain_turn_submitted` + `request_text` (<= 2000) | `LiveDelegationController` submit |
 | `core.brain.symphonia.turn.direct_answer` + `answer_text` (<= 1500); `progress.said` + `text` (<= 300) | `SymphoniaBrain` |
 | `voice.live.speech_truncated` + `speech_id`, `delegation_id` (no content) | `LiveFrontendSession._append_chunked` |
+| `voice.live.utterance_sent`: `utterance_id` (`live:<session>:<n>`), `chars`, `end_reason` (`quiet` / `voice_answered` / `session_closed`), `quiet_ms` (silence actually waited; the constant is `END_OF_TURN_QUIET_S` = 1.2 s in `runtime/live_utterances.py`), `attempts`, `outcome`, `send_ms`, `cut_to_accepted_ms`, `text` (<= 2000) | `LiveUtteranceSender` (Slice 12) |
+| `voice.live.utterance_failed`: `utterance_id`, `chars`, `end_reason`, `attempts`, `exception_type`, `http_status`, `code`, `retryable`, `send_ms`; `voice.live.utterance_truncated` (the turn exceeded 32 KiB / 4096 fragments) | `LiveUtteranceSender` (Slice 12) |
+| `core.brain.symphonia.utterance.queued/sent/retry/refused/dropped/replayed` (`utterance_id`, `attempt`, `send_ms`, `age_ms`, `task`, `speech`, `code`, `status`) | `UtteranceOutbox` (Core -> Symphonia, Slice 12) |
 
 No audio, key or secret is logged. Not added: a cause for `voice.lifecycle.state` flips (an existing test pins the exact payload); the review
 reports the flips and their timing.

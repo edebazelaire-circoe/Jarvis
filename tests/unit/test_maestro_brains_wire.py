@@ -127,6 +127,13 @@ def test_speech_settings_and_graph_states_parse() -> None:
     fixture = load("speech_settings.json")
     assert mb.parse_speech_settings(fixture["defaults"]) == mb.SPEECH_SETTING_DEFAULTS
     assert mb.parse_speech_settings(fixture["explicit"])["task_query_max_per_wake"] == 0
+    explicit = mb.parse_speech_settings(fixture["explicit"])
+    assert (explicit["run_model"], explicit["run_reasoning"]) == ("opus-5.5-claude", "balanced")
+    defaults = mb.parse_speech_settings(fixture["defaults"])
+    assert (defaults["run_model"], defaults["run_reasoning"]) == ("sonnet-5.5-claude", "rapid")
+    for bad in ({"run_model": ""}, {"run_model": 5}, {"run_reasoning": None}, {"run_model": "x" * 81}):
+        with pytest.raises(mb.WireError):
+            mb.parse_speech_settings(bad)
     for key, (low, high) in fixture["bounds"].items():
         assert mb.SPEECH_SETTING_RANGES[key] == (low, high)
     assert set(mb.ROLE_SETTING_KEYS["speech"]) == set(mb.SPEECH_SETTING_DEFAULTS)
@@ -134,7 +141,8 @@ def test_speech_settings_and_graph_states_parse() -> None:
     for payload in graphs.values():
         mb.validate_graph_state(payload)
     bound = {e["kind"]: (e["from"], e["to"], e["fallback"]) for e in graphs["speech_bound"]["edges"]}
-    assert bound["direct_answer"] == ("task", "voice", False) and "legacy_speech" not in bound  # F2
+    # S12 (G3) : le PA ne parle jamais à la voix : ni `direct_answer` (retiré du contrat partagé), ni repli quand Speech est liée.
+    assert "direct_answer" not in bound and "legacy_speech" not in bound and "direct_answer" not in mb.GRAPH_EDGE_KINDS
 
 
 def test_the_deadline_fallback_publication_parses_and_v1_publications_have_none() -> None:

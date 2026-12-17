@@ -1196,8 +1196,9 @@ async def test_a_poll_without_announcements_relays_nothing(symphonia, tmp_path):
     assert not journal.of("announcement.received")
 
 
-async def test_an_announcement_waits_for_the_turn_in_flight_then_comes_right_after(symphonia, tmp_path):
-    """Un tour de la personne est en vol chez le PA : l'annonce attend sa réponse, puis passe aussitôt."""
+async def test_an_announcement_goes_out_at_once_even_while_a_turn_is_in_flight(symphonia, tmp_path):
+    """Slice 12 (G4) : plus aucune annonce ne attend un tour du PA en vol : c'est l'ordonnanceur de la voix qui attend que
+    la voix et la personne se taisent. Le tour du PA continue sans elle."""
 
     symphonia.default_script = TurnScript(delay_s=0.6)
     backend, journal = backend_for(symphonia, tmp_path)
@@ -1206,16 +1207,15 @@ async def test_an_announcement_waits_for_the_turn_in_flight_then_comes_right_aft
         turn = asyncio.ensure_future(backend.run_turn(a_turn(), STATE, RecordingSink()))
         await until(lambda: dispatches(symphonia))
         symphonia.queue_announcement(REPORT)
-        relay = asyncio.ensure_future(backend.next_notices())
-        await until(lambda: journal.of("announcement.held"))
-        assert not relay.done()
+        notices = await asyncio.wait_for(backend.next_notices(), 5)
+        assert not turn.done(), "the announcement did not wait for the PA turn"
         result = await asyncio.wait_for(turn, 5)
-        notices = await asyncio.wait_for(relay, 5)
     finally:
         await backend.close()
 
     assert result.status is BrainRunStatus.COMPLETED
     assert [item["text"] for item in notices] == [REPORT]
+    assert not journal.of("announcement.held")
 
 
 async def test_a_real_core_says_the_announcement_like_an_answer_and_never_as_a_turn(symphonia, tmp_path):

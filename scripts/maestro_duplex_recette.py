@@ -431,6 +431,12 @@ class StubPA:
 
     def __init__(self) -> None:
         self.turns: list[str] = []
+        #: Slice 12 : les tours de parole que la voix remet à Core (`POST …/utterances`), tels quels.
+        self.utterances: list[str] = []
+
+    def submit_utterance(self, request):  # noqa: ANN001, ANN201
+        self.utterances.append(request.text)
+        return {"utterance_id": request.utterance_id, "status": "queued", "pending": 0}
 
     async def run_turn(self, turn, state, emit):  # noqa: ANN001 - Core préfère le contexte
         return await self.run_turn_with_context(turn, None, emit)
@@ -460,7 +466,7 @@ async def synthesize(key: str, text: str) -> bytes:
 async def step_delegation(key: str, model: str, out: Path, result: StepResult, *, wait_s: float) -> None:
     from aiohttp.test_utils import TestServer
     from jarvis.core.v2_app import JarvisCoreApplication
-    from jarvis.domain.v2 import SpeechRequest
+    from jarvis.domain.v2 import SpeechKind, SpeechRequest
     from jarvis.protocol.client import LocalCoreClient
     from jarvis.protocol.server import LocalProtocolServer
 
@@ -495,15 +501,13 @@ async def step_delegation(key: str, model: str, out: Path, result: StepResult, *
             if spoken_at is not None and recorder.last_voiced is not None and recorder.last_voiced > spoken_at \
                     and time.monotonic() - recorder.last_voiced > QUIET_S:
                 break  # GPT-Live a dit la réponse et s'est tu : la séance (facturée) s'arrête là
-            try:
-                envelope = await asyncio.wait_for(events.get(), 0.1)
-            except TimeoutError:
-                continue
-            if envelope.message_type == "brain.speech.requested" and spoken_at is None:
-                result.facts["pa_result_after_s"] = round(time.monotonic() - began, 2)
+            await asyncio.sleep(0.1)
+            if pa.utterances and spoken_at is None:
+                result.facts["utterance_after_s"] = round(time.monotonic() - began, 2)
                 spoken_at = time.monotonic()
-                # Ce que l'ordonnanceur ferait : la réponse du PA sur sa délégation.
-                await session.speak(SpeechRequest.from_payload(dict(envelope.payload)))
+                # Ce que Speech ferait : publier la réponse, que la voix dit en contexte de séance (jamais sur une délégation).
+                await session.speak(SpeechRequest(conversation_id=conversation_id, text=PA_ANSWER, kind=SpeechKind.RESULT,
+                                                  correlation_id="recette:speech"))
                 deadline = time.monotonic() + SPEAK_CAP_S
     finally:
         core.events.unsubscribe(events)
@@ -520,20 +524,24 @@ async def step_delegation(key: str, model: str, out: Path, result: StepResult, *
     result.journal = journal.rows
     facts = facts_of(recorder.sessions[0]) if recorder.sessions else {}
     facts["pa_turns"] = pa.turns
+    facts["utterances"] = pa.utterances
     commentary = [row for row in facts.get("appends", []) if row["channel"] == "commentary"]
     facts["commentary_segments"] = len(commentary)
-    facts["commentary_on_delegation"] = all(row["delegation_id"] in facts.get("delegations", []) for row in commentary)
+    facts["commentary_on_session"] = all(row["delegation_id"] is None for row in commentary)
     facts["commentary_max_utf8"] = max((row["utf8"] or 0 for row in commentary), default=0)
     timings = [row["data"] for row in journal.rows if row["kind"] == "voice.live.delegation"]
     facts["delegation_timings"] = [{key: row.get(key) for key in ("status", "submit_ms", "pa_result_ms",
                                                                    "first_audio_ms", "phase")} for row in timings]
     result.facts = facts
-    if not facts.get("delegations"):
-        result.failures.append("GPT-Live did not delegate the private question (no session.delegation.created)")
-    elif len(pa.turns) != 1:
-        result.failures.append(f"expected one PA turn, got {len(pa.turns)}")
-    if facts.get("delegations") and commentary and not facts["commentary_on_delegation"]:
-        result.failures.append("a commentary append was not on the delegation id")
+    if recorder.sessions and any(row.get("type") == "session.start" and row.get("delegation")
+                                 for row in recorder.sessions[0]):
+        result.failures.append("session.start declared a delegation: the voice must only converse")
+    if len(pa.utterances) != 1:
+        result.failures.append(f"expected the question handed over once as an utterance, got {len(pa.utterances)}")
+    if pa.turns:
+        result.failures.append(f"the voice handed a PA turn to Core ({len(pa.turns)}): it must only send utterances")
+    if commentary and not facts["commentary_on_session"]:
+        result.failures.append("a commentary append carried a delegation id")
     if commentary and (len(commentary) < 2 or not all(row["acked"] for row in commentary)):
         result.failures.append("the answer was not sent as several acknowledged segments")
 

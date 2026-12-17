@@ -1,0 +1,305 @@
+{
+  "_comment": "Contract fixture of POST /api/maestro/sessions/<maestro_session_id>/utterances (docs/concepts/maestro-brains.md § 16). Identical byte for byte in the Jarvis repository. 'valid' bodies are accepted (202); 'invalid' ones are refused with 'status' and error 'code' naming 'field' (details.field; a body that is not JSON at all names the field \"\" with details.reason not_json). A case carrying 'text_repeat' has its body 'text' generated: text_repeat.char repeated text_repeat.count times (UTF-8 bytes = count * bytes of the char). Responses: 'response_examples' are valid 202 bodies.",
+  "route": {
+    "method": "POST",
+    "path": "/api/maestro/sessions/{maestro_session_id}/utterances",
+    "headers": {
+      "X-Maestro-Protocol": "1"
+    },
+    "success_status": 202
+  },
+  "limits": {
+    "utterance_id_max_chars": 128,
+    "text_max_bytes": 32768,
+    "end_reasons": [
+      "quiet",
+      "voice_answered",
+      "session_closed"
+    ]
+  },
+  "valid": [
+    {
+      "case": "quiet_request",
+      "body": {
+        "utterance_id": "live:mae_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:1",
+        "text": "Crée-moi un projet qui s'appelle Cuisine.",
+        "started_at": "2026-12-16T11:31:02.120Z",
+        "ended_at": "2026-12-16T11:31:05.870Z",
+        "end_reason": "quiet"
+      }
+    },
+    {
+      "case": "voice_answered",
+      "body": {
+        "utterance_id": "live:mae_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:2",
+        "text": "Ouais.",
+        "started_at": "2026-12-16T11:31:02.120Z",
+        "ended_at": "2026-12-16T11:31:05.870Z",
+        "end_reason": "voice_answered"
+      }
+    },
+    {
+      "case": "session_closed_no_fraction",
+      "body": {
+        "utterance_id": "live:mae_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:3",
+        "text": "Crée-moi un projet qui s'appelle Cuisine.",
+        "started_at": "2026-12-16T11:40:00Z",
+        "ended_at": "2026-12-16T11:40:03Z",
+        "end_reason": "session_closed"
+      }
+    },
+    {
+      "case": "addressed_to_someone_else",
+      "body": {
+        "utterance_id": "live:mae_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:4",
+        "text": "Chéri, tu peux baisser la musique ? Merci.",
+        "started_at": "2026-12-16T11:31:02.120Z",
+        "ended_at": "2026-12-16T11:31:05.870Z",
+        "end_reason": "quiet"
+      }
+    },
+    {
+      "case": "text_at_the_limit",
+      "body": {
+        "utterance_id": "live:mae_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:5",
+        "text": null,
+        "started_at": "2026-12-16T11:31:02.120Z",
+        "ended_at": "2026-12-16T11:31:05.870Z",
+        "end_reason": "quiet"
+      },
+      "text_repeat": {
+        "char": "a",
+        "count": 32768
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "case": "not_an_object",
+      "status": 400,
+      "code": "maestro_utterance_invalid",
+      "field": "utterance",
+      "body": [
+        "hello"
+      ]
+    },
+    {
+      "case": "missing_text",
+      "status": 400,
+      "code": "maestro_utterance_invalid",
+      "field": "utterance",
+      "body": {
+        "utterance_id": "live:mae_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:1",
+        "started_at": "2026-12-16T11:31:02.120Z",
+        "ended_at": "2026-12-16T11:31:05.870Z",
+        "end_reason": "quiet"
+      }
+    },
+    {
+      "case": "unexpected_field",
+      "status": 400,
+      "code": "maestro_utterance_invalid",
+      "field": "utterance",
+      "body": {
+        "utterance_id": "live:mae_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:1",
+        "text": "Crée-moi un projet qui s'appelle Cuisine.",
+        "started_at": "2026-12-16T11:31:02.120Z",
+        "ended_at": "2026-12-16T11:31:05.870Z",
+        "end_reason": "quiet",
+        "speak": true
+      }
+    },
+    {
+      "case": "empty_utterance_id",
+      "status": 400,
+      "code": "maestro_utterance_invalid",
+      "field": "utterance_id",
+      "body": {
+        "utterance_id": "",
+        "text": "Crée-moi un projet qui s'appelle Cuisine.",
+        "started_at": "2026-12-16T11:31:02.120Z",
+        "ended_at": "2026-12-16T11:31:05.870Z",
+        "end_reason": "quiet"
+      }
+    },
+    {
+      "case": "utterance_id_too_long",
+      "status": 400,
+      "code": "maestro_utterance_invalid",
+      "field": "utterance_id",
+      "body": {
+        "utterance_id": "uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu",
+        "text": "Crée-moi un projet qui s'appelle Cuisine.",
+        "started_at": "2026-12-16T11:31:02.120Z",
+        "ended_at": "2026-12-16T11:31:05.870Z",
+        "end_reason": "quiet"
+      }
+    },
+    {
+      "case": "utterance_id_bad_alphabet",
+      "status": 400,
+      "code": "maestro_utterance_invalid",
+      "field": "utterance_id",
+      "body": {
+        "utterance_id": "live 1/2",
+        "text": "Crée-moi un projet qui s'appelle Cuisine.",
+        "started_at": "2026-12-16T11:31:02.120Z",
+        "ended_at": "2026-12-16T11:31:05.870Z",
+        "end_reason": "quiet"
+      }
+    },
+    {
+      "case": "text_not_a_string",
+      "status": 400,
+      "code": "maestro_utterance_invalid",
+      "field": "text",
+      "body": {
+        "utterance_id": "live:mae_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:1",
+        "text": 12,
+        "started_at": "2026-12-16T11:31:02.120Z",
+        "ended_at": "2026-12-16T11:31:05.870Z",
+        "end_reason": "quiet"
+      }
+    },
+    {
+      "case": "text_blank",
+      "status": 400,
+      "code": "maestro_utterance_invalid",
+      "field": "text",
+      "body": {
+        "utterance_id": "live:mae_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:1",
+        "text": "   \n",
+        "started_at": "2026-12-16T11:31:02.120Z",
+        "ended_at": "2026-12-16T11:31:05.870Z",
+        "end_reason": "quiet"
+      }
+    },
+    {
+      "case": "started_at_not_utc",
+      "status": 400,
+      "code": "maestro_utterance_invalid",
+      "field": "started_at",
+      "body": {
+        "utterance_id": "live:mae_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:1",
+        "text": "Crée-moi un projet qui s'appelle Cuisine.",
+        "started_at": "2026-12-16T11:31:02+01:00",
+        "ended_at": "2026-12-16T11:31:05.870Z",
+        "end_reason": "quiet"
+      }
+    },
+    {
+      "case": "ended_before_started",
+      "status": 400,
+      "code": "maestro_utterance_invalid",
+      "field": "ended_at",
+      "body": {
+        "utterance_id": "live:mae_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:1",
+        "text": "Crée-moi un projet qui s'appelle Cuisine.",
+        "started_at": "2026-12-16T11:31:02.120Z",
+        "ended_at": "2026-12-16T11:31:01.000Z",
+        "end_reason": "quiet"
+      }
+    },
+    {
+      "case": "unknown_end_reason",
+      "status": 400,
+      "code": "maestro_utterance_invalid",
+      "field": "end_reason",
+      "body": {
+        "utterance_id": "live:mae_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:1",
+        "text": "Crée-moi un projet qui s'appelle Cuisine.",
+        "started_at": "2026-12-16T11:31:02.120Z",
+        "ended_at": "2026-12-16T11:31:05.870Z",
+        "end_reason": "noise"
+      }
+    },
+    {
+      "case": "text_over_the_limit",
+      "status": 413,
+      "code": "maestro_utterance_too_long",
+      "field": "text",
+      "body": {
+        "utterance_id": "live:mae_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:1",
+        "text": null,
+        "started_at": "2026-12-16T11:31:02.120Z",
+        "ended_at": "2026-12-16T11:31:05.870Z",
+        "end_reason": "quiet"
+      },
+      "text_repeat": {
+        "char": "a",
+        "count": 32769
+      }
+    }
+  ],
+  "session_refusals": [
+    {
+      "case": "unknown_session",
+      "status": 404,
+      "code": "maestro_session_not_found"
+    },
+    {
+      "case": "closed_session",
+      "status": 409,
+      "code": "maestro_session_closed"
+    }
+  ],
+  "response_examples": [
+    {
+      "utterance_id": "live:mae_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:1",
+      "replayed": false,
+      "task": "started",
+      "speech": "woken"
+    },
+    {
+      "utterance_id": "live:mae_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:2",
+      "replayed": false,
+      "task": "grouped",
+      "speech": "woken"
+    },
+    {
+      "utterance_id": "live:mae_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:3",
+      "replayed": false,
+      "task": "started",
+      "speech": "unbound"
+    },
+    {
+      "utterance_id": "live:mae_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:1",
+      "replayed": true,
+      "task": "replayed",
+      "speech": "woken"
+    }
+  ],
+  "invalid_responses": [
+    {
+      "case": "replayed_with_task_started",
+      "payload": {
+        "utterance_id": "live:mae_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:1",
+        "replayed": true,
+        "task": "started",
+        "speech": "woken"
+      },
+      "field": "task"
+    },
+    {
+      "case": "unknown_speech_state",
+      "payload": {
+        "utterance_id": "live:mae_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:1",
+        "replayed": false,
+        "task": "started",
+        "speech": "asleep"
+      },
+      "field": "speech"
+    },
+    {
+      "case": "extra_field",
+      "payload": {
+        "utterance_id": "live:mae_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:1",
+        "replayed": false,
+        "task": "started",
+        "speech": "woken",
+        "answer": "ok"
+      },
+      "field": "utterance response"
+    }
+  ]
+}
