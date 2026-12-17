@@ -167,6 +167,8 @@ async def test_barge_in_latches_before_device_stop_and_rejects_new_id_and_late_t
         assert b"".join(device.writes) == b"\1\0" * 2400
         previous_writes = list(device.writes)
         audio.stop_output = held_stop
+        session._observe(frontend.event(AssistantAudioChunk(VoiceAudioChunk(b"\1\0" * 2400)),
+            correlation=VoiceCorrelation("live-session", output_id="before-interruption")))
         interruption = asyncio.create_task(bridge._barge_in())
         await entered.wait()
         assert session.playback_suppressed
@@ -177,7 +179,8 @@ async def test_barge_in_latches_before_device_stop_and_rejects_new_id_and_late_t
         # A new input can cause the adapter to allocate another local output ID.
         session._observe(frontend.event(UserTranscriptDelta("input", "new question", 1),
             correlation=VoiceCorrelation("live-session")))
-        for identity in ("after-input", "before-interruption", "another-local-output"):
+        # S16 : seule la queue de la sortie coupée reste verrouillée ; la réponse au tour suivant se joue (autre test).
+        for identity in ("before-interruption",):
             event = frontend.event(AssistantAudioChunk(VoiceAudioChunk(b"\1\0" * 2400)),
                 correlation=VoiceCorrelation("live-session", output_id=identity))
             session._observe(event)
@@ -271,17 +274,24 @@ async def test_a_spoken_result_requested_after_a_barge_in_is_audible_again():
         await session.close()
 
 
-async def test_the_latch_holds_without_a_spoken_result_whatever_the_input_or_the_output_id():
+async def test_the_latch_holds_the_tail_of_the_cut_output_but_the_reply_to_the_next_turn_plays():
+    """S16 (17/12/2026 10:47-10:54) : le verrou ne couvre que la queue de la sortie coupée. Une sortie NOUVELLE, après que la personne
+    a reparlé, est la réponse à son tour suivant : elle se joue (avant : générée puis jetée, la voix muette jusqu'à ARRÊTER)."""
     frontend = _AckFrontend()
     await ready(frontend)
     session = LiveFrontendSession(frontend, "live-session")
     try:
+        session._observe(_chunk(frontend, "cut-output", 4000))
         session.suppress_playback_until_session_end()
+        assert not any(session._legacy_events(_chunk(frontend, "cut-output", 4000)))  # la queue
+        # une sortie nouvelle SANS que la personne ait reparlé : encore la queue possible
+        assert not any(session._legacy_events(_chunk(frontend, "unknown-before-words", 4000)))
         session._observe(frontend.event(UserTranscriptDelta("input", "nouvelle question", 1),
                                         correlation=VoiceCorrelation("live-session")))
-        for identity in ("after-input", "another-local-output", "third"):
-            assert not any(session._legacy_events(_chunk(frontend, identity, 4000)))
-        assert session.playback_suppressed
+        assert not any(session._legacy_events(_chunk(frontend, "cut-output", 4000)))  # toujours la queue
+        reply = list(session._legacy_events(_chunk(frontend, "after-input", 4000)))
+        assert [item.message_type for item in reply] == ["realtime.output_started", "realtime.audio"]
+        assert not session.playback_suppressed
     finally:
         await session.close()
 

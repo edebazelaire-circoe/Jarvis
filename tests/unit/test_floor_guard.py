@@ -365,9 +365,9 @@ async def test_only_one_unsaid_survives_and_two_short_ones_merge():
         await session._resume_unsaid()
         assert "Première idée. Seconde idée." in _quiet_notes(frontend)[0]
         session._defer_unsaid("c", "x" * 300, "person_spoke")
-        session._defer_unsaid("d", "Dernière.", "person_spoke")
+        session._defer_unsaid("d", "Dernière idée plus longue.", "person_spoke")
         await session._resume_unsaid()
-        assert "Dernière." in _quiet_notes(frontend)[1] and "xxx" not in _quiet_notes(frontend)[1]
+        assert "Dernière idée plus longue." in _quiet_notes(frontend)[1] and "xxx" not in _quiet_notes(frontend)[1]
     finally:
         await session.close()
 
@@ -451,7 +451,7 @@ async def test_a_person_who_keeps_talking_across_several_pauses_gets_no_reply_lo
         for index in range(6):
             session._observe(_words(frontend, f" mot{index}"))
             clock.advance(0.1)
-            for event in (_said(frontend, f"reply-{index}", f"Réponse {index}."), _audio(frontend, f"reply-{index}")):
+            for event in (_said(frontend, f"reply-{index}", f"Réponse numéro {index}."), _audio(frontend, f"reply-{index}")):
                 session._observe(event)
                 assert list(session._legacy_events(event)) == []
             clock.advance(0.1)
@@ -464,7 +464,7 @@ async def test_a_person_who_keeps_talking_across_several_pauses_gets_no_reply_lo
         session._utterances.cut("quiet")
         await asyncio.sleep(0.1)
         [note] = _quiet_notes(frontend)
-        assert "Réponse 5." in note
+        assert "Réponse numéro 5." in note
         # la sortie du fournisseur qui suit la note est sa réponse à la note : jamais un nouveau « non dit »
         event = _said(frontend, "after-note", "Ah oui.")
         session._observe(event)
@@ -568,5 +568,142 @@ async def test_the_reply_the_provider_gives_to_a_carry_on_turn_is_swallowed_and_
         out = list(session._floor_flush())
         assert {e.payload["output_id"] for e in out if e.message_type == "realtime.audio"} == {"reply-resume1"}
         assert not [e for e in out if e.message_type == "realtime.assistant_transcript_delta"], "pas de « ah ok »"
+    finally:
+        await session.close()
+
+
+# ---------------------------------------------------------------------- Slice 16 : la réponse au tour suivant se joue, rien n'est « dit » sans être joué
+
+
+class _RecordingDispatcher:
+    def __init__(self):
+        self.events = []
+
+    def observe(self, event):
+        self.events.append(event)
+
+    def local(self, *args, **kwargs):
+        pass
+
+    dropped = 0
+
+    async def close(self):
+        pass
+
+
+def _kinds(dispatcher):
+    return [type(event.payload).__name__ for event in dispatcher.events]
+
+
+async def test_after_a_barge_in_the_reply_to_the_next_question_is_heard():
+    """10:49:51 « T'es là » -> « Oui, je suis là » généré à 10:49:55 et jeté par le verrou : la voix muette, ARRÊTER à chaque fois."""
+    frontend = FakeVoiceFrontend()
+    session = await _session_with_turns(frontend)
+    clock = Clock()
+    session._monotonic_ns = clock
+    session._utterances._clock_ns = clock
+    try:
+        await _cut_reply(frontend, session)
+        assert session.playback_suppressed
+        clock.advance(3.0)
+        session._observe(_words(frontend, " Dis donc tu es là ?"))
+        clock.advance(0.1)
+        for event in (_said(frontend, "answer", "Oui, je suis là."), _audio(frontend, "answer")):
+            session._observe(event)
+            assert list(session._legacy_events(event)) == []  # retenue 0,9 s, comme toute réponse
+        clock.advance(1.0)
+        played = list(session._floor_flush())
+        assert [e.message_type for e in played if e.message_type != "realtime.assistant_transcript_delta"] == ["realtime.output_started", "realtime.audio"]
+        assert not session.playback_suppressed
+    finally:
+        await session.close()
+
+
+async def test_only_played_words_are_reported_as_said_to_core():
+    frontend = FakeVoiceFrontend()
+    session = await _session_with_turns(frontend)
+    dispatcher = _RecordingDispatcher()
+    session._dispatcher = dispatcher
+    clock = Clock()
+    session._monotonic_ns = clock
+    try:
+        session._observe(_words(frontend, " je pense que"))
+        clock.advance(0.2)
+        for event in (_said(frontend, "reply", "Réponse jamais entendue."), _audio(frontend, "reply")):
+            session._observe(event)
+            list(session._legacy_events(event))
+        before = len(dispatcher.events)
+        clock.advance(0.3)
+        session._observe(_words(frontend, " en fait non"))  # elle reprend : la réponse est différée
+        clock.advance(0.2)
+        list(session._floor_flush())
+        assert [k for k in _kinds(dispatcher)[before:] if k != "UserTranscriptDelta"] == [], "rien de la réponse différée n'est rapporté"
+        clock.advance(2.0)  # un vrai silence, puis une réponse qui se joue
+        for event in (_said(frontend, "ok", "Voici ma réponse."), _audio(frontend, "ok")):
+            session._observe(event)
+            list(session._legacy_events(event))
+        clock.advance(1.0)
+        list(session._floor_flush())
+        assert "AssistantTranscriptDelta" in _kinds(dispatcher) and "AssistantAudioChunk" in _kinds(dispatcher)
+        texts = [e.payload.delta for e in dispatcher.events if type(e.payload).__name__ == "AssistantTranscriptDelta"]
+        assert texts == ["Voici ma réponse."]
+    finally:
+        await session.close()
+
+
+async def test_a_muted_tail_after_a_barge_in_is_not_reported_as_said():
+    frontend = FakeVoiceFrontend()
+    session = await _session_with_turns(frontend)
+    dispatcher = _RecordingDispatcher()
+    try:
+        await _cut_reply(frontend, session)
+        session._dispatcher = dispatcher
+        tail = frontend.event(AssistantAudioChunk(VoiceAudioChunk((5000).to_bytes(2, "little") * 2400)),
+                              correlation=VoiceCorrelation("live-session", output_id="reply"))
+        session._observe(tail)
+        assert list(session._legacy_events(tail)) == []
+        session._observe(_said(frontend, "reply", " la fin de la phrase"))
+        assert _kinds(dispatcher) == [], "la queue coupée n'est ni jouée ni rapportée"
+    finally:
+        await session.close()
+
+
+def test_fragment_outputs_are_neither_exchanges_nor_unsaid():
+    from jarvis.runtime.live_exchange_trace import LiveExchangeTrace
+
+    records = []
+
+    class Journal:
+        def emit(self, kind, message, *, level="info", data=None):
+            records.append((kind, data))
+
+    clock = Clock()
+    trace = LiveExchangeTrace(lambda: Journal(), lambda: {}, clock_ns=clock)
+    trace.user_delta(" Non mais oublie Jarvis")
+    trace.model_delta("Maestro ?")  # le fragment du fournisseur sur une pause
+    trace.user_delta(" oublie")  # la personne reprend : l'échange se ferme
+    trace.close("session_closed")
+    first = [data for kind, data in records if kind == "voice.live.exchange"][0]
+    assert first["model_text"] == "" and first["kind"] == "unanswered" and first["heard"] is False
+
+
+async def test_a_generated_but_never_played_reply_is_marked_unheard_in_the_exchange():
+    frontend = FakeVoiceFrontend()
+    session = await _session_with_turns(frontend)
+    records = []
+
+    class Journal:
+        def emit(self, kind, message, *, level="info", data=None):
+            records.append((kind, data))
+
+    session.journal = Journal()
+    clock = Clock()
+    session._monotonic_ns = clock
+    try:
+        session._observe(_words(frontend, " une question assez longue"))
+        session._observe(_said(frontend, "r", "Une réponse complète que personne n'entendra."))
+        session.exchanges.close("test")
+        [exchange] = [data for kind, data in records if kind == "voice.live.exchange"]
+        assert exchange["model_chars"] > 0 and exchange["heard_chars"] == 0 and exchange["heard"] is False
     finally:
         await session.close()
