@@ -26,6 +26,7 @@ from datetime import datetime
 from enum import StrEnum
 import hashlib
 import re
+import time
 
 from jarvis.domain.maestro_brains import SpeechAnnouncement, SpeechPublication
 
@@ -456,6 +457,8 @@ def _fingerprint(delivery: Delivery, content: str) -> str:
     return hashlib.sha256(f"{delivery.value}\0{content}".encode("utf-8")).hexdigest()[:32]
 
 
+#: Un contenu déjà entendu en entier n'est pas redit sous un autre candidat avant ce délai (secondes).
+REVOICE_WINDOW_S = 600.0
 ANNOUNCE_SUFFIX = " (Speech a demandé de l'annoncer à la personne)"
 
 
@@ -517,6 +520,13 @@ class PublicationInbox:
         while len(self._standing) > self.MAX_STANDING:
             self._standing.popitem(last=False)
         digest = _fingerprint(delivery, announcement.content)
+        spoken_at = self._spoken.get(digest)
+        if (delivery is not Delivery.QUIET and spoken_at is not None and self._fingerprints.get(cid) != digest
+                and time.monotonic() - spoken_at <= REVOICE_WINDOW_S):
+            # S16e (20:17:33 puis 20:18:11 : « la réunion Vatinel… » publiée sous deux candidats, dite trois fois en 2 minutes) : le même contenu
+            # déjà entendu EN ENTIER, sous un autre candidat, n'est pas redit de soi-même.
+            self._remember(self._fingerprints, cid, digest)
+            return Receipt("already_spoken", aid, cid, delivery, tuple(withdrawn))
         if self._fingerprints.get(cid) == digest:
             outcome = "already_spoken" if digest in self._spoken else "duplicate"
             return Receipt(outcome, aid, cid, delivery, tuple(withdrawn))
@@ -582,7 +592,7 @@ class PublicationInbox:
 
         digest = self._fingerprints.get(candidate_id)
         if digest is not None:
-            self._remember(self._spoken, digest, None)
+            self._remember(self._spoken, digest, time.monotonic())
         standing = self._standing.get(candidate_id)
         if standing is not None and ANNOUNCE_SUFFIX in standing.line:
             # Dit et entendu : le briefing d'une séance neuve ne demande plus de l'annoncer (la voix le redisait à chaque ouverture).

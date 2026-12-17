@@ -147,7 +147,7 @@ the Symphonia PA; reflex exchanges are traced locally (`runtime/live_exchange_tr
 [symphonia-assistant-mode.md](../symphonia-assistant-mode.md) §§ 3 and 5 bis.
 
 Maestro Duplex only converses (task `maestro-fluid-conversation`, Slice 12). In Symphonia assistant mode GPT-Live declares no
-delegation and never acts: it converses and says what Speech publishes (`maestro.live.assistant.v4.3`). Each finished speaking turn
+delegation and never acts: it converses and says what Speech publishes (`maestro.live.assistant.v4.4`). Each finished speaking turn
 (1.2 s of quiet after the last word, or the voice starting to answer, or the session closing) is sent verbatim, once, Voice -> Core
 (`POST /v1/conversations/<id>/utterances`) -> Symphonia (`POST /api/maestro/sessions/<id>/utterances`, same `utterance_id` replayed
 until acknowledged, 15 min bounded Core outbox), where the PA (acts in Symphonia or ignores) and the Speech Brain (alone feeds the

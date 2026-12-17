@@ -91,8 +91,8 @@ OPEN_FLOOD_CHARS = 6000
 #: Jarvis posts a batch of voice outputs this soon after a session stop = the « estimated flush at close » (the voice was blind to its own answers).
 CLOSE_FLUSH_WINDOW_S = 3.0
 #: S16d: a voice turn this short, with no relayed answer after it, is a bare filler (« Je regarde. », « J'y pense. ») (D22).
-BARE_FILLER_MAX_CHARS = 15
-BARE_FILLER_ANSWER_WITHIN_S = 20.0
+BARE_FILLER_MAX_CHARS = 25  # « Je regarde ça pour vous. » = 24
+BARE_FILLER_ANSWER_WITHIN_S = 30.0  # S16e : un « je regarde ça » suivi d'une réponse relayée sous ~30 s n'est pas une impasse
 #: S13 (the voice never cuts the person): same value as `jarvis.runtime.floor_guard.FLOOR_HOLD_S`. The voice starting to answer this
 #: soon after the person's last transcribed word talks over them (D19). Measured on the 2026-12-17 trace: `quiet_ms` 360-399 on the
 #: `voice_answered` utterances.
@@ -977,10 +977,16 @@ def detect_converse(events: list[dict[str, Any]], utterances: list[dict[str, Any
     answers = sorted([_t(e) for e in _kind(events, "voice.speech.started") if str(e["data"].get("work_id") or "").startswith("speech_publication:")]
                      + [_t(e) for e in _kind(events, "voice.live.exchange") if e["data"].get("kind") == "relayed"])
     d22: list[dict[str, Any]] = []
+    previous: dict[str, tuple[datetime, str]] = {}
     for e in sorted(_kind(events, "voice.live.exchange"), key=_t):
         d = e["data"]
         model = str(d.get("model_text") or "").strip()
+        before = previous.get(str(d.get("session_id")))
+        previous[str(d.get("session_id"))] = (_t(e), model)
         if d.get("kind") != "reflex" or not model or len(model) > BARE_FILLER_MAX_CHARS or d.get("heard") is False or not str(d.get("user_text") or "").strip():
+            continue
+        # A fragment is not a turn: a lowercase start, or the tail of an answer cut a moment ago (the previous exchange did not end a sentence).
+        if not model[0].isupper() or (before is not None and (_t(e) - before[0]).total_seconds() <= 3.0 and before[1] and before[1][-1] not in ".!?…"):
             continue
         moment = _t(e)
         if any(moment < answer <= moment + timedelta(seconds=BARE_FILLER_ANSWER_WITHIN_S) for answer in answers):
