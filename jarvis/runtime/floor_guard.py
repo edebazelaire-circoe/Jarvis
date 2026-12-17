@@ -37,6 +37,9 @@ SUBJECT_MAX_CHARS = 60
 GO_AHEAD_MAX_WORDS = 6
 #: Un PCM16 mono 24 kHz : durée d'un bloc de sortie, pour la trace (`voice.live.floor_held`).
 OUTPUT_RATE_HZ = 24000
+#: Tampon d'une retenue : 16 s d'audio ; au-delà la sortie est jetée.
+MAX_HOLD_BYTES = OUTPUT_RATE_HZ * 2 * 16
+PLAY, HOLD, DROP = "play", "hold", "drop"
 
 
 def _fold(text: str) -> str:
@@ -91,7 +94,8 @@ class FloorGuard:
         #: Sorties jetées -> millisecondes d'audio jetées ; bornée, les plus anciennes d'abord.
         self._muted: OrderedDict[str, float] = OrderedDict()
         self._admitted: OrderedDict[str, None] = OrderedDict()
-        self._reported: set[str] = set()
+        #: Sorties en retenue : instant de la première trame audible, octets tenus.
+        self._holds: dict[str, tuple[int, int]] = {}
         self.suppressed_ms_total = 0.0
 
     # -- la parole de la personne --------------------------------------------------------------------------------
@@ -128,36 +132,82 @@ class FloorGuard:
 
     # -- l'audio de la voix --------------------------------------------------------------------------------------
 
-    def admit(self, output_id: str | None, pcm_bytes: int) -> bool:
-        """Faut-il jouer ce bloc audible de la sortie `output_id` ? Faux : jeté (la sortie entière, dès qu'elle est jetée)."""
+    def admit(self, output_id: str | None, pcm_bytes: int) -> str:
+        """Verdict sur un bloc audible de la sortie `output_id` : `PLAY`, `HOLD` (tenu en tampon) ou `DROP` (jeté).
+
+        Le fournisseur répond en général 0,1 s après le DERNIER mot transcrit (p50 0,1 s, p95 0,8 s, trace du 17/12/2026 : les
+        transcriptions retardent sur l'audio) : jeter une réponse qui commence moins de `hold_s` après un mot rendrait la voix
+        muette, car GPT-Live ne répond pas deux fois. La première trame audible d'une sortie, pendant que la parole de la personne
+        est fraîche, ouvre donc une RETENUE : l'audio (et son transcript) attend. `poll` rend la sortie à son début quand le délai
+        est écoulé sans nouveau mot (`release`), ou la jette si la personne a repris la parole pendant la retenue (`drop`).
+        """
 
         key = output_id or ""
         if key in self._muted:
             self._count(key, pcm_bytes)
-            return False
+            return DROP
+        if key in self._holds:
+            start, held_bytes = self._holds[key]
+            held_bytes += pcm_bytes
+            self._holds[key] = (start, held_bytes)
+            if held_bytes > MAX_HOLD_BYTES:
+                self._drop_hold(key, "hold_buffer_full")
+                return DROP
+            return HOLD
         if key in self._admitted:
             if self.held():
                 # La personne reprend la parole alors que la voix parle : le reste de cette sortie est jeté (le pont coupe le
                 # haut-parleur sur ses mots, `RealtimeConversationBridge._transcript_barge_in`).
                 self._mute(key, "person_spoke_during_output")
                 self._count(key, pcm_bytes)
-                return False
-            return True
+                return DROP
+            return PLAY
         if self.held():
-            self._mute(key, "output_started_while_person_speaks")
-            self._count(key, pcm_bytes)
-            return False
+            self._holds[key] = (self._clock_ns(), pcm_bytes)
+            age = self.person_age_s()
+            self._emit("hold", {"output_id": key, "gap_ms": None if age is None else round(age * 1000),
+                                "hold_ms": round(self.hold_s * 1000)})
+            return HOLD
+        self._admit(key)
+        return PLAY
+
+    def _admit(self, key: str) -> None:
         self._admitted[key] = None
         while len(self._admitted) > 256:
             self._admitted.popitem(last=False)
-        return True
+
+    def is_held(self, output_id: str | None) -> bool:
+        return (output_id or "") in self._holds
+
+    def _drop_hold(self, key: str, why: str) -> None:
+        start, held_bytes = self._holds.pop(key)
+        self._muted[key] = held_bytes / 2 / OUTPUT_RATE_HZ * 1000
+        self.suppressed_ms_total += self._muted[key]
+        self._emit("drop", {"output_id": key, "why": why, "held_ms": round((self._clock_ns() - start) / 1e6),
+                            "suppressed_ms": round(self._muted[key])})
+
+    def poll(self) -> list[tuple[str, str]]:
+        """Décider des retenues en cours : `[(sortie, "release" | "drop")]`. Appelé à chaque évènement du fournisseur (il émet un
+        bloc de silence toutes les 100 ms : pas de minuteur à part)."""
+
+        decided: list[tuple[str, str]] = []
+        for key, (start, _bytes) in list(self._holds.items()):
+            if self._last_words_ns is not None and self._last_words_ns > start:
+                self._drop_hold(key, "person_spoke_again_during_hold")
+                decided.append((key, "drop"))
+            elif not self.held():
+                self._holds.pop(key)
+                self._admit(key)
+                self._emit("release", {"output_id": key, "delay_ms": round((self._clock_ns() - start) / 1e6)})
+                decided.append((key, "release"))
+        return decided
 
     def _mute(self, key: str, why: str) -> None:
         self._muted[key] = 0.0
         while len(self._muted) > 256:
             self._muted.popitem(last=False)
         age = self.person_age_s()
-        self._emit("start", {"output_id": key, "gap_ms": None if age is None else round(age * 1000), "why": why,
+        self._emit("drop", {"output_id": key, "gap_ms": None if age is None else round(age * 1000), "why": why,
                              "hold_ms": round(self.hold_s * 1000)})
 
     def _count(self, key: str, pcm_bytes: int) -> None:
@@ -170,14 +220,6 @@ class FloorGuard:
 
     def suppressed_ms(self, output_id: str | None) -> float:
         return self._muted.get(output_id or "", 0.0)
-
-    def flush_events(self) -> None:
-        """Dire, une fois par sortie jetée, combien d'audio a été jeté (appelé à la sortie suivante et à la fermeture)."""
-
-        for key, ms in list(self._muted.items()):
-            if ms and key not in self._reported:
-                self._reported.add(key)
-                self._emit("end", {"output_id": key, "suppressed_ms": round(ms)})
 
     def _emit(self, phase: str, data: dict) -> None:
         if self._on_event is not None:
@@ -253,5 +295,5 @@ class AnnouncementHold:
                 "since": self.since}
 
 
-__all__ = ["AnnouncementHold", "FLOOR_HOLD_S", "FloorGuard", "GO_AHEAD_MAX_WORDS", "GRANT_S", "HOLD_AFTER_PERSON_S",
+__all__ = ["AnnouncementHold", "DROP", "FLOOR_HOLD_S", "HOLD", "PLAY", "FloorGuard", "GO_AHEAD_MAX_WORDS", "GRANT_S", "HOLD_AFTER_PERSON_S",
            "SUBJECT_MAX_CHARS", "is_go_ahead", "subject_of"]

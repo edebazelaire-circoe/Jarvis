@@ -15,8 +15,9 @@ import pytest
 from jarvis.domain.v2 import SpeechRequest
 from jarvis.domain.voice_events import AssistantAudioChunk, UserTranscriptDelta
 from jarvis.domain.voice_frontend import VoiceAudioChunk, VoiceCorrelation, VoiceOperationKind
+from jarvis.runtime.floor_guard import MAX_HOLD_BYTES
 from jarvis.runtime.floor_guard import (
-    FLOOR_HOLD_S, HOLD_AFTER_PERSON_S, AnnouncementHold, FloorGuard, is_go_ahead, subject_of,
+    DROP, FLOOR_HOLD_S, HOLD, HOLD_AFTER_PERSON_S, PLAY, AnnouncementHold, FloorGuard, is_go_ahead, subject_of,
 )
 from jarvis.runtime.live_frontend_session import LiveFrontendSession
 from tests.fakes.voice_frontend import FakeVoiceFrontend
@@ -37,31 +38,52 @@ class Clock:
 PCM = (4000).to_bytes(2, "little") * 2400  # 100 ms audibles
 
 
-def test_a_pause_in_the_middle_of_a_sentence_gives_no_audio_and_a_real_end_gives_audio():
+def test_a_reply_at_a_real_end_of_turn_is_held_then_played_from_its_start_within_the_hold():
+    """Le fournisseur répond ~0,1 s après le dernier mot transcrit : la réponse est retardée (au plus FLOOR_HOLD_S), jamais perdue."""
     clock, events = Clock(), []
     guard = FloorGuard(clock_ns=clock, on_event=lambda phase, data: events.append((phase, data)))
     guard.note_words()
-    clock.advance(0.35)  # le fournisseur répond après 0,35 s de pause : la personne n'a pas fini
-    assert guard.held() and guard.admit("out-1", len(PCM)) is False
-    assert guard.admit("out-1", len(PCM)) is False  # toute la sortie est jetée, jamais reprise à mi-phrase
-    clock.advance(2.0)  # la vraie fin : plus rien depuis > FLOOR_HOLD_S
-    assert not guard.held()
-    assert guard.admit("out-1", len(PCM)) is False  # la sortie jetée le reste
-    assert guard.admit("out-2", len(PCM)) is True and guard.admit("out-2", len(PCM)) is True
-    [(phase, data)] = events
-    assert phase == "start" and data["output_id"] == "out-1" and data["gap_ms"] == 350
+    clock.advance(0.1)
+    assert guard.admit("out-1", len(PCM)) == HOLD and guard.admit("out-1", len(PCM)) == HOLD
+    assert guard.poll() == []
+    clock.advance(0.85)
+    assert guard.poll() == [("out-1", "release")]
+    assert guard.admit("out-1", len(PCM)) == PLAY
+    release = [data for phase, data in events if phase == "release"][0]
+    assert release["delay_ms"] == 850 <= FLOOR_HOLD_S * 1000
+
+
+def test_a_mid_sentence_pause_followed_by_more_words_plays_nothing():
+    clock, events = Clock(), []
+    guard = FloorGuard(clock_ns=clock, on_event=lambda phase, data: events.append((phase, data)))
+    guard.note_words()
+    clock.advance(0.35)
+    assert guard.admit("out-1", len(PCM)) == HOLD
+    clock.advance(0.3)
+    guard.note_words()  # la personne reprend pendant la retenue
+    assert guard.poll() == [("out-1", "drop")]
+    assert guard.admit("out-1", len(PCM)) == DROP and guard.is_muted("out-1")
+    clock.advance(5.0)
+    assert guard.poll() == [] and guard.admit("out-1", len(PCM)) == DROP
+    assert guard.admit("out-2", len(PCM)) == PLAY
     assert guard.suppressed_ms("out-1") == pytest.approx(300.0)
-    guard.flush_events()
-    assert events[-1] == ("end", {"output_id": "out-1", "suppressed_ms": 300})
+    assert [phase for phase, _ in events] == ["hold", "drop"]
+
+
+def test_a_full_hold_buffer_drops_the_output():
+    guard = FloorGuard(clock_ns=Clock())
+    guard.note_words()
+    assert guard.admit("out-1", 10) == HOLD
+    assert guard.admit("out-1", MAX_HOLD_BYTES) == DROP
 
 
 def test_the_voice_that_speaks_is_cut_when_the_person_resumes():
     clock = Clock()
     guard = FloorGuard(clock_ns=clock)
-    assert guard.admit("out-1", len(PCM)) is True
+    assert guard.admit("out-1", len(PCM)) == PLAY
     clock.advance(1.0)
     guard.note_words()
-    assert guard.admit("out-1", len(PCM)) is False and guard.is_muted("out-1")
+    assert guard.admit("out-1", len(PCM)) == DROP and guard.is_muted("out-1")
 
 
 def test_giving_the_floor_lets_the_voice_speak_even_with_fresh_words_until_the_person_speaks_again():
@@ -70,7 +92,7 @@ def test_giving_the_floor_lets_the_voice_speak_even_with_fresh_words_until_the_p
     guard.note_words()
     guard.give_floor()  # « vas-y »
     assert not guard.held() and guard.person_age_s() is None
-    assert guard.admit("announcement", len(PCM)) is True
+    assert guard.admit("announcement", len(PCM)) == PLAY
     clock.advance(1.5)
     guard.note_words()  # la personne reprend
     assert guard.held()
@@ -123,23 +145,32 @@ def _words(frontend, text):
     return frontend.event(UserTranscriptDelta("input", text, 1), correlation=VoiceCorrelation("live-session"))
 
 
-async def test_session_drops_a_reply_that_starts_in_a_pause_and_plays_a_reply_after_the_real_end():
+async def test_session_holds_a_reply_and_plays_it_after_the_hold_or_drops_it_if_the_person_resumes():
     frontend = FakeVoiceFrontend()
     await _ready(frontend)
     session = LiveFrontendSession(frontend, "live-session", converse_only=True)
     clock = Clock()
     session._monotonic_ns = clock
     try:
-        session._observe(_words(frontend, " une"))
-        clock.advance(0.35)
+        session._observe(_words(frontend, " merci"))
+        clock.advance(0.1)  # le fournisseur répond 0,1 s après le dernier mot
+        first = _audio(frontend, "reply")
+        session._observe(first)
+        assert list(session._legacy_events(first)) == [] and list(session._floor_flush()) == []
+        clock.advance(0.9)
+        flushed = [item.message_type for item in session._floor_flush()]
+        assert flushed == ["realtime.output_started", "realtime.audio"]
+        # la personne reprend pendant une autre retenue : rien n'est joué
+        session._observe(_words(frontend, " et"))
+        clock.advance(0.3)
         early = _audio(frontend, "early")
         session._observe(early)
         assert list(session._legacy_events(early)) == []
+        clock.advance(0.2)
+        session._observe(_words(frontend, " aussi"))
+        assert list(session._floor_flush()) == []
         clock.advance(3.0)
-        late = _audio(frontend, "late")
-        session._observe(late)
-        assert [item.message_type for item in session._legacy_events(late)] == ["realtime.output_started", "realtime.audio"]
-        assert session.person_words_age_s() == pytest.approx(3.35)
+        assert list(session._floor_flush()) == [] and session._floor.is_muted("early")
     finally:
         await session.close()
 

@@ -31,7 +31,7 @@ from jarvis.domain.speech_bridge import CONTEXT_BRIEFING_KEY
 from jarvis.runtime.conversation_context import selected_voice_context
 from jarvis.domain.backchannel import is_open_offer
 from jarvis.runtime.live_delegation import LiveDelegationController, delegation_correlation_id
-from jarvis.runtime.floor_guard import FloorGuard, is_go_ahead
+from jarvis.runtime.floor_guard import DROP, HOLD, FloorGuard, is_go_ahead
 from jarvis.runtime.live_exchange_trace import LiveExchangeTrace
 from jarvis.runtime.live_primary_owner import DurableLiveSessionOwner
 from jarvis.runtime.live_utterances import LiveUtteranceSender
@@ -122,6 +122,8 @@ class LiveFrontendSession:
         self._utterances: LiveUtteranceSender | None = None
         #: Slice 13 : la voix ne coupe jamais la personne (`floor_guard`). Maestro seulement ; les modes locaux gardent leurs règles.
         self.floor_guard_enabled = self.converse_only
+        #: Sorties retenues par la garde de parole : audio et transcript en attente, dans l'ordre d'arrivée.
+        self._held_outputs: dict[str | None, list[tuple]] = {}
         self._floor = FloorGuard(clock_ns=lambda: self._monotonic_ns(), on_event=self._on_floor_event)
         #: Rappel posé par l'ordonnanceur : la personne a donné la parole (« vas-y », « je t'écoute »), ce que Maestro retient part.
         self.go_ahead_handler = None
@@ -918,6 +920,27 @@ class LiveFrontendSession:
         except Exception:  # noqa: BLE001 - argued: evidence only, the provider reader must go on
             pass
 
+    def _audio_envelopes(self, common: dict, output_id: str | None, pcm: bytes):
+        if output_id not in self._declared_outputs:
+            self._declared_outputs.add(output_id)
+            yield ProtocolEnvelope(message_type="realtime.output_started", payload=common)
+        yield ProtocolEnvelope(message_type="realtime.audio", payload={**common, "pcm_b64": base64.b64encode(pcm).decode("ascii")})
+
+    def _floor_flush(self):
+        """Rendre les retenues décidées : jetées si la personne a repris la parole, sinon jouées du début (ordre d'arrivée)."""
+
+        if not self.floor_guard_enabled or not self._held_outputs:
+            return
+        for output_id, verdict in self._floor.poll():
+            items = self._held_outputs.pop(output_id, [])
+            if verdict != "release" or self._playback_suppressed:
+                continue
+            for kind, first, second in items:
+                if kind == "env":
+                    yield first
+                else:
+                    yield from self._audio_envelopes(first, output_id, second)
+
     def _legacy_events(self, event):
         payload, correlation = event.payload, event.correlation
         output_id = str(correlation.output_id) if correlation.output_id else None
@@ -937,16 +960,24 @@ class LiveFrontendSession:
                 # simplement ni joué ni annoncé. Le haut-parleur ne perd rien :
                 # sans bloc à jouer il se tait, ce que ces zéros disaient.
                 return
-            if self.floor_guard_enabled and not self._floor.admit(output_id, len(payload.audio.pcm)):
-                return  # La personne parle : cette sortie n'est jamais jouée (`voice.live.floor_held`).
-            if output_id not in self._declared_outputs:
-                self._declared_outputs.add(output_id)
-                yield ProtocolEnvelope(message_type="realtime.output_started", payload=common)
-            yield ProtocolEnvelope(message_type="realtime.audio", payload={**common,
-                "pcm_b64": base64.b64encode(payload.audio.pcm).decode("ascii")})
+            if self.floor_guard_enabled:
+                verdict = self._floor.admit(output_id, len(payload.audio.pcm))
+                if verdict == DROP:
+                    return  # La personne a la parole : cette sortie n'est jamais jouée (`voice.live.floor_held`).
+                if verdict == HOLD:
+                    # Retenue : l'audio attend, du début, que `FLOOR_HOLD_S` passe sans nouveau mot (`_floor_flush`).
+                    self._held_outputs.setdefault(output_id, []).append(("audio", common, payload.audio.pcm))
+                    return
+            yield from self._audio_envelopes(common, output_id, payload.audio.pcm)
         elif isinstance(payload, AssistantTranscriptDelta):
-            yield ProtocolEnvelope(message_type="realtime.assistant_transcript_delta",
-                                   payload={**common, "text": payload.delta})
+            envelope = ProtocolEnvelope(message_type="realtime.assistant_transcript_delta",
+                                        payload={**common, "text": payload.delta})
+            if self.floor_guard_enabled and self._floor.is_muted(output_id):
+                return  # le transcript d'une réponse jetée n'est pas dit non plus (ni légendé, ni pris pour l'écho)
+            if self.floor_guard_enabled and self._floor.is_held(output_id):
+                self._held_outputs.setdefault(output_id, []).append(("env", envelope, None))
+                return
+            yield envelope
         elif isinstance(payload, UserTranscriptDelta):
             yield ProtocolEnvelope(message_type="realtime.transcript_delta",
                                    payload={"text": payload.delta, "item_id": None})
@@ -974,6 +1005,10 @@ class LiveFrontendSession:
                 self._observe(event)
                 converted_any = False
                 for converted in self._legacy_events(event):
+                    converted_any = True
+                    yield converted
+                # Le fournisseur émet un bloc (même silencieux) toutes les 100 ms : chaque évènement fait avancer les retenues.
+                for converted in self._floor_flush():
                     converted_any = True
                     yield converted
                 # Un arriéré du fournisseur (séance liée pendant que la Voix se
