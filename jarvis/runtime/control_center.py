@@ -1721,6 +1721,7 @@ class ControlCenter:
             web.post("/api/voice/lifecycle", self.save_voice_lifecycle),
             # Boutons « couper le micro » / « couper le son » de la fenêtre (Slice 16, `docs/voice-lifecycle.md`).
             web.post("/api/voice/mute", self.save_voice_mute),
+            web.post("/api/voice/hold/release", self.release_voice_hold),
             # Mode support des Réglages (V1.2 Slice 06, `docs/settings/support-mode.md`) : navigation seulement.
             web.get("/api/support-mode", self.get_support_mode),
             web.post("/api/support-mode", self.save_support_mode),
@@ -3094,6 +3095,8 @@ class ControlCenter:
             "voice_lifecycle": self._voice_lifecycle_view(settings, voice_online=voice_online),
             # Coupures micro / son telles que Voice les applique (Slice 16) ; `available` faux sans Voice.
             "voice_mute": self._voice_mute_view(voice_online=voice_online),
+            # Ce que Maestro retient pendant que la personne parle (Slice 13) : sujet(s), jamais le texte.
+            "voice_hold": self._voice_hold_view(voice_online=voice_online),
             # Mode support des Réglages (V1.2 Slice 06) : ce que la navigation montre, rien d'autre.
             "support_mode": support_mode.inspect(settings),
             # Mode d'interaction (Slice 01b) : la valeur **effective** que Core
@@ -4567,6 +4570,26 @@ class ControlCenter:
                 "pending": pending,
                 "wanted": {target: request.get(target) is True for target in VisualSignalBus.MUTE_TARGETS}
                 if pending else None}
+
+    def _voice_hold_view(self, *, voice_online: bool) -> dict[str, Any] | None:
+        """Les annonces que Maestro retient (`.voice_hold`, écrit par Voice) ; `None` si rien n'est retenu ou si Voice ne bat pas."""
+
+        state = VisualSignalBus(self.runtime_root).read_voice_hold() if voice_online else None
+        if not isinstance(state, dict) or not state.get("count"):
+            return None
+        return {key: state.get(key) for key in ("hold_id", "count", "subject", "subjects", "text", "since")}
+
+    async def release_voice_hold(self, request: web.Request) -> web.Response:
+        """Le clic sur la notification « Maestro aimerait vous dire quelque chose » : Maestro a la parole."""
+
+        view = self._voice_hold_view(voice_online=self._voice_online())
+        if view is None:
+            return web.json_response({"ok": False, "code": "voice_hold_empty",
+                                      "error": "Maestro n'a rien à dire pour l'instant."}, status=409)
+        wanted = VisualSignalBus(self.runtime_root).request_voice_hold_release(view.get("hold_id"))
+        self.journal.emit("voice.hold.release_requested", "Parole donnée à Maestro depuis la fenêtre",
+                          data={"request_id": wanted["request_id"], "hold_id": view.get("hold_id"), "count": view.get("count")})
+        return web.json_response({"ok": True})
 
     async def save_voice_mute(self, request: web.Request) -> web.Response:
         """Couper / rendre le micro ou le son de Maestro : `{"microphone": bool}` et/ou `{"sound": bool}`.

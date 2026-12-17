@@ -487,8 +487,12 @@ class SpeechRequest:
     source: SpeechSource | None = None
     outcome_id: str | None = None
     chunks: tuple[SpeechTextSpan, ...] = ()
+    #: Sujet court d'une publication de Speech (<= 200 car.), montré par la notification « Maestro aimerait vous dire… » (Slice 13).
+    subject: str | None = None
 
     def __post_init__(self) -> None:
+        if self.subject is not None and (not isinstance(self.subject, str) or len(self.subject) > 200):
+            raise ValueError("Speech subject must be a short text")
         if not self.conversation_id:
             raise ValueError("conversation_id is required")
         if not isinstance(self.text, str) or not self.text.strip():
@@ -581,6 +585,7 @@ class SpeechRequest:
             "correlation_id": self.correlation_id,
             "work_id": self.work_id,
             "supersedes_key": self.supersedes_key,
+            **({"subject": self.subject} if self.subject else {}),
             "interruptible": self.interruptible,
             "expires_at": self.expires_at.isoformat() if self.expires_at else None,
             "provenance": self.provenance.value,
@@ -606,6 +611,7 @@ class SpeechRequest:
             correlation_id=str(payload.get("correlation_id") or new_id()),
             work_id=payload.get("work_id"),
             supersedes_key=payload.get("supersedes_key"),
+            subject=payload.get("subject") if isinstance(payload.get("subject"), str) else None,
             interruptible=payload.get("interruptible", True),
             expires_at=_parse_aware(expires_at) if expires_at else None,
             provenance=SpeechProvenance(payload.get("provenance", SpeechProvenance.BRAIN)),

@@ -627,7 +627,10 @@ def test_what_voice_said_as_a_published_progress_goes_back_with_its_publication(
     assert item.announcement_id == AID and item.candidate_id == "progress:turn_1:2" and spoken == ["progress:turn_1:2"]
 
 
-async def test_a_progress_is_relayed_framed_and_never_after_the_result_of_the_same_turn(symphonia, tmp_path):
+async def test_a_progress_is_never_spoken_only_the_results_are(symphonia, tmp_path):
+    """S13 (retour du Human, 17/12/2026) : la personne n'a pas besoin d'entendre comment le travail avance. Un point d'étape
+    (`progress:<tour>:<n>`) n'est plus remis à la parole de Core ; il est tracé `progress.not_spoken`. Un résultat l'est toujours."""
+
     backend, journal = backend_for(symphonia, tmp_path)
     try:
         await connected(backend)
@@ -636,31 +639,18 @@ async def test_a_progress_is_relayed_framed_and_never_after_the_result_of_the_sa
             symphonia.queue_publication(**_split(_with_turn(wire(cid, "speak", (text,), announcement_id=ann), turn)))
 
         publish("progress:turn_A:1", "turn_A", "Je lis votre agenda.", "mann_" + "1" * 32)
-        first = await asyncio.wait_for(backend.next_notices(), 5)
         publish("cand-result-A", "turn_A", "Votre rendez-vous est demain.", "mann_" + "2" * 32)
-        second = await asyncio.wait_for(backend.next_notices(), 5)
         publish("progress:turn_A:2", "turn_A", "Je prépare la réponse.", "mann_" + "3" * 32)
         publish("progress:turn_B:1", "turn_B", "Je cherche vos notes.", "mann_" + "4" * 32)
-        third = await asyncio.wait_for(backend.next_notices(), 5)
-        # Same batch: a result then a progress of the same turn, whatever the arrival order inside the batch.
-        publish("progress:turn_C:1", "turn_C", "Je regarde.", "mann_" + "5" * 32)
-        publish("cand-result-C", "turn_C", "C'est noté.", "mann_" + "6" * 32)
-        await until(lambda: len(journal.of("speech.received")) == 6)
-        fourth = await asyncio.wait_for(backend.next_notices(), 5)
+        await until(lambda: len(journal.of("speech.received")) == 4)
+        notices = await asyncio.wait_for(backend.next_notices(), 5)
     finally:
         await backend.close()
 
-    (progress,) = first
-    assert progress["kind"] == "progress" and progress["text"] == "Je lis votre agenda."
-    assert is_progress_work_id(progress["work_id"]) and progress["supersedes_key"] == progress_slot("turn_A")
-    (result,) = second
-    assert result["kind"] == "result" and parse_publication_work_id(result["work_id"]) is not None
-    assert [(item["text"], item["kind"]) for item in third] == [("Je cherche vos notes.", "progress")], \
-        "turn A's later progress is dropped, turn B's goes out"
-    assert [row["turn_id"] for row in journal.of("progress.dropped_after_result")][:1] == ["turn_A"]
-    assert [item["text"] for item in fourth] == ["C'est noté."], "a progress of turn C never follows its result"
-    assert {row["turn_id"] for row in journal.of("progress.relayed")} == {"turn_A", "turn_B"}
-    assert [row["turn_id"] for row in journal.of("progress.dropped_after_result")] == ["turn_A", "turn_C"]
+    assert [(item["text"], item["kind"]) for item in notices] == [("Votre rendez-vous est demain.", "result")]
+    assert parse_publication_work_id(notices[0]["work_id"]) is not None
+    assert sorted(row["turn_id"] for row in journal.of("progress.not_spoken")) == ["turn_A", "turn_A", "turn_B"]
+    assert journal.of("progress.relayed") == []
 
 
 async def test_live_says_a_published_progress_with_its_frame_in_session_context() -> None:

@@ -203,3 +203,22 @@ async def test_local_voice_that_stops_without_enough_evidence_is_rejected():
     journal, audio = await _voice_then_quiet(insufficient)
     assert journal.count("voice.barge_in") == 0
     assert journal.of("voice.barge_in_rejected")[-1]["data"]["code"] == "barge_in_local_voice_gone"
+
+
+async def test_a_floor_guard_session_cuts_on_any_transcribed_word_even_without_an_acoustic_candidate():
+    """S13 (17/12/2026 09:22:43) : « Tu me coupes la parole » : le candidat acoustique avait été rejeté (« parole trop brève »),
+    la voix a continué par-dessus. Sur une séance à garde de parole, un mot transcrit de la personne gagne toujours."""
+
+    bridge, audio, capture, session, journal, *_ = _bridge(barge_in_decider="local")
+    session.floor_guard = True
+    queue, running = await _consume(bridge)
+    microphone = Microphone(capture)
+    try:
+        await _jarvis_speaks(queue, bridge)
+        await queue.put(event("realtime.transcript_delta", text="Tu me", item_id=None))
+        await asyncio.sleep(0.6)
+        assert journal.count("voice.barge_in") == 1
+        assert journal.of("voice.barge_in_transcript_confirmed")[0]["data"]["floor_guard"] is True
+        assert audio.stop_output_calls >= 1
+    finally:
+        await _finish(queue, running, microphone)

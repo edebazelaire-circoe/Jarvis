@@ -43,6 +43,9 @@ class VisualSignalBus:
         # Coupures micro / son (Slice 16) : une voix arrêtée n'en garde aucune, une demande en attente non plus.
         self.voice_mute(None)
         (self.root / self.MUTE_REQUEST_FILE).unlink(missing_ok=True)
+        # Annonces retenues (Slice 13) : une voix arrêtée ne retient rien, un clic en attente non plus.
+        self.voice_hold(None)
+        (self.root / self.HOLD_REQUEST_FILE).unlink(missing_ok=True)
 
     #: État réel de l'autorisation de conversation vu par Voice (Solo Owner,
     #: tâche 07) : lu par le Control Center tant que Voice bat.
@@ -175,6 +178,31 @@ class VisualSignalBus:
 
     def read_voice_mute_request(self) -> dict[str, object] | None:
         return self._read_json(self.root / self.MUTE_REQUEST_FILE)
+
+    # -- annonces retenues pendant que la personne parle (Slice 13) -------------------------------------------------
+    #: Ce que Maestro retient (`{"hold_id", "count", "subject", "subjects", "text", "since", "ts"}`), écrit par Voice seule ;
+    #: absent quand rien n'est retenu.
+    HOLD_FILE = ".voice_hold"
+    #: Le clic de la fenêtre sur la notification : `{"request_id", "hold_id"}`, écrit par le Control Center, lu par Voice.
+    HOLD_REQUEST_FILE = ".voice_hold_request"
+
+    def voice_hold(self, view: dict[str, object] | None) -> None:
+        path = self.root / self.HOLD_FILE
+        if view is None:
+            path.unlink(missing_ok=True)
+            return
+        self._atomic_text(path, json.dumps({**view, "ts": time.time()}, ensure_ascii=False))
+
+    def read_voice_hold(self) -> dict[str, object] | None:
+        return self._read_json(self.root / self.HOLD_FILE)
+
+    def request_voice_hold_release(self, hold_id: str | None = None) -> dict[str, object]:
+        request = {"schema_version": 1, "request_id": str(uuid.uuid4()), "hold_id": hold_id, "requested_at": time.time()}
+        self._atomic_text(self.root / self.HOLD_REQUEST_FILE, json.dumps(request))
+        return request
+
+    def read_voice_hold_request(self) -> dict[str, object] | None:
+        return self._read_json(self.root / self.HOLD_REQUEST_FILE)
 
     @staticmethod
     def _read_json(path: Path) -> dict[str, object] | None:

@@ -398,7 +398,7 @@ quel, au PA (Task Brain) et au Speech Brain ; la voix converse, et ne dit que sa
   `"delegation": {"type": "client"}` ; une `session.delegation.created` qui arriverait quand même est ignorée (aucun évènement,
   aucun orbe violet, aucun `brain_pending`). Les modes locaux gardent la délégation, `LiveDelegationController`, le filtre
   d'acquiescements, les garde-fous `live_promise_guard` : ils ne servent plus qu'eux.
-- **Prompt `maestro.live.assistant.v4`** (`live_prompt.py`) : la voix converse, n'a aucun outil, ne transmet rien ; pour une action
+- **Prompt `maestro.live.assistant.v4.1`** (`live_prompt.py`) : la voix converse, n'a aucun outil, ne transmet rien ; pour une action
   « c'est noté, ce sera fait… » (jamais « c'est fait » sans une publication de Speech qui le dit) ; pour une information qu'elle n'a
   pas, elle dit une fois qu'elle regarde et attend Speech ; elle dit les publications (speak / verbatim / point d'étape), tient
   les notes discrètes pour du contexte, se tait pendant que la personne réfléchit.
@@ -424,3 +424,11 @@ quel, au PA (Task Brain) et au Speech Brain ; la voix converse, et ne dit que sa
 - **Preuves** : `tests/unit/test_live_utterances.py`, `tests/unit/test_symphonia_utterances.py`, `tests/integration/test_maestro_duplex_delegation.py`
   (réécrit : la voix converse), `tests/unit/test_openai_live_frontend.py`, `tests/integration/test_duplex_orb_states.py`.
 
+
+## Slice 13 : la voix ne coupe jamais la personne
+
+- **Garde de parole** (`jarvis/runtime/floor_guard.py`, `FLOOR_HOLD_S` 0,9 s) : GPT-Live répond à chaque pause de 0,3-0,4 s ; une sortie dont le premier son audible tombe moins de 0,9 s après un mot transcrit de la personne est jetée en entier (`voice.live.floor_held`), le pont coupe le haut-parleur dès un mot transcrit (deux lettres, sans candidat acoustique), et une réponse jetée ne clôt plus le tour (`voice_answered`).
+- **Annonces retenues** (`HOLD_AFTER_PERSON_S` 6 s) : une parole de Speech `speak`/`verbatim` arrivée pendant que la personne parle est retenue ; la fenêtre montre « Maestro aimerait vous dire quelque chose : <sujet> » (`publication.subject`, repli : premiers mots) avec un signal sonore ; dite au clic (`POST /api/voice/hold/release`), à un « vas-y » / « je t'écoute », ou quand la personne s'est tue 6 s. Plusieurs : « Maestro a N choses à vous dire ». Le sujet part aussi à la voix en contexte discret.
+- **Points d'étape** : plus jamais dits (`progress.not_spoken`). Prompt `maestro.live.assistant.v4.1`.
+- **Phrases non finies** : un verrou de lecture posé par un barge-in d'avant un append coupait son second segment (`speech_truncated`) ; seule une coupure nouvelle l'arrête.
+- Revue : `maestro_session_review.py` D19 (voix qui parle par-dessus), D20 (progress dit), PA du couloir d'énoncés en § 5, « requête -> premier contenu ».

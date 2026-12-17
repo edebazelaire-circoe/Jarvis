@@ -399,3 +399,77 @@ def test_d18_a_speak_publication_never_said_is_flagged_and_a_said_one_is_not(tmp
     (item,) = anomaly(result, "D18")["items"]
     assert "mann_lost" in item["text"] and "never said" in item["text"]
 
+
+
+# ----------------------------------------------------------------------------- S13: the voice never cuts the person
+
+
+def _sent(seconds: float, number: int, *, reason: str, quiet_ms: int, text: str = "mot") -> dict:
+    return ev(seconds, "voice.live.utterance_sent", session_id=SESSION, utterance_id=f"live:{SESSION}:{number}", chars=len(text), end_reason=reason,
+              quiet_ms=quiet_ms, attempts=1, outcome="accepted", send_ms=2, cut_to_accepted_ms=2, text=text)
+
+
+def test_d19_flags_the_voice_answering_a_pause_of_the_person_with_the_real_quiet_ms_of_2026_12_17(tmp_path):
+    """09:22:02-09:22:38 : « une / lecture / de l'activité », « Vous / avez raison » : 12 tours coupés par `voice_answered` à 301-399 ms."""
+    real = [389, 392, 360, 368, 399, 301, 380, 375, 371, 367, 716, 764]
+    rows = [_sent(40 + index, 10 + index, reason="voice_answered", quiet_ms=ms, text="rien en") for index, ms in enumerate(real)]
+    rows.append(_sent(70, 40, reason="quiet", quiet_ms=1205))  # a real end of turn is not talking over
+    rows.append(_sent(72, 41, reason="voice_answered", quiet_ms=950))  # answering after FLOOR_HOLD_S is not either
+    result = converse_result(tmp_path, *rows)
+    assert anomaly(result, "D19")["count"] == 12
+    row = next(r for r in result["scorecard"] if r["criterion"] == "Voice never talks over the person")
+    assert row["verdict"] == "FAIL" and row["measured"] == "12"
+
+
+def test_d19_is_clean_when_the_floor_guard_held_every_pause(tmp_path):
+    rows = [_sent(40, 10, reason="quiet", quiet_ms=1210),
+            ev(41, "voice.live.floor_held", phase="start", output_id="o1", gap_ms=350, session_id=SESSION)]
+    result = converse_result(tmp_path, *rows)
+    assert anomaly(result, "D19")["count"] == 0
+    assert "1 prevented" in anomaly(result, "D19")["hint"]
+    assert next(r for r in result["scorecard"] if r["criterion"] == "Voice never talks over the person")["verdict"] == "PASS"
+
+
+def test_d20_flags_a_progress_point_said_by_the_voice(tmp_path):
+    progress = ev(50, "voice.speech.started", kind="progress", work_id="speech_progress:pub:mann_" + "1" * 32, speech_id="p1")
+    result = converse_result(tmp_path, progress)
+    assert anomaly(result, "D20")["count"] == 1
+    assert next(r for r in result["scorecard"] if r["criterion"] == "Progress never said")["verdict"] == "FAIL"
+
+
+def test_request_to_first_content_is_measured_from_the_end_of_the_utterance_to_the_first_speak_said():
+    queued = lambda t, n: ev(t, "core.brain.symphonia.utterance.queued", utterance_id=f"live:{SESSION}:{n}", chars=10, end_reason="quiet", pending=1)
+    said = lambda t, ann: ev(t, "voice.speech.started", kind="result", work_id=f"speech_publication:speak:{ann}", speech_id="s")
+    events = [queued(10, 1), queued(14, 2), said(40, "mann_a"), queued(100, 3), said(112, "mann_b"),
+              ev(120, "voice.speech.started", kind="progress", work_id="speech_progress:pub:mann_x", speech_id="p")]
+    for index, row in enumerate(events):
+        row["_t"] = datetime.fromisoformat(row["ts"])
+    stats = review_module.request_to_first_content(events)
+    assert stats["n"] == 2 and stats["p50"] == pytest.approx(21.0) and stats["max"] == pytest.approx(30.0)
+
+
+def test_utterance_lane_turns_are_joined_to_their_utterances_by_time_and_id(tmp_path):
+    runs = tmp_path / "agent-runs"
+    run_dir = runs / ("assistant-" + "c" * 32)
+    run_dir.mkdir(parents=True)
+    started = T0 + timedelta(seconds=12)
+    rows = [{"event": "run_start", "agent_id": "alfred-core", "at": started.isoformat(), "instance": {"reason_kind": "conversation_turn"}},
+            {"event": "model_call", "at": (started + timedelta(seconds=3)).isoformat()},
+            {"event": "run_end", "status": "completed", "steps": 1, "at": (started + timedelta(seconds=20)).isoformat()}]
+    (run_dir / "events.jsonl").write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+    other = runs / ("assistant-" + "d" * 32)
+    other.mkdir()
+    (other / "events.jsonl").write_text(json.dumps({"event": "run_start", "agent_id": "x", "at": started.isoformat(),
+                                                    "instance": {"reason_kind": "workflow"}}), encoding="utf-8")
+    events = [ev(11.0, "core.brain.symphonia.utterance.queued", utterance_id=f"live:{SESSION}:1", chars=45, end_reason="quiet", pending=1),
+              ev(11.4, "core.brain.symphonia.utterance.sent", utterance_id=f"live:{SESSION}:1", task="started", speech="woken", chars=45),
+              ev(15.0, "core.brain.symphonia.utterance.queued", utterance_id=f"live:{SESSION}:2", chars=9, end_reason="quiet", pending=1),
+              ev(16.0, "core.brain.symphonia.utterance.sent", utterance_id=f"live:{SESSION}:2", task="grouped", speech="woken", chars=9)]
+    for row in events:
+        row["_t"] = datetime.fromisoformat(row["ts"])
+    found = review_module.list_utterance_runs(runs, T0, T0 + timedelta(minutes=5))
+    assert [r["turn_id"] for r in found] == ["c" * 32], "only Home conversation_turn runs belong to the utterance lane"
+    (turn,) = review_module.join_utterance_lane(events, found)
+    assert turn["utterance_ids"] == [f"live:{SESSION}:1", f"live:{SESSION}:2"]
+    assert turn["cut_to_run_s"] == pytest.approx(1.0) and turn["passes"] == 0 and turn["status"] == "completed"
+    assert turn["summary"]["model_calls"] == 1

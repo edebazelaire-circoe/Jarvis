@@ -31,6 +31,7 @@ from jarvis.domain.speech_bridge import CONTEXT_BRIEFING_KEY
 from jarvis.runtime.conversation_context import selected_voice_context
 from jarvis.domain.backchannel import is_open_offer
 from jarvis.runtime.live_delegation import LiveDelegationController, delegation_correlation_id
+from jarvis.runtime.floor_guard import FloorGuard, is_go_ahead
 from jarvis.runtime.live_exchange_trace import LiveExchangeTrace
 from jarvis.runtime.live_primary_owner import DurableLiveSessionOwner
 from jarvis.runtime.live_utterances import LiveUtteranceSender
@@ -119,6 +120,11 @@ class LiveFrontendSession:
         #: de délégation ; chaque tour de parole fini part tel quel à Core (`LiveUtteranceSender`). Faux : les modes locaux.
         self.converse_only = bool(converse_only)
         self._utterances: LiveUtteranceSender | None = None
+        #: Slice 13 : la voix ne coupe jamais la personne (`floor_guard`). Maestro seulement ; les modes locaux gardent leurs règles.
+        self.floor_guard_enabled = self.converse_only
+        self._floor = FloorGuard(clock_ns=lambda: self._monotonic_ns(), on_event=self._on_floor_event)
+        #: Rappel posé par l'ordonnanceur : la personne a donné la parole (« vas-y », « je t'écoute »), ce que Maestro retient part.
+        self.go_ahead_handler = None
         self._poll_interval_s = poll_interval_s
         self.core = None
         self.conversation_id: str | None = None
@@ -137,6 +143,9 @@ class LiveFrontendSession:
         self.journal = None
         self.input_observation_revision = 0
         self._playback_suppressed = False
+        #: Compte les coupures (`suppress_playback_until_session_end`, une par barge-in) : un append en segments ne s'arrête que
+        #: sur une coupure NOUVELLE, jamais sur un verrou déjà posé avant lui (voir `_append_chunked`).
+        self._suppress_epoch = 0
         #: Position du flux au moment du verrou, et position au-delà de laquelle l'audio est celui d'une parole
         #: demandée APRÈS le verrou (accusé ordonné de son append) : voir `suppress_playback_until_session_end`.
         self._latch_sequence: int | None = None
@@ -347,10 +356,49 @@ class LiveFrontendSession:
             self._utterances = LiveUtteranceSender(
                 self.session_id, submit=submit, journal_of=lambda: self.journal,
                 ids=lambda: {"session_id": str(self.session_id), "conversation_id": self.conversation_id},
-                on_sent=lambda _id: self.exchanges.utterance_sent())
+                on_sent=lambda _id: self.exchanges.utterance_sent(), on_turn=self._turn_closed)
             return
         self._delegations = LiveDelegationController(self, poll_interval_s=self._poll_interval_s,
                                                      brain_orchestration=self._brain_orchestration)
+
+    # -- Slice 13 : la garde de parole -------------------------------------------------------------------------------
+
+    @property
+    def floor_guard(self) -> bool:
+        """Le pont coupe le haut-parleur dès un mot transcrit de la personne (`_transcript_barge_in`)."""
+
+        return self.floor_guard_enabled
+
+    def _floor_blocks(self) -> bool:
+        return self.floor_guard_enabled and self._floor.held()
+
+    def person_words_age_s(self) -> float | None:
+        """Secondes depuis le dernier mot transcrit de la personne ; `None` si aucun (ou parole donnée)."""
+
+        return self._floor.person_age_s()
+
+    def give_floor(self) -> None:
+        """La personne donne la parole à Maestro (clic sur la notification, ou « vas-y ») : la garde se lève."""
+
+        self._floor.give_floor()
+
+    def _turn_closed(self, text: str, reason: str) -> None:
+        """Un tour de la personne vient d'être clos : s'il ne fait que donner la parole, ce que Maestro retient part."""
+
+        handler = self.go_ahead_handler
+        if handler is None or not is_go_ahead(text):
+            return
+        self.give_floor()
+        try:
+            handler("go_ahead")
+        except Exception:  # noqa: BLE001 - argued: a go-ahead that fails must never stop the voice
+            pass
+        self._trace_playback("voice.live.go_ahead", "The person gave the floor to Maestro", {
+            "end_reason": reason, "chars": len(text)})
+
+    def _on_floor_event(self, phase: str, data: dict) -> None:
+        self._trace_playback("voice.live.floor_held", "The voice stayed silent while the person speaks", {
+            "phase": phase, **data})
 
     def _note_request_delta(self, delta: str) -> None:
         """Rebuild the current spoken request from word-level input fragments.
@@ -556,11 +604,17 @@ class LiveFrontendSession:
                   else self.frontend.append_quiet_context)
         segments = append_segments(text)
         spoken = 0
+        # Slice 13 (phrases non finies) : le verrou de lecture posé par un barge-in d'AVANT cet append n'est levé qu'à la première
+        # trame audio qui suit l'accusé du premier segment (`_try_resume`) : au moment de pousser le second, il est encore posé.
+        # Le tester coupait donc la fin de la parole alors que personne ne l'avait coupée (trace du 17/12/2026 09:21:02 : « 1/2
+        # segments, 102 octets perdus », la parole de Speech finie en « … » sans sa fin). Seule une coupure NOUVELLE, posée pendant
+        # cet append, l'arrête.
+        epoch = self._suppress_epoch
         for index, chunk in enumerate(segments[:MAX_APPEND_CHUNKS]):
             # S8 : seul un append PARLÉ s'arrête quand l'audio est coupé (barge-in) ; une note discrète (`thinking`, contexte de
             # Speech) n'est pas du son : le verrou de lecture, levé seulement à la prochaine parole demandée, en coupait la
             # fin (3 fois ~800 octets de contexte perdus le 16/12/2026, voix coupée à 11:34:37 et 11:39:00).
-            if index and (self._closed or (channel == "commentary" and self.playback_suppressed)):
+            if index and (self._closed or (channel == "commentary" and self._suppress_epoch != epoch)):
                 break
             operation = self._operation(correlation)
             result = await method(VoiceTextUpdate(chunk), operation=operation)
@@ -605,6 +659,7 @@ class LiveFrontendSession:
         identifiant de sortie ne lèvent le verrou : un identifiant neuf peut encore être une queue.
         Le pont l'appelle de façon synchrone avant d'attendre l'arrêt du périphérique.
         """
+        self._suppress_epoch += 1
         if not self._playback_suppressed:
             self._latch_sequence = getattr(self.frontend, "last_sequence", None)
             self._resume_after = None
@@ -692,6 +747,8 @@ class LiveFrontendSession:
         self._observe_exchange(event)
         if isinstance(event.payload, AssistantTranscriptDelta):
             self._note_model_words(event.payload.delta)
+        if isinstance(event.payload, UserTranscriptDelta) and event.payload.delta.strip():
+            self._floor.note_words()
         if isinstance(event.payload, UserTranscriptDelta) and self._utterances is not None:
             self.input_observation_revision += 1
             self._utterances.note_words(event.payload.delta)
@@ -743,7 +800,7 @@ class LiveFrontendSession:
         if self._dispatcher is not None:
             self._dispatcher.observe(event)
         if isinstance(event.payload, AssistantTranscriptDelta) and self._utterances is not None and event.payload.delta.strip():
-            self._utterances.voice_started(suppressed=self._playback_suppressed)
+            self._utterances.voice_started(suppressed=self._playback_suppressed or self._floor_blocks())
         if isinstance(event.payload, VoiceDelegationRequested):
             self._delegated_since_user = True
         if isinstance(event.payload, VoiceDelegationRequested) and self._delegations is not None:
@@ -850,7 +907,7 @@ class LiveFrontendSession:
             elif isinstance(payload, AssistantAudioChunk) and not is_silent_pcm16(payload.audio.pcm):
                 self.exchanges.model_audio()
                 if self._utterances is not None:
-                    self._utterances.voice_started(suppressed=self._playback_suppressed)
+                    self._utterances.voice_started(suppressed=self._playback_suppressed or self._floor_blocks())
                 if self._delegations is not None:
                     self._delegations.note_audio()
             elif isinstance(payload, VoiceDelegationRequested):
@@ -880,6 +937,8 @@ class LiveFrontendSession:
                 # simplement ni joué ni annoncé. Le haut-parleur ne perd rien :
                 # sans bloc à jouer il se tait, ce que ces zéros disaient.
                 return
+            if self.floor_guard_enabled and not self._floor.admit(output_id, len(payload.audio.pcm)):
+                return  # La personne parle : cette sortie n'est jamais jouée (`voice.live.floor_held`).
             if output_id not in self._declared_outputs:
                 self._declared_outputs.add(output_id)
                 yield ProtocolEnvelope(message_type="realtime.output_started", payload=common)

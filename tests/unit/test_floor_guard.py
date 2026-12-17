@@ -1,0 +1,215 @@
+"""Slice 13 (maestro-fluid-conversation) : la voix ne coupe jamais la personne.
+
+Session du 17/12/2026 09:18-09:25 UTC : GPT-Live répondait à chaque pause de 0,3 à 0,4 s de la personne (`end_reason=voice_answered`,
+`quiet_ms` 360-399), la voix finissait ses phrases en « Vatin | el », et un verrou de barge-in posé avant un append coupait sa
+fin (`speech_truncated 1/2 segments`). Ces tests gardent : la garde de parole (pause en pleine phrase = aucun son, vraie fin = du
+son), la retenue des annonces, le « vas-y », et l'append qui n'est plus coupé par un verrou d'avant lui.
+"""
+
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from jarvis.domain.v2 import SpeechRequest
+from jarvis.domain.voice_events import AssistantAudioChunk, UserTranscriptDelta
+from jarvis.domain.voice_frontend import VoiceAudioChunk, VoiceCorrelation, VoiceOperationKind
+from jarvis.runtime.floor_guard import (
+    FLOOR_HOLD_S, HOLD_AFTER_PERSON_S, AnnouncementHold, FloorGuard, is_go_ahead, subject_of,
+)
+from jarvis.runtime.live_frontend_session import LiveFrontendSession
+from tests.fakes.voice_frontend import FakeVoiceFrontend
+from tests.unit.test_speech_bridge import _ready
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.ns = 1_000_000_000
+
+    def __call__(self) -> int:
+        return self.ns
+
+    def advance(self, seconds: float) -> None:
+        self.ns += int(seconds * 1e9)
+
+
+PCM = (4000).to_bytes(2, "little") * 2400  # 100 ms audibles
+
+
+def test_a_pause_in_the_middle_of_a_sentence_gives_no_audio_and_a_real_end_gives_audio():
+    clock, events = Clock(), []
+    guard = FloorGuard(clock_ns=clock, on_event=lambda phase, data: events.append((phase, data)))
+    guard.note_words()
+    clock.advance(0.35)  # le fournisseur répond après 0,35 s de pause : la personne n'a pas fini
+    assert guard.held() and guard.admit("out-1", len(PCM)) is False
+    assert guard.admit("out-1", len(PCM)) is False  # toute la sortie est jetée, jamais reprise à mi-phrase
+    clock.advance(2.0)  # la vraie fin : plus rien depuis > FLOOR_HOLD_S
+    assert not guard.held()
+    assert guard.admit("out-1", len(PCM)) is False  # la sortie jetée le reste
+    assert guard.admit("out-2", len(PCM)) is True and guard.admit("out-2", len(PCM)) is True
+    [(phase, data)] = events
+    assert phase == "start" and data["output_id"] == "out-1" and data["gap_ms"] == 350
+    assert guard.suppressed_ms("out-1") == pytest.approx(300.0)
+    guard.flush_events()
+    assert events[-1] == ("end", {"output_id": "out-1", "suppressed_ms": 300})
+
+
+def test_the_voice_that_speaks_is_cut_when_the_person_resumes():
+    clock = Clock()
+    guard = FloorGuard(clock_ns=clock)
+    assert guard.admit("out-1", len(PCM)) is True
+    clock.advance(1.0)
+    guard.note_words()
+    assert guard.admit("out-1", len(PCM)) is False and guard.is_muted("out-1")
+
+
+def test_giving_the_floor_lets_the_voice_speak_even_with_fresh_words_until_the_person_speaks_again():
+    clock = Clock()
+    guard = FloorGuard(clock_ns=clock)
+    guard.note_words()
+    guard.give_floor()  # « vas-y »
+    assert not guard.held() and guard.person_age_s() is None
+    assert guard.admit("announcement", len(PCM)) is True
+    clock.advance(1.5)
+    guard.note_words()  # la personne reprend
+    assert guard.held()
+
+
+def test_constants_are_the_brief_starting_points():
+    assert FLOOR_HOLD_S == 0.9 and HOLD_AFTER_PERSON_S == 6.0
+
+
+@pytest.mark.parametrize("text", ["vas-y", "Vas-y !", "oui ?", "dis-moi", "Oui, je t'écoute", "je t'écoute", "Ouais vas-y dis-moi",
+                                  "c'est quoi ?", "allez"])
+def test_go_ahead_utterances(text):
+    assert is_go_ahead(text)
+
+
+@pytest.mark.parametrize("text", ["", "note dans le board que les notifications sont cassées", "oui mais attends je n'ai pas fini",
+                                  "je t'écoute pas du tout quand tu me coupes la parole"])
+def test_other_utterances_are_not_go_aheads(text):
+    assert not is_go_ahead(text)
+
+
+def test_subject_prefers_the_publication_field_then_the_first_words_and_is_bounded():
+    assert subject_of("Le texte.", "Retour de Vatinel") == "Retour de Vatinel"
+    assert subject_of("Retour de Vatinel : la vérification est finie. Le reste suit.") == "Retour de Vatinel :"
+    long = subject_of("x " * 100)
+    assert len(long) <= 60 and long.endswith("…")
+
+
+def test_hold_counts_subjects_and_says_one_notification_for_several():
+    hold = AnnouncementHold()
+    assert hold.view() is None
+    assert hold.add("a", "Retour de Vatinel") and not hold.add("a", "Retour de Vatinel")
+    assert hold.view()["text"] == "Maestro aimerait vous dire quelque chose : Retour de Vatinel"
+    hold.add("b", "Rendez-vous demain")
+    view = hold.view()
+    assert view["count"] == 2 and view["subject"] is None and view["text"] == "Maestro a 2 choses à vous dire"
+    assert hold.release() and hold.released
+    hold.retain_only(set())
+    assert hold.view() is None and not hold.released
+
+
+# ---------------------------------------------------------------------- la séance Live
+
+
+def _audio(frontend, output_id):
+    return frontend.event(AssistantAudioChunk(VoiceAudioChunk(PCM)), correlation=VoiceCorrelation("live-session", output_id=output_id))
+
+
+def _words(frontend, text):
+    return frontend.event(UserTranscriptDelta("input", text, 1), correlation=VoiceCorrelation("live-session"))
+
+
+async def test_session_drops_a_reply_that_starts_in_a_pause_and_plays_a_reply_after_the_real_end():
+    frontend = FakeVoiceFrontend()
+    await _ready(frontend)
+    session = LiveFrontendSession(frontend, "live-session", converse_only=True)
+    clock = Clock()
+    session._monotonic_ns = clock
+    try:
+        session._observe(_words(frontend, " une"))
+        clock.advance(0.35)
+        early = _audio(frontend, "early")
+        session._observe(early)
+        assert list(session._legacy_events(early)) == []
+        clock.advance(3.0)
+        late = _audio(frontend, "late")
+        session._observe(late)
+        assert [item.message_type for item in session._legacy_events(late)] == ["realtime.output_started", "realtime.audio"]
+        assert session.person_words_age_s() == pytest.approx(3.35)
+    finally:
+        await session.close()
+
+
+async def test_local_modes_keep_their_behaviour():
+    frontend = FakeVoiceFrontend()
+    await _ready(frontend)
+    session = LiveFrontendSession(frontend, "live-session")  # pas converse_only
+    clock = Clock()
+    session._monotonic_ns = clock
+    try:
+        session._observe(_words(frontend, " une"))
+        clock.advance(0.35)
+        event = _audio(frontend, "reply")
+        session._observe(event)
+        assert [item.message_type for item in session._legacy_events(event)] == ["realtime.output_started", "realtime.audio"]
+    finally:
+        await session.close()
+
+
+async def test_a_go_ahead_turn_gives_the_floor_and_calls_the_handler():
+    frontend = FakeVoiceFrontend()
+    await _ready(frontend)
+    session = LiveFrontendSession(frontend, "live-session", converse_only=True)
+
+    from jarvis.runtime.live_utterances import LiveUtteranceSender
+
+    async def submit(**fields):
+        return {}
+
+    session._utterances = LiveUtteranceSender("live-session", submit=submit, journal_of=lambda: None, ids=lambda: {},
+                                              on_turn=session._turn_closed)
+    calls = []
+    session.go_ahead_handler = calls.append
+    try:
+        session._observe(_words(frontend, " vas-y"))
+        assert session._utterances.cut("quiet")
+        assert calls == ["go_ahead"] and session.person_words_age_s() is None
+        session._observe(_words(frontend, " note que les cartes sont cassées"))
+        session._utterances.cut("quiet")
+        assert calls == ["go_ahead"]
+    finally:
+        await session.close()
+
+
+async def test_an_append_is_not_cut_by_a_latch_that_was_set_before_it_started():
+    """09:21:02.142 : « 1/2 segments, 102 octets perdus » : le verrou d'un barge-in d'AVANT était encore posé au 2e segment."""
+    frontend = FakeVoiceFrontend()
+    await _ready(frontend)
+    session = LiveFrontendSession(frontend, "live-session")
+    session.suppress_playback_until_session_end()  # barge-in d'avant
+    assert session.playback_suppressed
+    text = " ".join(f"Phrase {index} de la parole de Speech qui doit être dite en entier." for index in range(12))
+    await session.speak(SpeechRequest(conversation_id="conversation", text=text, id="speech"), output_id="out")
+    spoken = [value.text for kind, _, value in frontend.calls if kind is VoiceOperationKind.SPOKEN_RESULT]
+    assert len(spoken) >= 2 and " ".join(spoken).replace("  ", " ") == text
+
+
+async def test_a_new_barge_in_during_the_append_still_stops_the_rest():
+    frontend = FakeVoiceFrontend()
+    await _ready(frontend)
+    session = LiveFrontendSession(frontend, "live-session")
+    original = frontend.append_spoken_result
+
+    async def one_then_cut(update, *, operation):
+        result = await original(update, operation=operation)
+        session.suppress_playback_until_session_end()
+        return result
+
+    frontend.append_spoken_result = one_then_cut
+    text = " ".join(f"Point {index} du résultat complet du cerveau." for index in range(50))
+    await session.speak(SpeechRequest(conversation_id="conversation", text=text, id="speech"), output_id="out")
+    assert len([1 for kind, _, _ in frontend.calls if kind is VoiceOperationKind.SPOKEN_RESULT]) == 1

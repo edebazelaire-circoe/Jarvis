@@ -43,7 +43,7 @@ from jarvis.domain.speech_presentation import speech_id
 from jarvis.domain.v2 import SpeechKind
 
 #: Champs de genre qu'une notice transporte, en plus de son texte.
-NOTICE_TYPING_FIELDS = ("kind", "supersedes_key", "ttl_s", "work_id")
+NOTICE_TYPING_FIELDS = ("kind", "supersedes_key", "ttl_s", "work_id", "subject")
 #: Genres qu'un relais peut déclarer. `error` et `question` en sont exclus : ce
 #: sont des natures de **sûreté** que la matrice de présentation laisse passer
 #: malgré le plafond (`safety_speech_kinds`), et Core seul les pose, à partir du
@@ -92,6 +92,8 @@ class NoticeTyping:
     supersedes_key: str | None = None
     ttl_s: float | None = None
     work_id: str | None = None
+    #: Sujet court d'une publication de Speech (Slice 13) ; ne change rien au genre.
+    subject: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "kind", notice_kind(self.kind))

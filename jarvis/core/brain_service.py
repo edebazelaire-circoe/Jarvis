@@ -929,7 +929,8 @@ class BrainOrchestrator:
 
     async def announce_notice(self, text: str, *, kind: SpeechKind | str | None = None,
                               supersedes_key: str | None = None, ttl_s: float | None = None,
-                              work_id: str | None = None, conversation_id: str | None = None) -> bool:
+                              work_id: str | None = None, conversation_id: str | None = None,
+                              subject: str | None = None) -> bool:
         """Faire dire un relais que le cerveau a rédigé sans qu'aucun tour l'attende.
 
         Cas d'usage : un sous-agent d'arrière-plan se termine, le backend
@@ -986,7 +987,7 @@ class BrainOrchestrator:
         if not summary or summary.casefold() == BRAIN_NOT_ADDRESSED_ANSWER.casefold():
             return False
         try:
-            typing = NoticeTyping(kind=kind, supersedes_key=supersedes_key, ttl_s=ttl_s, work_id=work_id)
+            typing = NoticeTyping(kind=kind, supersedes_key=supersedes_key, ttl_s=ttl_s, work_id=work_id, subject=subject)
         except ValueError as exc:
             # Un genre hors contrat n'est ni deviné ni ramené au défaut : un
             # accusé mal typé en `result` redeviendrait une parole éternelle.
@@ -1035,6 +1036,7 @@ class BrainOrchestrator:
             work_id=typing.work_id,
             supersedes_key=typing.supersedes_key,
             provenance=SpeechProvenance.BRAIN,
+            subject=typing.subject if isinstance(typing.subject, str) and len(typing.subject) <= 200 else None,
         )
         if typing.ttl_s is not None:
             speech = replace(speech, expires_at=speech.created_at + timedelta(seconds=typing.ttl_s))
