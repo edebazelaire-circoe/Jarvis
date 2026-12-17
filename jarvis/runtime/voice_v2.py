@@ -1162,6 +1162,14 @@ class PersistentVoiceRuntime:
                 )
             await self.mute()
             raise
+        if self._session is None:
+            # S16b (16:46:17-18, après le redémarrage de la Voix) : un ARRÊTER de la fenêtre est arrivé PENDANT l'ouverture (entre la
+            # création de la séance et `attach_core`) ; il a fermé la séance et posé `_session = None`. Ce n'est pas une pile sans
+            # contrôle de sortie (le message « NoneType n'implémente pas speak… », arch `legacy`, était trompeur) : l'ouverture est
+            # annulée par l'arrêt, proprement, sans alerte ni échec d'ouverture automatique.
+            self._trace("voice.activation_cancelled_by_stop", "Activation cancelled: the session was closed while opening",
+                        level="warning", data={"code": "voice_activation_cancelled_by_stop", "trigger": trigger})
+            return
         if self.continuous and not supports_output_control(self._session):
             # Décisions 21 et 22 : le mode continu s'appuie sur les contrôles de
             # sortie sémantiques du port `RealtimeOutputControl`. Une pile qui ne
@@ -2068,6 +2076,8 @@ class PersistentVoiceRuntime:
             signals.voice_hold(None)
         if hasattr(self._session, "go_ahead_handler"):
             self._session.go_ahead_handler = speech.release_hold
+        if hasattr(self._session, "rejection_handler"):
+            self._session.rejection_handler = speech.cancel_held_by_person
 
     # -- boutons de la fenêtre : couper le micro, couper le son (Slice 16) ------------------------------------
 

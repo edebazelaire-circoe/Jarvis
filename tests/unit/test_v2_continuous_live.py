@@ -271,6 +271,13 @@ class RecordingSignals:
     def offline(self) -> None:
         return None
 
+    # Annonces retenues (S13) : `PersistentVoiceRuntime._wire_announcement_hold` publie et relit les fichiers du bus visuel.
+    def voice_hold(self, view) -> None:
+        return None
+
+    def read_voice_hold_request(self):
+        return None
+
 
 def _runtime(monkeypatch, *, session, clock=None, journal=None, signals=None, timeout_s=90.0):
     import jarvis.runtime.realtime_audio as realtime_audio
@@ -748,3 +755,26 @@ async def test_audio_close_never_frees_the_stream_under_a_running_write():
     await asyncio.wait_for(closing, timeout=5)
 
     assert stream.calls == ["write:start", "write:end", "abort", "close"]
+
+
+async def test_a_stop_during_the_opening_cancels_the_activation_cleanly_not_as_a_missing_output_control(monkeypatch):
+    """S16b, 16:46:17-18 : un ARRÊTER de la fenêtre arrivé entre la création de la séance et `attach_core` la fermait et posait
+    `_session = None` ; l'ouverture levait alors « NoneType n'implémente pas speak… » (arch `legacy`, trompeur), l'ouverture automatique
+    était notée en échec et une alerte montée. L'ouverture est annulée par l'arrêt, sans exception ni alerte."""
+    journal = RecordingJournal()
+    signals = RecordingSignals()
+
+    class StoppedWhileOpening(ContinuousSession):
+        runtime = None
+
+        async def attach_core(self, core, conversation_id, **kwargs):
+            await self.runtime.mute()  # le « Control Center stop » pendant l'ouverture
+
+    session = StoppedWhileOpening()
+    runtime, _, _ = _runtime(monkeypatch, session=session, journal=journal, signals=signals)
+    session.runtime = runtime
+    await runtime.activate()  # ne lève pas
+    assert runtime.runtime.state is VoiceLifecycleState.BACKGROUND
+    assert [e for e in journal.events if e["kind"] == "voice.arch_unsupported"] == []
+    assert journal.count("voice.activation_cancelled_by_stop") == 1
+    assert not signals.alerts

@@ -31,7 +31,7 @@ from jarvis.domain.speech_bridge import CONTEXT_BRIEFING_KEY
 from jarvis.runtime.conversation_context import selected_voice_context
 from jarvis.domain.backchannel import is_open_offer
 from jarvis.runtime.live_delegation import LiveDelegationController, delegation_correlation_id
-from jarvis.runtime.floor_guard import DEFER, HOLD, FloorGuard, is_carry_on, is_go_ahead
+from jarvis.runtime.floor_guard import DEFER, HOLD, FloorGuard, is_carry_on, is_go_ahead, is_rejection
 from jarvis.runtime.live_exchange_trace import LiveExchangeTrace
 from jarvis.runtime.live_primary_owner import DurableLiveSessionOwner
 from jarvis.runtime.live_utterances import LiveUtteranceSender
@@ -160,10 +160,14 @@ class LiveFrontendSession:
         self._announcement_outputs: set[str] = set()
         self._known_outputs: OrderedDict[str, None] = OrderedDict()
         self._floor_wake = asyncio.Event()
+        self._reader_cleanup: asyncio.Future | None = None
         self._floor_timer: asyncio.TimerHandle | None = None
         self._floor = FloorGuard(clock_ns=lambda: self._monotonic_ns(), on_event=self._on_floor_event)
         #: Rappel posé par l'ordonnanceur : la personne a donné la parole (« vas-y », « je t'écoute »), ce que Maestro retient part.
         self.go_ahead_handler = None
+        #: Rappel posé par l'ordonnanceur : la personne a compris / rejeté (« c'est bon », « arrête ») : les annonces retenues tombent.
+        self.rejection_handler = None
+        self._recent_heard = ""
         self._poll_interval_s = poll_interval_s
         self.core = None
         self.conversation_id: str | None = None
@@ -424,6 +428,15 @@ class LiveFrontendSession:
     def _turn_closed(self, text: str, reason: str) -> None:
         """Un tour de la personne vient d'être clos : s'il ne fait que donner la parole, ce que Maestro retient part."""
 
+        if is_rejection(text):
+            self._cancel_unsaid_by_person()
+            handler_ = self.rejection_handler
+            if handler_ is not None:
+                try:
+                    handler_("rejection")
+                except Exception:  # noqa: BLE001 - argued: a failing hook never stops the voice
+                    pass
+            return
         # « Non rien, continue » : la voix reprend sa phrase là où elle en était, rien d'autre à lui offrir ; sinon la personne a dit
         # quelque chose et ce qui n'a pas été entendu lui est offert en note.
         if not (is_carry_on(text) and self._replay_cut_output("carry_on_turn")):
@@ -489,6 +502,22 @@ class LiveFrontendSession:
             self._cut_outputs[key] = int(self._played_ms.get(key, 0))
             self._arm_cut_resume()
 
+    def _cancel_unsaid_by_person(self) -> None:
+        """« C'est bon, j'ai compris » : ni le « non dit » ni sa note ne reviennent."""
+
+        if self._unsaid or self._cut_outputs:
+            self._trace_playback("voice.live.unsaid_cancelled", "The person acknowledged or rejected: the unsaid reply is dropped", {
+                "outputs": len(self._unsaid) + len(self._cut_outputs)})
+        self._unsaid.clear()
+        self._unsaid_traced.clear()
+        self._cut_outputs.clear()
+        self._pushed_unsaid = None
+
+    def _already_heard(self, text: str) -> bool:
+        letters = "".join(char for char in text.casefold() if char.isalnum())
+        heard = "".join(char for char in self._recent_heard.casefold() if char.isalnum())
+        return bool(letters) and letters in heard
+
     def _unsaid_texts(self) -> list[str]:
         texts: list[str] = []
         order = list(self._unsaid)
@@ -505,8 +534,8 @@ class LiveFrontendSession:
                     continue
                 words = self._reply_text.get(key, "").split()
                 text = " ".join(words[int(len(words) * share):])
-            if text and not self._is_fragment(text):
-                texts.append(text)
+            if text and not self._is_fragment(text) and not self._already_heard(text):
+                texts.append(text)  # jamais un contenu que la personne a déjà entendu
         return texts
 
     @staticmethod
@@ -1214,6 +1243,7 @@ class LiveFrontendSession:
 
         if isinstance(event.payload, AssistantTranscriptDelta):
             self.exchanges.heard(event.payload.delta)
+            self._recent_heard = (self._recent_heard + event.payload.delta)[-2000:]
         if self._dispatcher is not None:
             self._dispatcher.observe(event)
 
@@ -1361,8 +1391,16 @@ class LiveFrontendSession:
         self._reader_ended.clear()
         try:
             if self.floor_guard_enabled:
-                async for converted in self._events_with_floor():
-                    yield converted
+                # S16b : fermer le générateur interne quoi qu'il arrive (annulation du lecteur comprise). Sans `aclose`, l'annulation
+                # du pont laissait la lecture `__anext__` du fournisseur en vol : `frontend.events()` restait pris, `_reading` retombait
+                # à faux, et `_close` relisait `frontend.events()` -> « VoiceFrontend events are single-consumer » (ARRÊTER, 16:45:34,
+                # processus Voix mort, code 2). Un seul lecteur des évènements du fournisseur pendant toute la vie de la séance.
+                inner = self._events_with_floor()
+                try:
+                    async for converted in inner:
+                        yield converted
+                finally:
+                    await inner.aclose()
                 return
             quiet = 0
             async for event in self.frontend.events():
@@ -1423,10 +1461,22 @@ class LiveFrontendSession:
                         quiet = 0
                         await asyncio.sleep(0)
         finally:
-            for task in (pending, wake):
-                if task is not None and not task.done():
-                    task.cancel()
-            await asyncio.gather(*(t for t in (pending, wake) if t is not None), return_exceptions=True)
+            # Libérer le fournisseur AVANT de dire que le lecteur a fini : la lecture `__anext__` en vol est annulée et attendue, puis
+            # `frontend.events()` fermé (son `_reader_active` retombe). L'annulation du pont ne doit pas interrompre ce nettoyage
+            # (`shield`), et `_close` l'attend (`_reader_cleanup`) avant de relire quoi que ce soit.
+            async def release() -> None:
+                tasks = [t for t in (pending, wake) if t is not None]
+                for task in tasks:
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+                try:
+                    await iterator.aclose()
+                except BaseException:  # noqa: BLE001 - argued: releasing the provider reader never raises into the stop
+                    pass
+
+            self._reader_cleanup = asyncio.ensure_future(release())
+            await asyncio.shield(self._reader_cleanup)
 
     def _arm_floor_timer(self) -> None:
         """Réveiller `events` quand la retenue la plus ancienne peut être décidée (reste du délai, puis une marge)."""
@@ -1488,11 +1538,21 @@ class LiveFrontendSession:
                 await asyncio.wait_for(self._reader_ended.wait(), 2)
             except TimeoutError:
                 pass
+        cleanup = self._reader_cleanup
+        if cleanup is not None and not cleanup.done():
+            try:
+                await asyncio.wait_for(asyncio.shield(cleanup), 2)
+            except BaseException:  # noqa: BLE001 - argued: waiting for the reader's release never fails a stop
+                pass
         if not self._reading:
             # Bridge cancellation may release the subscription before stop.
             # Drain canonical lifecycle/failure evidence without playing audio.
-            async for event in self.frontend.events():
-                self._observe(event)
+            try:
+                async for event in self.frontend.events():
+                    self._observe(event)
+            except RuntimeError as exc:  # noqa: BLE001 - argued: draining is evidence only, a stop never fails on it (single-consumer)
+                self._trace_playback("voice.live.drain_skipped", "Provider events still owned by another reader at close", {
+                    "exception_type": type(exc).__name__})
         self.exchanges.close("session_closed")
         if self._dispatcher is not None:
             await self._close_evidence()
