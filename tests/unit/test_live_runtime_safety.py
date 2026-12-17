@@ -58,7 +58,9 @@ async def test_cancelled_connect_owns_late_start_and_unconfirmed_stop(monkeypatc
         api_key="provider-secret", voice="marin", context={}, connector=connector,
         start_timeout_s=.2, close_timeout_s=.02,
     ))
-    await asyncio.wait_for(connector_entered.wait(), 1)
+    # `connect` résout d'abord le prompt : au premier appel d'un processus, c'est l'import à froid du catalogue de prompts (3,7 s mesurés
+    # sur la machine chargée, 0,3 s à chaud). Le test porte sur l'ordre annulation / démarrage tardif, pas sur cette durée : borne large.
+    await asyncio.wait_for(connector_entered.wait(), 60)
     call.cancel()
     release_connector.set()
     async with asyncio.timeout(1):
