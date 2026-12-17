@@ -500,3 +500,56 @@ def test_d22_flags_a_bare_filler_with_no_answer_after_it_and_not_one_that_was_fo
     result = converse_result(tmp_path, *rows)
     (item,) = anomaly(result, "D22")["items"]
     assert "J'y pense." in item["text"] and "Explique-moi" in item["user"]
+
+
+def test_d23_flags_the_same_topic_said_twice_in_a_session_and_not_two_different_ones(tmp_path):
+    def said(at_s, text):
+        return ev(at_s, "voice.live.exchange", session_id=SESSION, kind="reflex", close_reason="user_spoke_again", user_text="ok",
+                  model_text=text, user_chars=2, model_chars=len(text), heard_chars=len(text), heard=True, commentary_appends=0)
+
+    rows = [said(50, "Le mot Jarvis ne figure que sur la carte Suivi des coûts, il vient d'un ancien compte rendu."),
+            said(90, "Le mot Jarvis ne figure que sur la carte Suivi des coûts, il vient d'un ancien compte rendu du onze."),
+            said(130, "Votre rendez-vous de demain est confirmé à neuf heures avec l'équipe de Vatinel.")]
+    (item,) = anomaly(converse_result(tmp_path, *rows), "D23")["items"]
+    assert "repeats what was said" in item["text"] and "Jarvis" in item["said"]
+
+
+def test_d24_flags_earlier_sessions_replayed_in_the_initial_context_and_a_rebrief_flood(tmp_path):
+    served = ev(5, "voice.initial_context.served", session_id=SESSION, hash="abc",
+                messages=[{"role": "developer", "text": "Contexte d'ouverture"}, {"role": "user", "text": "Parle-moi de la branche Jarvis"},
+                          {"role": "assistant", "text": "La branche Jarvis ..."}])
+    clean = ev(6, "voice.initial_context.served", session_id=SESSION, hash="def", messages=[{"role": "developer", "text": "Contexte d'ouverture"}])
+    flood = ev(4, "core.brain.symphonia.speech.relayed", delivery="quiet", chars=7000)
+    config = ev(5.5, "voice.live.session_config", session_id=SESSION, model="gpt-live-1.1", voice="cedar", turn_detection="provider_managed",
+                instructions_chars=5600, delegation="none", assistant_mode=True)
+    items = anomaly(converse_result(tmp_path, served, clean, flood, config), "D24")["items"]
+    texts = " ".join(i["text"] for i in items)
+    assert "2 heard turn(s)" in texts and "7000 chars of silent re-brief" in texts and len(items) == 3  # le scénario de base ouvre aussi une séance à 3 s
+
+
+def test_d25_flags_voice_outputs_reported_only_at_session_close(tmp_path):
+    stop = ev(100, "live.lifecycle.stopped", session_id=SESSION, state="stopped")
+    late = ev(101, "core.brain.symphonia.observation.posted", count=4, kinds=["voice_output"], accepted=4)
+    early = ev(60, "core.brain.symphonia.observation.posted", count=1, kinds=["voice_output"], accepted=1)
+    (item,) = anomaly(converse_result(tmp_path, stop, late, early), "D25")["items"]
+    assert "4 voice outputs reported to Speech only at session close" in item["text"]
+
+
+def test_audit_memory_lists_the_stores_with_their_oldest_item(tmp_path):
+    import sqlite3
+
+    root = tmp_path / "symphonia"
+    (root / ".symphonia").mkdir(parents=True)
+    con = sqlite3.connect(root / ".symphonia" / "displayer_runtime.sqlite")
+    con.execute("create table maestro_speech_state (id text, current_topic text, topic_updated_at text)")
+    con.execute("insert into maestro_speech_state values ('s', 'Accès au dossier Jarvis', '2026-12-11T14:47:24Z')")
+    con.execute("create table maestro_speech_items (id text, body text, updated_at text)")
+    con.executemany("insert into maestro_speech_items values (?,?,?)", [("a", "x" * 100, "2026-12-12T08:00:00Z"), ("b", "y", "2026-12-17T17:00:00Z")])
+    con.commit()
+    con.close()
+    served = ev(5, "voice.initial_context.served", session_id=SESSION, hash="abc", messages=[{"role": "developer", "text": "Contexte"}])
+    served["_t"] = datetime.fromisoformat(served["ts"])
+    text = review_module.audit_memory(root, [served], now=datetime(2026, 12, 17, 18, 0, tzinfo=timezone.utc))
+    assert "`maestro_speech_state` | 1 |" in text and "2026-12-11T14:47:24" in text
+    assert "`maestro_speech_items` | 2 |" in text and "2026-12-12T08:00:00" in text
+    assert "| developer |" in text and "| abc |" in text

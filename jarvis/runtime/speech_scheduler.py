@@ -2032,7 +2032,7 @@ class SpeechScheduler:
                             data={**data, "code": "briefing_append_failed", "exception_type": type(exc).__name__,
                                   "error": str(exc)[:300]})
                 return
-        self._trace(SPEECH_BRIEFING_APPENDED, "Contexte discret de Speech injecté dans la séance", data=data)
+        self._trace(SPEECH_BRIEFING_APPENDED, "Contexte discret de Speech injecté dans la séance", data={**data, "text": text[:600]})
 
     async def _track_busy_work(self, message_type: str, payload: dict, *, correlation_id: object = None) -> None:
         """Suivre le travail du cerveau en cours, pour l'affichage seulement.
@@ -2679,6 +2679,7 @@ class SpeechScheduler:
                 active = self._active
                 if active is not None and isinstance(active.request, SpeechRequest) and self._may_supersede(request, active.request):
                     self._invalidate_presentation(active, "superseded")
+                    self._cut_superseded(active)
                 self._deferred.pop(request.id, None)
                 self._pending.append(request)
                 self._decision(request, status, reason)
@@ -2696,6 +2697,37 @@ class SpeechScheduler:
         if any(self._eligibility(request)[0] is SpeechCandidateStatus.ELIGIBLE for request in self._pending):
             self._invalidate_reflex("useful_content_ready")
             self._wakeup.set()
+
+    def _cut_superseded(self, active: _ActiveSpeech) -> None:
+        """Une parole déjà commencée est remplacée par une plus récente du même emplacement : on la COUPE (la séquence du barge-in) au lieu de
+        la laisser finir et de se contredire (17:54:01 : le SPEAK « la demande attend dans le dock » fini 44 s après que Speech l'avait
+        remplacé par « aucune demande »). Elle n'est jamais remise en retenue."""
+
+        interrupt = self.interrupt_output
+        if interrupt is None or active.interrupted or active.done.is_set():
+            return
+        parsed = parse_publication_work_id(active.request.work_id) if isinstance(active.request, SpeechRequest) else None
+        if parsed is not None:
+            self._cancelled_announcements.add(parsed[1])
+        self._trace("voice.speech.superseded_cut", "A started announcement was superseded: cut, not finished", data={
+            "conversation_id": self.conversation_id, "speech_id": active.request.id, "output_id": active.output_id})
+
+        async def cut() -> None:
+            floor_before = self._floor
+            try:
+                cut_done = bool(await interrupt("superseded"))
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - captured: the superseded speech then simply ends
+                self._trace(SPEECH_EVENT_INTERRUPT_FAILED, "Coupure d'une parole remplacée impossible", level="error", data={
+                    "code": "superseded_cut_failed", "exception_type": type(exc).__name__, "error": str(exc)[:300]})
+                return
+            if cut_done and self._floor is not None and self._floor is not floor_before:
+                self._release_floor("superseded")  # personne n'a pris la parole : la file reprend aussitôt avec la parole qui remplace
+
+        task = asyncio.create_task(cut(), name="jarvis-speech-superseded-cut")
+        self._presentation_cancels.add(task)
+        task.add_done_callback(self._presentation_cancels.discard)
 
     def _invalidate_presentation(self, active: _ActiveSpeech, reason: str) -> None:
         if active.output_id in self._presentation_cancelled or active.admission is None or not active.admission.invalidate():
@@ -2876,6 +2908,7 @@ class SpeechScheduler:
         active = self._active
         if incoming_status is SpeechCandidateStatus.ELIGIBLE and active is not None and isinstance(active.request, SpeechRequest) and self._may_supersede(request, active.request):
             self._invalidate_presentation(active, "superseded")
+            self._cut_superseded(active)
         self._chain_next[request.id] = 0
         # Identité de chaque morceau partagée avec Core (`presentation_chunk_ids`),
         # qui lit la preuve de dispatch par ces identifiants.
@@ -3557,6 +3590,12 @@ class SpeechScheduler:
                                  completion_basis=basis, release_after_quiescence_ms=release_ms,
                                  extra_attributes=pauses)
                if started_recorded else {})})
+        finished = getattr(self.session, "note_speech_finished", None)
+        if callable(finished):
+            try:
+                finished(output_id, completed=True)  # le texte joué part tout de suite au registre (observation `confirmed`)
+            except Exception:  # noqa: BLE001 - argued: evidence only, never stops the mouth
+                pass
         await self._persist(request, output_id=output_id)
         self._replan()
 

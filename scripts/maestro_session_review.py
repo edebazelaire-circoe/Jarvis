@@ -84,6 +84,12 @@ UTTERANCE_SENT_WITHIN_S = 8.0
 UTTERANCE_SLOW_MS = 3000
 #: S12: a Speech SPEAK / verbatim publication queued for the voice must be said within this time, else D18.
 SPEAK_SAID_WITHIN_S = 120.0
+#: S16d memory detectors (D23 repetition, D24 stale context at open, D25 observation fidelity).
+REPEAT_MIN_CHARS = 40
+REPEAT_OVERLAP = 0.6
+OPEN_FLOOD_CHARS = 6000
+#: Jarvis posts a batch of voice outputs this soon after a session stop = the « estimated flush at close » (the voice was blind to its own answers).
+CLOSE_FLUSH_WINDOW_S = 3.0
 #: S16d: a voice turn this short, with no relayed answer after it, is a bare filler (« Je regarde. », « J'y pense. ») (D22).
 BARE_FILLER_MAX_CHARS = 15
 BARE_FILLER_ANSWER_WITHIN_S = 20.0
@@ -984,6 +990,56 @@ def detect_converse(events: list[dict[str, Any]], utterances: list[dict[str, Any
     found.append(_anomaly("D22", "Bare filler as a whole turn (« je regarde », « j'y pense » then silence)", "high", d22,
                           f"`voice.live.exchange` kind `reflex` of <= {BARE_FILLER_MAX_CHARS} chars on a real person turn, with no published Speech answer said and no relayed exchange "
                           f"within {int(BARE_FILLER_ANSWER_WITHIN_S)} s. Prompt v4.3 forbids it: the voice answers with its context or says plainly what it lacks."))
+    # D23 - the same thing said twice in a session (S16d) --------------------------------------------------------------------------------
+    def words(text: str) -> set[str]:
+        return {w for w in re.findall(r"[a-zà-ÿ0-9']{4,}", _norm(text))}
+
+    d23: list[dict[str, Any]] = []
+    said_by_session: dict[str, list[tuple[datetime, str, set[str]]]] = defaultdict(list)
+    for e in sorted(_kind(events, "voice.live.exchange"), key=_t):
+        d = e["data"]
+        text = str(d.get("model_text") or "")
+        if len(text) >= REPEAT_MIN_CHARS and d.get("heard") is not False:
+            said_by_session[str(d.get("session_id"))].append((_t(e), text, words(text)))
+    for session, items in said_by_session.items():
+        for index, (moment, text, bag) in enumerate(items):
+            for earlier_moment, earlier_text, earlier_bag in items[:index]:
+                union = bag | earlier_bag
+                if union and len(bag & earlier_bag) / len(union) >= REPEAT_OVERLAP:
+                    d23.append(_item(moment, f"repeats what was said at {_hms(earlier_moment)} ({len(bag & earlier_bag)} shared words)",
+                                     session=session, said=_cut(text, 100), before=_cut(earlier_text, 100)))
+                    break
+    found.append(_anomaly("D23", "Same topic said twice in a session (repetition)", "high", d23,
+                          f"Two heard voice answers of >= {REPEAT_MIN_CHARS} chars whose content words overlap >= {int(REPEAT_OVERLAP * 100)} %. Typical cause: stale context re-served "
+                          "at each opening or a superseded / closed topic that stayed live."))
+    # D24 - stale or heavy context at session open (S16d) ---------------------------------------------------------------------------------
+    d24: list[dict[str, Any]] = []
+    for e in sorted(_kind(events, "voice.initial_context.served"), key=_t):
+        roles = [m.get("role") for m in e["data"].get("messages") or []]
+        turns = [r for r in roles if r in {"user", "assistant"}]
+        if turns:
+            d24.append(_item(_t(e), f"initial context carries {len(turns)} heard turn(s) of the shared conversation (earlier sessions replayed)",
+                             hash=e["data"].get("hash"), roles=roles))
+    opens = sorted(_t(e) for e in _kind(events, "voice.live.session_config"))
+    for moment in opens:
+        flood = sum(int(e["data"].get("chars") or 0) for e in _kind(events, "core.brain.symphonia.speech.relayed")
+                    if e["data"].get("delivery") == "quiet" and moment - timedelta(seconds=10) <= _t(e) <= moment + timedelta(seconds=10))
+        if flood >= OPEN_FLOOD_CHARS:
+            d24.append(_item(moment, f"{flood} chars of silent re-brief relayed around this opening (flood; stale items re-sent)"))
+    found.append(_anomaly("D24", "Stale or heavy context served at session open", "high", d24,
+                          "`voice.initial_context.served` messages of role user/assistant (earlier sessions replayed), or >= "
+                          f"{OPEN_FLOOD_CHARS} chars of quiet re-brief within 10 s of a session start."))
+    # D25 - observation fidelity: outputs reported only at session close (S16d) ----------------------------------------------------------
+    d25: list[dict[str, Any]] = []
+    stops = sorted(_t(e) for e in _kind(events, "live.lifecycle.stopped"))
+    for e in _kind(events, "core.brain.symphonia.observation.posted"):
+        if "voice_output" not in (e["data"].get("kinds") or []) or int(e["data"].get("count") or 0) < 2:
+            continue
+        if any(0 <= (_t(e) - stop).total_seconds() <= CLOSE_FLUSH_WINDOW_S for stop in stops):
+            d25.append(_item(_t(e), f"{e['data'].get('count')} voice outputs reported to Speech only at session close (estimated flush)"))
+    found.append(_anomaly("D25", "Voice outputs reported to Speech only at session close", "medium", d25,
+                          "`observation.posted` with >= 2 `voice_output` within 3 s of a session stop: the full answers reached Symphonia late, so the ledger "
+                          "kept said items open and said them again."))
     # D20 - progress said by the voice (S13: never) --------------------------------------------------------------------------------------
     d20 = [_item(_t(e), f"progress speech said: {e['data'].get('work_id')}") for e in sorted(_kind(events, "voice.speech.started"), key=_t)
            if str(e["data"].get("work_id") or "").startswith("speech_progress:")]
@@ -1348,6 +1404,63 @@ def to_json(result: dict[str, Any]) -> str:
 # --------------------------------------------------------------------------- entry
 
 
+def audit_memory(symphonia: Path | None, events: list[dict[str, Any]], *, now: datetime | None = None) -> str:
+    """`--audit-memory` : what the voice's memory stores hold right now (read-only).
+
+    Symphonia: every `maestro_speech_*` table of `.symphonia/displayer_runtime.sqlite` (rows, bytes of text, oldest / newest timestamp column
+    value). Jarvis: what each session start served (`voice.initial_context.served`: messages, roles, bytes, hash) and the quiet re-brief relayed."""
+
+    import sqlite3
+
+    now = now or datetime.now(timezone.utc)
+    out = ["# Maestro memory audit", ""]
+    if symphonia is not None:
+        db = symphonia / ".symphonia" / "displayer_runtime.sqlite"
+        out += ["## Symphonia Speech stores", "", f"Source: `{db}`", ""]
+        if not db.is_file():
+            out += ["Not available.", ""]
+        else:
+            try:
+                con = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
+                tables = [r[0] for r in con.execute("select name from sqlite_master where type='table' and name like 'maestro_speech_%' order by name")]
+                out += ["| Store | Rows | Text bytes | Oldest | Newest | Oldest age |", "|---|---|---|---|---|---|"]
+                for table in tables:
+                    columns = [r[1] for r in con.execute(f'pragma table_info("{table}")')]
+                    rows = con.execute(f'select * from "{table}"').fetchall()
+                    size = sum(len(str(v).encode("utf-8")) for row in rows for v in row if isinstance(v, str))
+                    stamps: list[datetime] = []
+                    for index, name in enumerate(columns):
+                        if re.search(r"(_at|updated|created|timestamp|ts)$", name):
+                            for row in rows:
+                                value = row[index]
+                                if isinstance(value, str):
+                                    try:
+                                        stamps.append(bench.parse_ts(value))
+                                    except (ValueError, TypeError):
+                                        pass
+                    oldest, newest = (min(stamps), max(stamps)) if stamps else (None, None)
+                    age = f"{(now - oldest).total_seconds() / 3600:.1f} h" if oldest else "-"
+                    out.append(f"| `{table}` | {len(rows)} | {size} | {_iso(oldest) or '-'} | {_iso(newest) or '-'} | {age} |")
+                con.close()
+            except sqlite3.Error as exc:
+                out += [f"Unreadable: {exc}"]
+            out.append("")
+    out += ["## Jarvis session starts (`voice.initial_context.served`)", ""]
+    served = sorted(_kind(events, "voice.initial_context.served"), key=_t)
+    if not served:
+        out += ["None in this trace (pre-S16d, or no session opened).", ""]
+    else:
+        out += ["| Start (UTC) | Messages | Roles | Bytes | Hash |", "|---|---|---|---|---|"]
+        for e in served:
+            messages = e["data"].get("messages") or []
+            out.append(f"| {_hms(_t(e))} | {len(messages)} | {', '.join(str(m.get('role')) for m in messages)} | "
+                       f"{sum(len(str(m.get('text') or '').encode('utf-8')) for m in messages)} | {e['data'].get('hash')} |")
+        out.append("")
+    relays = [e for e in _kind(events, "core.brain.symphonia.speech.relayed") if e["data"].get("delivery") == "quiet"]
+    out += [f"Quiet re-brief relays in this trace: {len(relays)} ({sum(int(e['data'].get('chars') or 0) for e in relays)} chars).", ""]
+    return "\n".join(out) + "\n"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Review a live Maestro session end to end (read-only).")
     parser.add_argument("--trace", type=Path, default=DEFAULT_TRACE, help="runtime/trace.jsonl (default: this checkout's)")
@@ -1358,8 +1471,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true", help="JSON instead of Markdown")
     parser.add_argument("--symphonia", type=Path, default=None, help=f"Symphonia checkout (default: $SYMPHONIA_ROOT or {DEFAULT_SYMPHONIA})")
     parser.add_argument("--no-symphonia", action="store_true", help="do not read any Symphonia source")
+    parser.add_argument("--audit-memory", action="store_true",
+                        help="print the size and the oldest live item of every memory store feeding the voice (Symphonia Speech ledger, Jarvis initial context)")
     args = parser.parse_args(argv)
 
+    if args.audit_memory:
+        root = None if args.no_symphonia else (args.symphonia or DEFAULT_SYMPHONIA)
+        events_for_audit = list(bench.read_events(args.trace)) if args.trace.exists() else []
+        sys.stdout.reconfigure(encoding="utf-8")
+        sys.stdout.write(audit_memory(root, events_for_audit))
+        return 0
     if not args.trace.exists():
         print(f"trace not found: {args.trace}", file=sys.stderr)
         return 2
