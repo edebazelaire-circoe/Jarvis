@@ -402,6 +402,8 @@ class BridgeItem:
     expires_at: datetime | None
     #: Le tour du PA que cette publication concerne (`turn_id` de l'annonce, sinon la référence `home_turn`).
     turn_id: str | None = None
+    #: `publication.subject` de Speech (Slice 13) : le sujet de la notification d'une annonce retenue.
+    subject: str = ""
 
     @property
     def progress_turn(self) -> str | None:
@@ -513,7 +515,7 @@ class PublicationInbox:
         text = line if delivery is Delivery.QUIET else spoken_text(publication, announcement.content)
         revised = self._pending.pop(cid, None) is not None
         turn = announcement.turn_id or next((ref.ref for ref in publication.source_refs if ref.kind == "home_turn"), None)
-        self._pending[cid] = BridgeItem(aid, cid, delivery, text, slot, expires_at, turn)
+        self._pending[cid] = BridgeItem(aid, cid, delivery, text, slot, expires_at, turn, publication.subject)
         self.received += 1
         while len(self._pending) > self.MAX_PENDING:
             self._pending.popitem(last=False)

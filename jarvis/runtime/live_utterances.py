@@ -31,7 +31,8 @@ from jarvis.domain.symphonia_assistant import MAX_UTTERANCE_UTF8, utterance_id
 #: ICI, seul endroit. Plus court : on coupe une personne qui reprend son souffle ; plus long : toute réponse est retardée d'autant.
 END_OF_TURN_QUIET_S = 1.2
 #: La voix qui commence à répondre moins de ce délai après le dernier mot ne clôt pas encore le tour : c'est la queue d'une
-#: réponse précédente que la personne vient de couper, pas une réponse à ce qu'elle dit.
+#: réponse précédente que la personne vient de couper, pas une réponse à ce qu'elle dit. Slice 13 : une réponse que la garde de
+#: parole jette (`floor_guard`, la personne parle encore) n'est jamais une réponse : `voice_started(suppressed=True)`.
 VOICE_ANSWER_MIN_GAP_S = 0.3
 MAX_TURN_DELTAS = 4096
 MAX_TURN_UTF8 = MAX_UTTERANCE_UTF8
@@ -75,7 +76,8 @@ class LiveUtteranceSender:
     def __init__(self, session_id: str, *, submit: Submit, journal_of: Callable[[], object],
                  ids: Callable[[], dict[str, object]], quiet_s: float = END_OF_TURN_QUIET_S,
                  retry_delays_s: tuple[float, ...] = RETRY_DELAYS_S, clock_ns: Callable[[], int] = time.monotonic_ns,
-                 wall_clock: Callable[[], datetime] | None = None, on_sent: Callable[[str], None] | None = None) -> None:
+                 wall_clock: Callable[[], datetime] | None = None, on_sent: Callable[[str], None] | None = None,
+                 on_turn: Callable[[str, str], None] | None = None) -> None:
         if quiet_s <= 0:
             raise ValueError("end-of-turn quiet must be positive")
         self.session_id = session_id
@@ -85,6 +87,8 @@ class LiveUtteranceSender:
         self._clock_ns = clock_ns
         self._wall = wall_clock or (lambda: datetime.now(timezone.utc))
         self._on_sent = on_sent
+        #: `on_turn(text, end_reason)` : un tour vient d'être clos (Slice 13 : « vas-y » donne la parole à Maestro).
+        self._on_turn = on_turn
         self._deltas: deque[str] = deque()
         self._bytes = 0
         self._truncated = False
@@ -180,6 +184,11 @@ class LiveUtteranceSender:
             self._emit("voice.live.utterance_truncated", "The person's turn exceeded the bounds: oldest words dropped",
                        level="warning", data={"utterance_id": pending.utterance_id, "chars": pending.chars})
         self._queue.append(pending)
+        if self._on_turn is not None:
+            try:
+                self._on_turn(text, reason)
+            except Exception:  # noqa: BLE001 - argued: a listener never stops the person's turn from being sent
+                pass
         if self._worker is None or self._worker.done():
             try:
                 self._worker = asyncio.get_running_loop().create_task(self._run(), name="jarvis-live-utterances")
