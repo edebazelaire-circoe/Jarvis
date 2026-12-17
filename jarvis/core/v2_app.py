@@ -1196,7 +1196,7 @@ class JarvisCoreApplication:
         try:
             if isinstance(notice, Mapping) and notice.get(NOTICE_CHANNEL_KEY) == NOTICE_CHANNEL_QUIET:
                 # Publication silencieuse de Speech (Slice 03) : un contexte discret, jamais une parole.
-                refs = {name: notice.get(name) for name in ("announcement_ids", "candidate_ids") if notice.get(name)}
+                refs = {name: notice.get(name) for name in ("announcement_ids", "candidate_ids", "withdraw_slots") if notice.get(name)}
                 await self.brain.announce_context(str(notice.get("text") or ""), refs=refs)
                 return
             if isinstance(notice, Mapping):

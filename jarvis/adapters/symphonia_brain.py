@@ -1554,6 +1554,9 @@ class SymphoniaPersonalAssistantBrainBackend:
         notices = []
         for text, ids in quiet_context_texts([(item.announcement_id, item.text) for item in items]):
             data = {"announcement_ids": ids, "candidate_ids": [by_id[aid].candidate_id for aid in ids]}
+            withdraw = list(dict.fromkeys(slot for aid in ids for slot in by_id[aid].withdraw_slots))
+            if withdraw:
+                data["withdraw_slots"] = withdraw  # S16c : la voix retire ce qui attend encore sous ces emplacements
             self._emit("speech.relayed", "publication de Speech confiée au contexte discret de Voice",
                        data={**data, "delivery": "quiet", "chars": len(text)})
             notices.append({NOTICE_CHANNEL_KEY: NOTICE_CHANNEL_QUIET, "text": text, **data})

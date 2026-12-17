@@ -237,3 +237,57 @@ def test_an_acknowledgement_cancels_every_held_announcement_and_they_never_come_
 
     spoken, last_view, trace = run_virtual(scenario())
     assert spoken == 0 and last_view is None and trace[0]["data"]["cancelled"] == 1
+
+
+def _closing_briefing(slots):
+    return {"text": "Speech : la personne a clos ce sujet. N'en reparlez plus.", "refs": {"withdraw_slots": list(slots),
+                                                                                       "candidate_ids": ["closed:live-1"]}}
+
+
+def test_a_closing_note_withdraws_a_held_announcement_that_was_never_said():
+    async def scenario():
+        surface = shared(lambda request: [(300, 0)])
+        scheduler, journal, _, consumer = await rig(surface)
+        person = Person(asyncio.get_running_loop(), age=0.3)
+        published, briefings = _wire(scheduler, surface, person)
+        try:
+            request = announcement()
+            from dataclasses import replace
+            scheduler._enqueue(replace(request, supersedes_key="speech:cand-a"))
+            await asyncio.sleep(1.0)
+            assert [view for view in published if view]
+            scheduler._start_briefing(_closing_briefing(["speech:cand-a"]))
+            person.age = None
+            await asyncio.sleep(10.0)
+            return len(surface.spoken), published[-1], journal.of("voice.speech.withdrawn_by_speech"), len(briefings)
+        finally:
+            await close(surface, scheduler, consumer)
+
+    spoken, last_view, trace, briefings = run_virtual(scenario())
+    assert spoken == 0 and last_view is None and trace[0]["data"]["withdrawn"] == 1
+    assert briefings >= 1, "la voix reçoit aussi la note de clôture en contexte discret"
+
+
+def test_a_closing_note_withdraws_a_re_held_announcement_and_leaves_other_slots_alone():
+    async def scenario():
+        surface = shared(lambda request: [(5000, 0)])
+        scheduler, journal, _, consumer = await rig(surface)
+        person = Person(asyncio.get_running_loop(), age=None)
+        published, _ = _wire(scheduler, surface, person)
+        try:
+            from dataclasses import replace
+            scheduler._enqueue(replace(announcement(), supersedes_key="speech:cand-a"))
+            other = "mann_" + "c" * 32
+            await until(lambda: len(surface.spoken) == 1)
+            scheduler.note_interruption(None)  # coupée : remise en retenue
+            scheduler.note_floor_decided("noise")
+            await asyncio.sleep(2.0)
+            assert [view for view in published if view]
+            scheduler._start_briefing(_closing_briefing(["speech:cand-a", "speech:cand-z"]))
+            await asyncio.sleep(10.0)
+            return len(surface.spoken), published[-1]
+        finally:
+            await close(surface, scheduler, consumer)
+
+    spoken, last_view = run_virtual(scenario())
+    assert spoken == 1 and last_view is None
