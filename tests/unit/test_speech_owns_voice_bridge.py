@@ -219,7 +219,7 @@ def test_what_voice_said_as_a_progress_goes_back_to_speech_like_any_output() -> 
 def test_the_live_rules_state_the_briefing_rule_and_the_prompt_id_moved() -> None:
     from jarvis.domain.live_prompt import MAESTRO_LIVE_OPERATING_RULES, MAESTRO_LIVE_PROMPT_ID
 
-    assert MAESTRO_LIVE_PROMPT_ID == "maestro.live.assistant.v4.3"
+    assert MAESTRO_LIVE_PROMPT_ID == "maestro.live.assistant.v4.4"
     for phrase in ("Speech keeps your context", "Point d'étape", "pre-announce"):
         assert phrase in MAESTRO_LIVE_OPERATING_RULES
     assert MAESTRO_LIVE_OPERATING_RULES.count("say nothing at all about it") == 1  # one place, said once (S13: progress is never said)

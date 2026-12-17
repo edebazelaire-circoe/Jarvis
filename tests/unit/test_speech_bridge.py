@@ -713,3 +713,18 @@ def test_fragments_are_never_observations_but_a_short_announced_speech_still_is(
     assert feed.skipped == 3 and feed.take_batch() == ()
     full = _speech("s-c", confirmed="Votre rendez-vous de demain est confirmé à neuf heures.")
     assert feed.observe("conv", _snapshot(speeches=(full,))) == 1
+
+
+def test_the_same_content_heard_in_full_under_another_candidate_is_not_voiced_again_unprompted() -> None:
+    """S16e (20:17:33 / 20:18:11) : « Réunion Vatinel… » publié sous deux candidats : dit, puis redit."""
+    inbox = PublicationInbox()
+    first = announcement("answer:live:1", "speak", ("Je n'ai pas pu relire le contenu de la réunion Vatinel.",), announcement_id="mann_" + "1" * 32)
+    inbox.receive(first, FIXTURE_NOW)
+    (item,), _ = inbox.take(FIXTURE_NOW, include_spoken=True)
+    inbox.note_confirmed_spoken(item.candidate_id)  # entendu en entier
+    duplicate = announcement("answer:live:2", "speak", ("Je n'ai pas pu relire le contenu de la réunion Vatinel.",), announcement_id="mann_" + "2" * 32)
+    receipt = inbox.receive(duplicate, FIXTURE_NOW)
+    assert receipt.outcome == "already_spoken" and inbox.take(FIXTURE_NOW, include_spoken=True) == ([], [])
+    # un contenu différent, lui, passe
+    other = announcement("answer:live:3", "speak", ("Le rendez-vous de demain est à neuf heures.",), announcement_id="mann_" + "3" * 32)
+    assert inbox.receive(other, FIXTURE_NOW).outcome == "queued"

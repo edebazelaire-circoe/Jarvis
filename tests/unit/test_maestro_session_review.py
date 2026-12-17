@@ -553,3 +553,15 @@ def test_audit_memory_lists_the_stores_with_their_oldest_item(tmp_path):
     assert "`maestro_speech_state` | 1 |" in text and "2026-12-11T14:47:24" in text
     assert "`maestro_speech_items` | 2 |" in text and "2026-12-12T08:00:00" in text
     assert "| developer |" in text and "| abc |" in text
+
+
+def test_d22_s16e_a_filler_followed_by_a_relayed_answer_within_30_seconds_is_not_flagged(tmp_path):
+    def reflex(at_s, user, model):
+        return ev(at_s, "voice.live.exchange", session_id=SESSION, kind="reflex", close_reason="user_spoke_again", user_text=user, model_text=model,
+                  user_chars=len(user), model_chars=len(model), heard_chars=len(model), heard=True, commentary_appends=0)
+
+    rows = [reflex(50, "Qu'est-ce qu'il y a dans la réunion ?", "Je regarde ça pour vous."),          # 24 chars, answer 25 s later: fine
+            ev(75, "voice.speech.started", kind="result", work_id="speech_publication:speak:mann_" + "a" * 32, speech_id="s1"),
+            reflex(200, "Explique-moi", "Je regarde ça pour vous.")]                                    # no answer: a dead end
+    (item,) = anomaly(converse_result(tmp_path, *rows), "D22")["items"]
+    assert "Explique-moi" in item["user"]
