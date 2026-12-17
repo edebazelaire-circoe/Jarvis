@@ -17,7 +17,7 @@ from jarvis.domain.voice_events import AssistantAudioChunk, UserTranscriptDelta
 from jarvis.domain.voice_frontend import VoiceAudioChunk, VoiceCorrelation, VoiceOperationKind
 from jarvis.runtime.floor_guard import MAX_HOLD_BYTES
 from jarvis.runtime.floor_guard import (
-    DROP, FLOOR_HOLD_S, HOLD, HOLD_AFTER_PERSON_S, PLAY, AnnouncementHold, FloorGuard, is_go_ahead, subject_of,
+    DEFER, FLOOR_HOLD_S, HOLD, HOLD_AFTER_PERSON_S, PLAY, AnnouncementHold, FloorGuard, is_go_ahead, subject_of,
 )
 from jarvis.runtime.live_frontend_session import LiveFrontendSession
 from tests.fakes.voice_frontend import FakeVoiceFrontend
@@ -61,20 +61,20 @@ def test_a_mid_sentence_pause_followed_by_more_words_plays_nothing():
     assert guard.admit("out-1", len(PCM)) == HOLD
     clock.advance(0.3)
     guard.note_words()  # la personne reprend pendant la retenue
-    assert guard.poll() == [("out-1", "drop")]
-    assert guard.admit("out-1", len(PCM)) == DROP and guard.is_muted("out-1")
+    assert guard.poll() == [("out-1", "defer")]
+    assert guard.admit("out-1", len(PCM)) == DEFER and guard.is_muted("out-1")
     clock.advance(5.0)
-    assert guard.poll() == [] and guard.admit("out-1", len(PCM)) == DROP
+    assert guard.poll() == [] and guard.admit("out-1", len(PCM)) == DEFER
     assert guard.admit("out-2", len(PCM)) == PLAY
     assert guard.suppressed_ms("out-1") == pytest.approx(300.0)
-    assert [phase for phase, _ in events] == ["hold", "drop"]
+    assert [phase for phase, _ in events] == ["hold", "defer"]
 
 
 def test_a_full_hold_buffer_drops_the_output():
     guard = FloorGuard(clock_ns=Clock())
     guard.note_words()
     assert guard.admit("out-1", 10) == HOLD
-    assert guard.admit("out-1", MAX_HOLD_BYTES) == DROP
+    assert guard.admit("out-1", MAX_HOLD_BYTES) == DEFER
 
 
 def test_the_voice_that_speaks_is_cut_when_the_person_resumes():
@@ -83,7 +83,7 @@ def test_the_voice_that_speaks_is_cut_when_the_person_resumes():
     assert guard.admit("out-1", len(PCM)) == PLAY
     clock.advance(1.0)
     guard.note_words()
-    assert guard.admit("out-1", len(PCM)) == DROP and guard.is_muted("out-1")
+    assert guard.admit("out-1", len(PCM)) == DEFER and guard.is_muted("out-1")
 
 
 def test_giving_the_floor_lets_the_voice_speak_even_with_fresh_words_until_the_person_speaks_again():
@@ -275,4 +275,96 @@ async def test_a_short_held_reply_plays_after_the_hold_even_if_the_provider_send
     finally:
         reader.cancel()
         await asyncio.gather(reader, return_exceptions=True)
+        await session.close()
+
+
+# ---------------------------------------------------------------------- Slice 13 : la réponse n'est jamais abandonnée
+
+
+def _quiet_notes(frontend):
+    return [value.text for kind, _, value in frontend.calls if kind is VoiceOperationKind.QUIET_CONTEXT]
+
+
+async def _session_with_turns(frontend):
+    from jarvis.runtime.live_utterances import LiveUtteranceSender
+
+    await _ready(frontend)
+    session = LiveFrontendSession(frontend, "live-session", converse_only=True)
+
+    async def submit(**fields):
+        return {}
+
+    session._utterances = LiveUtteranceSender("live-session", submit=submit, journal_of=lambda: None, ids=lambda: {},
+                                              on_turn=session._turn_closed)
+    return session
+
+
+def _said(frontend, output_id, text):
+    from jarvis.domain.voice_events import AssistantTranscriptDelta
+
+    return frontend.event(AssistantTranscriptDelta("tr-1", text), correlation=VoiceCorrelation("live-session", output_id=output_id))
+
+
+async def test_a_held_reply_the_person_interrupts_is_given_back_to_the_voice_after_their_turn():
+    frontend = FakeVoiceFrontend()
+    session = await _session_with_turns(frontend)
+    clock = Clock()
+    session._monotonic_ns = clock
+    try:
+        session._observe(_words(frontend, " je pense que"))
+        clock.advance(0.2)
+        for event in (_said(frontend, "reply", "Très bien, je vous écoute."), _audio(frontend, "reply")):
+            session._observe(event)
+            assert list(session._legacy_events(event)) == []
+        clock.advance(0.3)
+        session._observe(_words(frontend, " en fait non"))  # la personne reprend : rien n'est joué maintenant
+        clock.advance(0.1)
+        assert list(session._floor_flush()) == []
+        assert _quiet_notes(frontend) == []
+        clock.advance(2.0)
+        session._utterances.cut("quiet")  # la personne a fini
+        await asyncio.sleep(0.05)
+        [note] = _quiet_notes(frontend)
+        assert note.startswith("Vous alliez dire : « Très bien, je vous écoute. »") and "toujours pertinent" in note
+        assert not session._unsaid
+    finally:
+        await session.close()
+
+
+async def test_the_unplayed_remainder_of_a_reply_cut_by_a_barge_in_is_offered_after_the_turn():
+    frontend = FakeVoiceFrontend()
+    session = await _session_with_turns(frontend)
+    clock = Clock()
+    session._monotonic_ns = clock
+    try:
+        for word in (" Un", " deux", " trois", " quatre", " cinq", " six", " sept", " huit"):
+            session._observe(_said(frontend, "reply", word))
+        for _ in range(10):  # 1 s d'audio reçu
+            session._observe(_audio(frontend, "reply"))
+        session._played_ms["reply"] = 500  # la moitié jouée
+        session.suppress_playback_until_session_end()
+        clock.advance(3.0)
+        session._observe(_words(frontend, " stop"))
+        clock.advance(2.0)
+        session._utterances.cut("quiet")
+        await asyncio.sleep(0.05)
+        [note] = _quiet_notes(frontend)
+        assert "« cinq six sept huit »" in note
+    finally:
+        await session.close()
+
+
+async def test_only_one_unsaid_survives_and_two_short_ones_merge():
+    frontend = FakeVoiceFrontend()
+    session = await _session_with_turns(frontend)
+    try:
+        session._defer_unsaid("a", "Première idée.", "person_spoke")
+        session._defer_unsaid("b", "Seconde idée.", "person_spoke")
+        await session._resume_unsaid()
+        assert "Première idée. Seconde idée." in _quiet_notes(frontend)[0]
+        session._defer_unsaid("c", "x" * 300, "person_spoke")
+        session._defer_unsaid("d", "Dernière.", "person_spoke")
+        await session._resume_unsaid()
+        assert "Dernière." in _quiet_notes(frontend)[1] and "xxx" not in _quiet_notes(frontend)[1]
+    finally:
         await session.close()

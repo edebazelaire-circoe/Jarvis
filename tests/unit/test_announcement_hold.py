@@ -165,3 +165,28 @@ def test_the_publication_subject_is_the_notification_subject():
             await close(surface, scheduler, consumer)
 
     assert run_virtual(scenario())["subject"] == "Retour de Vatinel"
+
+
+def test_an_announcement_interrupted_before_it_was_heard_goes_back_to_the_hold_and_is_said_later():
+    async def scenario():
+        surface = shared(lambda request: [(5000, 0)])
+        scheduler, journal, _, consumer = await rig(surface)
+        person = Person(asyncio.get_running_loop(), age=None)
+        published, _ = _wire(scheduler, surface, person)
+        try:
+            scheduler._enqueue(announcement())
+            await until(lambda: len(surface.spoken) == 1)
+            scheduler.note_interruption(None)  # la personne coupe la parole, 0 ms entendue
+            scheduler.note_floor_decided("noise")
+            await asyncio.sleep(2.0)
+            held = [view for view in published if view]
+            assert held and held[0]["subject"] == "Retour de Vatinel :", "re-held with a notification"
+            assert len(surface.spoken) == 1, "not said again while the person may still speak"
+            scheduler.release_hold("click")
+            await until(lambda: len(surface.spoken) == 2)
+            return len(surface.spoken), journal.of("voice.speech.reheld")
+        finally:
+            await close(surface, scheduler, consumer)
+
+    spoken, reheld = run_virtual(scenario())
+    assert spoken == 2 and len(reheld) == 1
