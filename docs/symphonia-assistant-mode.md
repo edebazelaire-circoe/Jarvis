@@ -474,7 +474,7 @@ paraphrase des commentary, append portant un `delegation_id` sur le vrai fil) �
 **Maestro en Duplex : la voix converse seulement (tâche `maestro-fluid-conversation`, Slice 12).** *Remplace tout ce que ce § 5 bis
 dit de la délégation de la voix (l'ancienne « convergence des deux compositions » et son test sont supprimés).* En mode assistant,
 GPT-Live ne déclare plus aucune délégation, ne transmet rien et n'agit jamais ; il converse et dit ce que Speech publie
-(prompt `maestro.live.assistant.v4.3`). Chaque tour de parole fini de la personne (silence de 1,2 s après le dernier mot, ou voix qui
+(prompt `maestro.live.assistant.v4.4`). Chaque tour de parole fini de la personne (silence de 1,2 s après le dernier mot, ou voix qui
 se met à répondre, ou fermeture de séance) part tel quel, une fois, à Core (`POST /v1/conversations/<id>/utterances`), qui le garde dans
 une boîte bornée (15 min) et le remet à Symphonia (`POST /api/maestro/sessions/<id>/utterances`, même `utterance_id` rejoué tant
 qu'il n'est pas accusé) : le PA (qui agit dans Symphonia ou ignore) et le Speech Brain (qui nourrit seul la voix) le reçoivent en

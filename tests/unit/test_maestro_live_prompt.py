@@ -16,7 +16,7 @@ TUTOIEMENT = re.compile(r"\b(tu|te|toi|ton|ta|tes|t')\b|t'écoute", re.IGNORECAS
 
 def test_the_rules_are_versioned_past_the_third_party_v1():
     # v4 (maestro-fluid-conversation S12) : la voix converse seulement, rien n'est délégué.
-    assert MAESTRO_LIVE_PROMPT_ID == "maestro.live.assistant.v4.3"
+    assert MAESTRO_LIVE_PROMPT_ID == "maestro.live.assistant.v4.4"
 
 
 def test_the_speech_texts_given_to_voice_keep_one_entity_and_vous():
@@ -65,8 +65,8 @@ def test_v4_makes_the_voice_the_conversation_and_nothing_else():
         "C'est noté, ce sera fait. Voulez-vous autre chose en attendant ?",
         "unless a commentary append says so",
         "\"c'est fait\" belongs to a published result only",
-        "Never give a bare filler as a whole turn",
-        "say plainly what you do know and that the rest will come",
+        "Never give a bare filler as a whole turn when your context or the conversation already holds the answer",
+        "ONE short \"Je regarde ça.\" or \"Je vais voir ça.\" is fine, once",
         "A commentary append that asks for a word-for-word reading is read exactly",
         "Point d'étape",
         "stay completely silent",
@@ -87,21 +87,31 @@ def test_s16_the_voice_never_announces_an_action_as_done_or_under_way():
     assert "let the published result say what happened" in rules
 
 
-def test_s16d_the_voice_never_gives_a_bare_filler_as_a_whole_turn_and_answers_substantively():
-    """Trace 17:47-17:54 : « Je regarde. », « J'y regarde. », « J'y pense. » comme tour entier, puis le silence."""
+def test_s16e_a_filler_is_allowed_once_only_when_the_context_lacks_the_fact_and_the_answer_follows():
+    """Retour du Human : « je regarde ça » ne le dérange pas quand le contexte n'a vraiment pas l'information ; faux quand il l'a."""
     rules = MAESTRO_LIVE_OPERATING_RULES
-    assert MAESTRO_LIVE_PROMPT_ID == "maestro.live.assistant.v4.3"
+    assert MAESTRO_LIVE_PROMPT_ID == "maestro.live.assistant.v4.4"
     for phrase in (
-        "Never give a bare filler as a whole turn",
-        "\"j'y pense\"", "\"je regarde\"",
+        "Never give a bare filler as a whole turn when your context or the conversation already holds the answer",
         "a turn made only of that is a failure",
         "Answer substantively with what the conversation and your context already hold",
-        "you will have more context when you need it, so do not stall",
-        "say plainly what you do know and that the rest will come",
-        "keep the conversation going with what you can already say or one relevant question",
+        "When a fact is truly missing from them",
+        "ONE short \"Je regarde ça.\" or \"Je vais voir ça.\" is fine, once",
+        "you say it when it arrives, so the person is never left at a dead end",
         "never invent, guess or pre-announce it",
     ):
         assert phrase in rules, phrase
+
+
+def test_s16e_the_voice_never_denies_a_capability_and_never_brings_back_what_it_already_said():
+    """20:13:01 : « je ne peux pas déplacer la fenêtre moi-même entre vos écrans » (faux : `home.window.control` existe) ; 20:19:47 :
+    « Au fait, je confirme : je n'ai pas pu relire… », la troisième fois en 2 minutes."""
+    rules = MAESTRO_LIVE_OPERATING_RULES
+    assert "never say that something is impossible or unsupported" in rules
+    assert "you do not know the limits of the application or of your own team" in rules
+    assert "let the published result tell what is possible" in rules
+    assert "Never bring back, unprompted, something you were already told and already said" in rules
+    assert "say it again only if the person asks" in rules
 
 
 def test_s16d_an_action_gets_one_short_confirmation_that_names_it_never_done():
