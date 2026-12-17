@@ -144,6 +144,13 @@ class LiveFrontendSession:
         self._replay_alias: dict[str, str] = {}
         self._replay_envelopes: list = []
         self._replays = 0
+        #: S16 : le verrou de lecture d'un barge-in ne couvre que la QUEUE de la sortie coupée. Les sorties connues au moment du verrou
+        #: et les mots de la personne depuis : une sortie nouvelle, après que la personne a reparlé, est la réponse à son tour
+        #: suivant et se joue toujours (trace du 17/12/2026 10:47-10:54 : « T'es là » -> « Oui, je suis là » généré, jeté, muet).
+        self._latched_outputs: set[str] = set()
+        self._words_since_latch = False
+        #: Évènements retenus avec leur sortie : observés par Core (« la voix a dit ») seulement quand ils sont JOUÉS.
+        self._held_events: dict[str | None, list] = {}
         self._words_since_cut = True
         self._cut_timer: asyncio.TimerHandle | None = None
         self._pushed_unsaid: str | None = None
@@ -498,9 +505,16 @@ class LiveFrontendSession:
                     continue
                 words = self._reply_text.get(key, "").split()
                 text = " ".join(words[int(len(words) * share):])
-            if text:
+            if text and not self._is_fragment(text):
                 texts.append(text)
         return texts
+
+    @staticmethod
+    def _is_fragment(text: str) -> bool:
+        """« Maestro ? », « De », « ? » : les sorties de quelques lettres que le fournisseur produit sur chaque pause (trace du
+        17/12/2026 10:49) ne sont ni un « non dit » ni un échange."""
+
+        return sum(char.isalnum() for char in text) <= LiveExchangeTrace.FRAGMENT_LETTERS
 
     UNSAID_PUSH_DEBOUNCE_S = 0.25
 
@@ -843,6 +857,8 @@ class LiveFrontendSession:
         self._suppress_epoch += 1
         self._note_cut_output()
         if not self._playback_suppressed:
+            self._latched_outputs = set(self._outputs)
+            self._words_since_latch = False
             self._latch_sequence = getattr(self.frontend, "last_sequence", None)
             self._resume_after = None
             self._dropped_while_suppressed = 0
@@ -945,6 +961,7 @@ class LiveFrontendSession:
         if isinstance(event.payload, UserTranscriptDelta) and event.payload.delta.strip():
             self._floor.note_words()
             self._words_since_cut = True
+            self._words_since_latch = True
         if isinstance(event.payload, UserTranscriptDelta) and self._utterances is not None:
             self.input_observation_revision += 1
             self._utterances.note_words(event.payload.delta)
@@ -993,7 +1010,7 @@ class LiveFrontendSession:
                 })
             except Exception:
                 pass
-        if self._dispatcher is not None:
+        if self._dispatcher is not None and not (self.floor_guard_enabled and self._needs_heard_proof(event)):
             self._dispatcher.observe(event)
         if isinstance(event.payload, AssistantTranscriptDelta) and self._utterances is not None and event.payload.delta.strip():
             self._utterances.voice_started(suppressed=self._playback_suppressed or self._floor_blocks())
@@ -1100,6 +1117,8 @@ class LiveFrontendSession:
                 self.exchanges.user_delta(payload.delta)
             elif isinstance(payload, AssistantTranscriptDelta):
                 self.exchanges.model_delta(payload.delta)
+                if not self.floor_guard_enabled and not self._playback_suppressed:
+                    self.exchanges.heard(payload.delta)  # sans garde de parole, ce qui n'est pas verrouillé est joué
             elif isinstance(payload, AssistantAudioChunk) and not is_silent_pcm16(payload.audio.pcm):
                 self.exchanges.model_audio()
                 if self._utterances is not None:
@@ -1183,6 +1202,35 @@ class LiveFrontendSession:
             yield ProtocolEnvelope(message_type="realtime.output_started", payload=common)
         yield ProtocolEnvelope(message_type="realtime.audio", payload={**common, "pcm_b64": base64.b64encode(pcm).decode("ascii")})
 
+    def _needs_heard_proof(self, event) -> bool:
+        """Les mots et l'audio audibles du modèle ne sont rapportés à Core / Symphonia (`voice_output`) que JOUÉS (`_commit_heard`)."""
+
+        payload = event.payload
+        return ((isinstance(payload, AssistantTranscriptDelta) and bool(payload.delta.strip()))
+                or (isinstance(payload, AssistantAudioChunk) and not is_silent_pcm16(payload.audio.pcm)))
+
+    def _commit_heard(self, event) -> None:
+        """Cet évènement du modèle est réellement joué : Core, Symphonia (Speech) et la trace d'échange peuvent le compter."""
+
+        if isinstance(event.payload, AssistantTranscriptDelta):
+            self.exchanges.heard(event.payload.delta)
+        if self._dispatcher is not None:
+            self._dispatcher.observe(event)
+
+    def _lift_latch(self, output_id: object) -> bool:
+        """Le verrou de lecture ne couvre que la queue de la sortie coupée : la réponse au tour SUIVANT de la personne se joue."""
+
+        if not self._playback_suppressed or not self._words_since_latch or output_id is None:
+            return False
+        if str(output_id) in self._latched_outputs:
+            return False
+        self._playback_suppressed = False
+        dropped, self._dropped_while_suppressed = self._dropped_while_suppressed, 0
+        self._resume_after = self._latch_sequence = None
+        self._trace_playback("voice.live.playback_resumed", "Live playback resumed: the reply to the person's next turn", {
+            "dropped_chunks": dropped, "reason": "next_turn_reply", "output_id": str(output_id)})
+        return True
+
     def _floor_flush(self):
         """Rendre les retenues décidées (jetées si la personne a repris la parole, sinon jouées du début) et les reprises de phrases."""
 
@@ -1203,6 +1251,7 @@ class LiveFrontendSession:
             self._arm_floor_timer()  # une retenue reste ouverte : la personne a parlé entre-temps, nouveau reste à attendre
         for output_id, verdict in decided:
             items = self._held_outputs.pop(output_id, [])
+            held_events = self._held_events.pop(output_id, [])
             if verdict == "defer":
                 for kind, first, _second in items:
                     if kind == "env":
@@ -1218,7 +1267,7 @@ class LiveFrontendSession:
                 self._floor.mute(output_id, "carry_on")
                 self._note_reply_outputs.add(str(output_id))
                 continue
-            if self._playback_suppressed:
+            if self._playback_suppressed and not self._lift_latch(output_id):
                 continue
             if self._utterances is not None:
                 # La réponse retenue commence maintenant, `FLOOR_HOLD_S` après le dernier mot : c'est la fin du tour de la personne.
@@ -1228,6 +1277,8 @@ class LiveFrontendSession:
                     yield first
                 else:
                     yield from self._audio_envelopes(first, output_id, second)
+            for held in held_events:
+                self._commit_heard(held)
 
     def _legacy_events(self, event):
         payload, correlation = event.payload, event.correlation
@@ -1241,7 +1292,7 @@ class LiveFrontendSession:
                 # La suite d'une sortie coupée puis reprise (`_replay_cut_output`) arrive sous le nouvel identifiant.
                 output_id = self._replay_alias[output_id]
                 common["output_id"] = output_id
-            elif self.playback_suppressed and not self._try_resume(event):
+            elif self.playback_suppressed and not self._try_resume(event) and not self._lift_latch(output_id):
                 self._dropped_while_suppressed += 1
                 return  # Canonical received evidence remains, never playback.
             if is_silent_pcm16(payload.audio.pcm):
@@ -1261,24 +1312,32 @@ class LiveFrontendSession:
                 if verdict == HOLD:
                     # Retenue : l'audio attend, du début, que `FLOOR_HOLD_S` passe sans nouveau mot (`_floor_flush`).
                     self._held_outputs.setdefault(output_id, []).append(("audio", common, payload.audio.pcm))
+                    self._held_events.setdefault(output_id, []).append(event)
                     self._arm_floor_timer()
                     return
             yield from self._audio_envelopes(common, output_id, payload.audio.pcm)
+            if self.floor_guard_enabled:
+                self._commit_heard(event)
         elif isinstance(payload, AssistantTranscriptDelta):
             envelope = ProtocolEnvelope(message_type="realtime.assistant_transcript_delta",
                                         payload={**common, "text": payload.delta})
             if self.floor_guard_enabled and payload.delta.strip():
                 # Les mots d'une réponse sont, comme son audio, le début d'une réponse : retenus tant que la personne parle, jetés
                 # avec elle (ni légendés, ni pris pour l'écho), rendus à la fin de la retenue.
+                if self._playback_suppressed and not self._lift_latch(output_id):
+                    return  # la queue d'une sortie coupée : ni dite, ni légendée, ni rapportée comme dite
                 verdict = self._floor.admit(output_id, 0)
                 if verdict == DEFER:
                     self._defer_unsaid(output_id, payload.delta, "person_spoke")
                     return
                 if verdict == HOLD:
                     self._held_outputs.setdefault(output_id, []).append(("env", envelope, None))
+                    self._held_events.setdefault(output_id, []).append(event)
                     self._arm_floor_timer()
                     return
             yield envelope
+            if self.floor_guard_enabled and payload.delta.strip():
+                self._commit_heard(event)
         elif isinstance(payload, UserTranscriptDelta):
             yield ProtocolEnvelope(message_type="realtime.transcript_delta",
                                    payload={"text": payload.delta, "item_id": None})

@@ -16,7 +16,7 @@ TUTOIEMENT = re.compile(r"\b(tu|te|toi|ton|ta|tes|t')\b|t'écoute", re.IGNORECAS
 
 def test_the_rules_are_versioned_past_the_third_party_v1():
     # v4 (maestro-fluid-conversation S12) : la voix converse seulement, rien n'est délégué.
-    assert MAESTRO_LIVE_PROMPT_ID == "maestro.live.assistant.v4.1"
+    assert MAESTRO_LIVE_PROMPT_ID == "maestro.live.assistant.v4.2"
 
 
 def test_the_speech_texts_given_to_voice_keep_one_entity_and_vous():
@@ -77,3 +77,11 @@ def test_v4_makes_the_voice_the_conversation_and_nothing_else():
     for gone in ("client delegation", "Delegation comes FIRST", "is delegated, whole", "nothing is lost"):
         assert gone not in rules, gone
     assert len(rules.encode("utf-8")) < 16384
+
+
+def test_s16_the_voice_never_announces_an_action_as_done_or_under_way():
+    rules = MAESTRO_LIVE_OPERATING_RULES
+    assert "you do nothing in the application" in rules
+    assert "never announce an action as done or under way by you" in rules
+    assert "\"j'ouvre\"" not in rules, "the old rule invited « j'ouvre » as something Maestro does"
+    assert "let the published result say what happened" in rules

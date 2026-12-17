@@ -955,6 +955,15 @@ def detect_converse(events: list[dict[str, Any]], utterances: list[dict[str, Any
                           f"`voice.live.utterance_sent` with `end_reason=voice_answered` and `quiet_ms` < {int(FLOOR_HOLD_S * 1000)}: GPT-Live started answering a pause of the person. "
                           f"Since S13 the floor guard drops those outputs (`voice.live.floor_held`, {len(prevented)} prevented in this window) and no `voice_answered` cut "
                           "should remain below the threshold."))
+    # D21 - a reply generated but never heard (S16) ---------------------------------------------------------------------------------------
+    d21 = [_item(_t(e), f"the voice generated {e['data'].get('model_chars')} chars that were never played ({e['kind'] if False else e['data'].get('kind')}, "
+                        f"close `{e['data'].get('close_reason')}`)", said=_cut(e["data"].get("model_text"), 120))
+           for e in sorted(_kind(events, "voice.live.exchange"), key=_t)
+           if e["data"].get("heard") is False and (e["data"].get("model_chars") or 0) >= 10
+           and e["data"].get("kind") in {"reflex", "relayed", "spontaneous"} and not e["data"].get("commentary_appends")]
+    found.append(_anomaly("D21", "Reply generated, never heard", "high", d21,
+                          "`voice.live.exchange` with model words and `heard: false` (S16: nothing of it was played, so nothing may be reported to Symphonia as said). "
+                          "Typical cause: a barge-in latch dropping the reply to the next turn (17/12/2026 10:47-10:54)."))
     # D20 - progress said by the voice (S13: never) --------------------------------------------------------------------------------------
     d20 = [_item(_t(e), f"progress speech said: {e['data'].get('work_id')}") for e in sorted(_kind(events, "voice.speech.started"), key=_t)
            if str(e["data"].get("work_id") or "").startswith("speech_progress:")]

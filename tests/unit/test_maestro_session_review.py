@@ -473,3 +473,15 @@ def test_utterance_lane_turns_are_joined_to_their_utterances_by_time_and_id(tmp_
     assert turn["utterance_ids"] == [f"live:{SESSION}:1", f"live:{SESSION}:2"]
     assert turn["cut_to_run_s"] == pytest.approx(1.0) and turn["passes"] == 0 and turn["status"] == "completed"
     assert turn["summary"]["model_calls"] == 1
+
+
+def test_d21_flags_a_reply_generated_but_never_heard(tmp_path):
+    muted = ev(50, "voice.live.exchange", session_id=SESSION, kind="reflex", close_reason="user_spoke_again", user_text="T'es là ?",
+               model_text="Oui, je suis là.", user_chars=8, model_chars=16, heard_chars=0, heard=False, commentary_appends=0)
+    played = ev(60, "voice.live.exchange", session_id=SESSION, kind="reflex", close_reason="user_spoke_again", user_text="Merci",
+                model_text="Avec plaisir, bonne journée.", user_chars=5, model_chars=28, heard_chars=28, heard=True, commentary_appends=0)
+    old = ev(70, "voice.live.exchange", session_id=SESSION, kind="reflex", close_reason="user_spoke_again", user_text="Salut",
+             model_text="Bonjour à vous.", user_chars=5, model_chars=15, commentary_appends=0)  # trace d'avant S16 : pas de champ
+    result = converse_result(tmp_path, muted, played, old)
+    (item,) = anomaly(result, "D21")["items"]
+    assert "never played" in item["text"] and "Oui, je suis là." in item["said"]
