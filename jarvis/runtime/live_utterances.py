@@ -126,6 +126,11 @@ class LiveUtteranceSender:
         if text:
             self._arm()
 
+    def pending_text(self) -> str:
+        """Les mots du tour en cours (pas encore clos), reconstruits."""
+
+        return self._text()
+
     def has_words(self) -> bool:
         return self._last_word_ns is not None and bool(self._text())
 

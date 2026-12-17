@@ -205,9 +205,9 @@ async def test_local_voice_that_stops_without_enough_evidence_is_rejected():
     assert journal.of("voice.barge_in_rejected")[-1]["data"]["code"] == "barge_in_local_voice_gone"
 
 
-async def test_a_floor_guard_session_cuts_on_any_transcribed_word_even_without_an_acoustic_candidate():
-    """S13 (17/12/2026 09:22:43) : « Tu me coupes la parole » : le candidat acoustique avait été rejeté (« parole trop brève »),
-    la voix a continué par-dessus. Sur une séance à garde de parole, un mot transcrit de la personne gagne toujours."""
+async def test_a_phantom_transcript_without_a_near_end_voice_never_cuts_the_voice():
+    """S13 (17/12/2026 10:47:21) : « doute » (5 lettres) transcrit sans aucune voix proche coupait la voix, qui disait « oui je vous
+    écoute » à quelqu'un qui n'avait rien dit. Sans candidat acoustique, aucun mot transcrit ne coupe."""
 
     bridge, audio, capture, session, journal, *_ = _bridge(barge_in_decider="local")
     session.floor_guard = True
@@ -215,11 +215,35 @@ async def test_a_floor_guard_session_cuts_on_any_transcribed_word_even_without_a
     microphone = Microphone(capture)
     try:
         await _jarvis_speaks(queue, bridge)
-        await queue.put(event("realtime.transcript_delta", text="Tu me", item_id=None))
+        await queue.put(event("realtime.transcript_delta", text="doute", item_id=None))
+        await queue.put(event("realtime.transcript_delta", text=" je pense que oui", item_id=None))
         await asyncio.sleep(0.6)
-        assert journal.count("voice.barge_in") == 1
-        assert journal.of("voice.barge_in_transcript_confirmed")[0]["data"]["floor_guard"] is True
-        assert audio.stop_output_calls >= 1
+        assert journal.count("voice.barge_in") == 0 and audio.stop_output_calls == 0
+    finally:
+        await _finish(queue, running, microphone)
+
+
+async def test_a_real_near_end_voice_with_words_cuts_within_the_confirmation_window():
+    journal, audio, _ = await _talk_over_with_transcript("local", voice=False, heard="Attends, je voulais dire autre chose")
+    assert journal.count("voice.barge_in") == 1
+    assert journal.of("voice.barge_in_transcript_confirmed")[0]["data"]["after_candidate_ms"] <= 1500
+    assert audio.stop_output_calls >= 1
+
+
+async def test_a_single_short_word_with_a_candidate_does_not_cut_on_a_floor_guard_session():
+    bridge, audio, capture, session, journal, *_ = _bridge(barge_in_decider="local")
+    session.floor_guard = True
+    queue, running = await _consume(bridge)
+    microphone = Microphone(capture)
+    try:
+        await _jarvis_speaks(queue, bridge)
+        microphone.play(mix(tone(3.0, amplitude=0.02), noise(3.0, amplitude=0.001)), tone(3.0, amplitude=0.3))
+        await asyncio.sleep(0.05)
+        bridge._on_capture_signal(NEAR_END_SIGNAL)
+        await asyncio.sleep(0.1)
+        await queue.put(event("realtime.transcript_delta", text="doute", item_id=None))
+        await asyncio.sleep(0.5)
+        assert journal.count("voice.barge_in_transcript_confirmed") == 0
     finally:
         await _finish(queue, running, microphone)
 
