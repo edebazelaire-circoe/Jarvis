@@ -321,10 +321,12 @@ async def test_a_held_reply_the_person_interrupts_is_given_back_to_the_voice_aft
         clock.advance(0.1)
         assert list(session._floor_flush()) == []
         assert _quiet_notes(frontend) == []
+        await asyncio.sleep(0.4)  # la note part dès le report, avant la fin du tour (debounce 0,25 s)
+        [note] = _quiet_notes(frontend)
         clock.advance(2.0)
         session._utterances.cut("quiet")  # la personne a fini
         await asyncio.sleep(0.05)
-        [note] = _quiet_notes(frontend)
+        assert _quiet_notes(frontend) == [note], "la note n'est pas envoyée deux fois"
         assert note.startswith("Vous alliez dire : « Très bien, je vous écoute. »") and "toujours pertinent" in note
         assert not session._unsaid
     finally:
@@ -343,12 +345,8 @@ async def test_the_unplayed_remainder_of_a_reply_cut_by_a_barge_in_is_offered_af
             session._observe(_audio(frontend, "reply"))
         session._played_ms["reply"] = 500  # la moitié jouée
         session.suppress_playback_until_session_end()
-        clock.advance(3.0)
-        session._observe(_words(frontend, " stop"))
-        clock.advance(2.0)
-        session._utterances.cut("quiet")
-        await asyncio.sleep(0.05)
-        [note] = _quiet_notes(frontend)
+        await asyncio.sleep(0.4)
+        [note] = _quiet_notes(frontend)  # déjà dans le contexte avant la fin du tour
         assert "« cinq six sept huit »" in note
     finally:
         await session.close()
@@ -366,5 +364,54 @@ async def test_only_one_unsaid_survives_and_two_short_ones_merge():
         session._defer_unsaid("d", "Dernière.", "person_spoke")
         await session._resume_unsaid()
         assert "Dernière." in _quiet_notes(frontend)[1] and "xxx" not in _quiet_notes(frontend)[1]
+    finally:
+        await session.close()
+
+
+async def test_the_note_is_pushed_at_defer_time_and_a_newer_one_replaces_it():
+    frontend = FakeVoiceFrontend()
+    session = await _session_with_turns(frontend)
+    try:
+        session._defer_unsaid("a", "Première idée.", "person_spoke")
+        await asyncio.sleep(0.4)
+        session._defer_unsaid("b", "x" * 200, "person_spoke")
+        await asyncio.sleep(0.4)
+        first, second = _quiet_notes(frontend)
+        assert "Première idée." in first and "remplace" not in first
+        assert "xxx" in second and "Première" not in second and second.endswith("Cette note remplace la précédente.")
+        assert not [1 for kind, _, _ in frontend.calls if kind is VoiceOperationKind.SPOKEN_RESULT], "a note is never a spoken append"
+    finally:
+        await session.close()
+
+
+async def test_a_cut_speech_announcement_is_left_to_the_scheduler_never_to_the_voice_leftover():
+    """Pas de double livraison : la sortie d'une publication (append `speak`) coupée n'alimente pas « Vous alliez dire »."""
+    from jarvis.domain.speech_bridge import Delivery, publication_work_id
+
+    frontend = FakeVoiceFrontend()
+    session = await _session_with_turns(frontend)
+    try:
+        request = SpeechRequest(conversation_id="conversation", text="Retour de Vatinel : fini.", id="speech",
+                                work_id=publication_work_id(Delivery.SPEAK, "mann_" + "a" * 32))
+        await session.speak(request, output_id="out")
+        for word in (" Retour", " de", " Vatinel", " terminé"):
+            session._observe(_said(frontend, "provider-out-1", word))
+        for _ in range(10):
+            session._observe(_audio(frontend, "provider-out-1"))
+        session._played_ms["provider-out-1"] = 100
+        session.suppress_playback_until_session_end()
+        await asyncio.sleep(0.4)
+        session._defer_unsaid("provider-out-1", "Retour de Vatinel", "person_spoke")  # même un report de la garde
+        await asyncio.sleep(0.4)
+        assert _quiet_notes(frontend) == [], "the scheduler re-holds it; the voice keeps nothing"
+        # une réponse propre de la voix, elle, est gardée
+        for word in (" Je", " vous", " écoute", " bien"):
+            session._observe(_said(frontend, "reflex-2", word))
+        for _ in range(10):
+            session._observe(_audio(frontend, "reflex-2"))
+        session._played_ms["reflex-2"] = 100
+        session.suppress_playback_until_session_end()
+        await asyncio.sleep(0.4)
+        assert len(_quiet_notes(frontend)) == 1 and "Vous alliez dire" in _quiet_notes(frontend)[0]
     finally:
         await session.close()

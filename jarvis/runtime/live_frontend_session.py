@@ -132,6 +132,13 @@ class LiveFrontendSession:
         self._received_ms: dict[str, float] = {}
         self._cut_outputs: dict[str, int] = {}
         self._resume_tasks: set[asyncio.Task] = set()
+        self._push_task: asyncio.Task | None = None
+        self._pushed_unsaid: str | None = None
+        #: Sorties du fournisseur qui portent une publication de Speech (un append `speak` / `verbatim`) : leur reste est affaire de
+        #: l'ordonnanceur (retenue, `SpeechScheduler._rehold_interrupted`), jamais du « Vous alliez dire » de la voix.
+        self._announcement_expected_ns: list[int] = []
+        self._announcement_outputs: set[str] = set()
+        self._known_outputs: OrderedDict[str, None] = OrderedDict()
         self._floor_wake = asyncio.Event()
         self._floor_timer: asyncio.TimerHandle | None = None
         self._floor = FloorGuard(clock_ns=lambda: self._monotonic_ns(), on_event=self._on_floor_event)
@@ -416,13 +423,31 @@ class LiveFrontendSession:
 
     def _defer_unsaid(self, output_id: object, text: str, why: str) -> None:
         key = str(output_id)
-        if not text:
+        if not text or key in self._announcement_outputs:
             return
         self._unsaid[key] = (self._unsaid.get(key, "") + text)[-4000:]
         if key not in self._unsaid_traced:
             self._unsaid_traced.add(key)
             self._trace_playback("voice.live.reply_deferred", "A reply the person did not hear is kept for after their turn", {
                 "why": why, "output_id": key})
+        self._schedule_push_unsaid()
+
+    ANNOUNCEMENT_OUTPUT_WINDOW_S = 30.0
+
+    def _note_announcement_output(self, output_id: str) -> None:
+        """La première sortie nouvelle qui suit un append de publication est celle de cette publication."""
+
+        if output_id in self._known_outputs:
+            return
+        self._known_outputs[output_id] = None
+        while len(self._known_outputs) > 64:
+            self._known_outputs.popitem(last=False)
+        now = self._monotonic_ns()
+        fresh = [ns for ns in self._announcement_expected_ns if (now - ns) / 1e9 <= self.ANNOUNCEMENT_OUTPUT_WINDOW_S]
+        if fresh:
+            self._announcement_outputs.add(output_id)
+            fresh.pop(0)
+        self._announcement_expected_ns = fresh
 
     def _note_cut_output(self) -> None:
         """Un barge-in coupe la réponse qui joue : retenir où, pour offrir le reste après."""
@@ -431,8 +456,11 @@ class LiveFrontendSession:
         if output is None:
             return
         key = str(output)
+        if key in self._announcement_outputs:
+            return  # une publication de Speech coupée : l'ordonnanceur la remet en retenue, la voix n'en garde rien
         if key not in self._unsaid and key in self._reply_text and key not in self._cut_outputs:
             self._cut_outputs[key] = int(self._played_ms.get(key, 0))
+            self._schedule_push_unsaid()
 
     def _unsaid_texts(self) -> list[str]:
         texts: list[str] = []
@@ -454,6 +482,54 @@ class LiveFrontendSession:
                 texts.append(text)
         return texts
 
+    UNSAID_PUSH_DEBOUNCE_S = 0.25
+
+    def _unsaid_note(self) -> str | None:
+        """Le « non dit » courant : un seul, le plus récent ; deux courts se joignent."""
+
+        texts = self._unsaid_texts()
+        if not texts:
+            return None
+        text = texts[-1]
+        if len(texts) > 1 and len(text) < self.UNSAID_MERGE_SHORT_CHARS and len(texts[-2]) < self.UNSAID_MERGE_SHORT_CHARS:
+            text = texts[-2] + " " + text
+        return text[-self.UNSAID_MAX_CHARS:]
+
+    def _schedule_push_unsaid(self) -> None:
+        """Dès que du texte est différé ou coupé, la note part en contexte discret (`thinking`, qui ne déclenche pas de réponse) :
+        elle est déjà dans le contexte de la voix quand le fournisseur génère sa réponse au tour fini de la personne."""
+
+        if self._closed:
+            return
+        if self._push_task is not None and not self._push_task.done():
+            self._push_task.cancel()  # les mots arrivent un par un : on n'envoie que le dernier état
+        try:
+            self._push_task = asyncio.get_running_loop().create_task(self._push_after_debounce(), name="jarvis-live-push-unsaid")
+        except RuntimeError:
+            self._push_task = None
+
+    async def _push_after_debounce(self) -> None:
+        try:
+            await asyncio.sleep(self.UNSAID_PUSH_DEBOUNCE_S)
+        except asyncio.CancelledError:
+            return
+        await self._push_unsaid()
+
+    async def _push_unsaid(self) -> None:
+        text = self._unsaid_note()
+        if self._closed or not text or text == self._pushed_unsaid:
+            return
+        replaces = self._pushed_unsaid is not None
+        self._pushed_unsaid = text
+        framed = (f"Vous alliez dire : « {text} ». Si c'est toujours pertinent après ce que la personne vient d'ajouter, "
+                  "dites-le maintenant, sinon laissez tomber." + (" Cette note remplace la précédente." if replaces else ""))
+        try:
+            await self.send_context(framed)
+        except Exception:  # noqa: BLE001 - argued: a lost note never stops the voice
+            return
+        self._trace_playback("voice.live.reply_resumed", "The unsaid reply was given back to the voice as quiet context", {
+            "chars": len(text), "outputs": len(self._unsaid) + len(self._cut_outputs), "replaces": replaces})
+
     def _schedule_resume_unsaid(self) -> None:
         if not (self._unsaid or self._cut_outputs) or self._closed:
             return
@@ -465,32 +541,15 @@ class LiveFrontendSession:
         task.add_done_callback(self._resume_tasks.discard)
 
     async def _resume_unsaid(self) -> None:
-        """La personne a fini : la voix reçoit ce qu'elle allait dire, en contexte discret, et décide si c'est encore pertinent."""
+        """Le tour de la personne est clos : ce qui n'est pas encore parti part, puis l'état est soldé (la note vit dans le contexte)."""
 
-        if self._closed or self._floor.held():
-            return
-        texts = self._unsaid_texts()
-        if not texts:
-            self._unsaid.clear()
-            self._cut_outputs.clear()
-            return
-        # Un seul « non dit » à la fois : le plus récent remplace, sauf deux courts qui se rejoignent.
-        text = texts[-1]
-        if len(texts) > 1 and len(text) < self.UNSAID_MERGE_SHORT_CHARS and len(texts[-2]) < self.UNSAID_MERGE_SHORT_CHARS:
-            text = texts[-2] + " " + text
-        text = text[-self.UNSAID_MAX_CHARS:]
-        count = len(self._unsaid) + len(self._cut_outputs)
+        if self._push_task is not None and not self._push_task.done():
+            self._push_task.cancel()
+        await self._push_unsaid()
         self._unsaid.clear()
         self._unsaid_traced.clear()
         self._cut_outputs.clear()
-        framed = (f"Vous alliez dire : « {text} ». Si c'est toujours pertinent après ce que la personne vient d'ajouter, "
-                  "dites-le maintenant, sinon laissez tomber.")
-        try:
-            await self.send_context(framed)
-        except Exception:  # noqa: BLE001 - argued: a lost note never stops the voice
-            return
-        self._trace_playback("voice.live.reply_resumed", "The unsaid reply was given back to the voice", {
-            "chars": len(text), "outputs": count})
+        self._pushed_unsaid = None
 
     def _on_floor_event(self, phase: str, data: dict) -> None:
         self._trace_playback("voice.live.floor_held", "The voice stayed silent while the person speaks", {
@@ -657,6 +716,8 @@ class LiveFrontendSession:
                        or is_progress_work_id(request.work_id)
                        or parse_event_interrupt_work_id(request.work_id) is not None
                        or parse_question_opened_work_id(request.work_id) is not None)
+        if parse_publication_work_id(request.work_id) is not None:
+            self._announcement_expected_ns.append(self._monotonic_ns())
         delegation = None if publication else self._delegation_of(request.correlation_id)
         if self._delegations is not None and not publication:
             self._delegations.note_result(request.correlation_id, kind=getattr(request.kind, "value", None),
@@ -842,6 +903,8 @@ class LiveFrontendSession:
 
     def _observe(self, event) -> None:
         self._observe_exchange(event)
+        if event.correlation.output_id and isinstance(event.payload, (AssistantTranscriptDelta, AssistantAudioChunk)):
+            self._note_announcement_output(str(event.correlation.output_id))
         if isinstance(event.payload, AssistantTranscriptDelta):
             self._note_model_words(event.payload.delta)
             if event.correlation.output_id and event.payload.delta:
