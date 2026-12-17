@@ -31,7 +31,7 @@ from jarvis.domain.speech_bridge import CONTEXT_BRIEFING_KEY
 from jarvis.runtime.conversation_context import selected_voice_context
 from jarvis.domain.backchannel import is_open_offer
 from jarvis.runtime.live_delegation import LiveDelegationController, delegation_correlation_id
-from jarvis.runtime.floor_guard import DEFER, HOLD, FloorGuard, is_go_ahead
+from jarvis.runtime.floor_guard import DEFER, HOLD, FloorGuard, is_carry_on, is_go_ahead
 from jarvis.runtime.live_exchange_trace import LiveExchangeTrace
 from jarvis.runtime.live_primary_owner import DurableLiveSessionOwner
 from jarvis.runtime.live_utterances import LiveUtteranceSender
@@ -133,6 +133,19 @@ class LiveFrontendSession:
         self._cut_outputs: dict[str, int] = {}
         self._resume_tasks: set[asyncio.Task] = set()
         self._push_task: asyncio.Task | None = None
+        self._pushed_texts: OrderedDict[str, None] = OrderedDict()
+        self._last_push_ns: int | None = None
+        #: Sorties qui commencent juste après une note « Vous alliez dire » : la réponse du fournisseur à la note (trace du 17/12/2026
+        #: 10:49 : une note toutes les 1-2 s, chacune suivie d'une sortie de 100 ms plus tard, qui devenait un nouveau « non dit »).
+        self._note_reply_outputs: set[str] = set()
+        #: Audio de la dernière sortie(s) (bornée) : ce qui n'a pas été joué quand la voix est coupée, rejoué si la personne
+        #: n'avait rien à dire (`_replay_cut_output`). Par sortie : liste de (octets PCM).
+        self._audio_log: OrderedDict[str, list[bytes]] = OrderedDict()
+        self._replay_alias: dict[str, str] = {}
+        self._replay_envelopes: list = []
+        self._replays = 0
+        self._words_since_cut = True
+        self._cut_timer: asyncio.TimerHandle | None = None
         self._pushed_unsaid: str | None = None
         #: Sorties du fournisseur qui portent une publication de Speech (un append `speak` / `verbatim`) : leur reste est affaire de
         #: l'ordonnanceur (retenue, `SpeechScheduler._rehold_interrupted`), jamais du « Vous alliez dire » de la voix.
@@ -404,7 +417,10 @@ class LiveFrontendSession:
     def _turn_closed(self, text: str, reason: str) -> None:
         """Un tour de la personne vient d'être clos : s'il ne fait que donner la parole, ce que Maestro retient part."""
 
-        self._schedule_resume_unsaid()
+        # « Non rien, continue » : la voix reprend sa phrase là où elle en était, rien d'autre à lui offrir ; sinon la personne a dit
+        # quelque chose et ce qui n'a pas été entendu lui est offert en note.
+        if not (is_carry_on(text) and self._replay_cut_output("carry_on_turn")):
+            self._schedule_resume_unsaid()
         handler = self.go_ahead_handler
         if handler is None or not is_go_ahead(text):
             return
@@ -423,16 +439,18 @@ class LiveFrontendSession:
 
     def _defer_unsaid(self, output_id: object, text: str, why: str) -> None:
         key = str(output_id)
-        if not text or key in self._announcement_outputs:
+        if not text or key in self._announcement_outputs or key in self._note_reply_outputs:
             return
         self._unsaid[key] = (self._unsaid.get(key, "") + text)[-4000:]
         if key not in self._unsaid_traced:
             self._unsaid_traced.add(key)
             self._trace_playback("voice.live.reply_deferred", "A reply the person did not hear is kept for after their turn", {
                 "why": why, "output_id": key})
-        self._schedule_push_unsaid()
+        # La note ne part PAS pendant que la personne parle (elle déclenche une réponse du fournisseur : boucle du 17/12/2026 10:49) ;
+        # une fois, à la clôture de son tour (`_resume_unsaid`).
 
     ANNOUNCEMENT_OUTPUT_WINDOW_S = 30.0
+    NOTE_REPLY_WINDOW_S = 3.0
 
     def _note_announcement_output(self, output_id: str) -> None:
         """La première sortie nouvelle qui suit un append de publication est celle de cette publication."""
@@ -443,6 +461,8 @@ class LiveFrontendSession:
         while len(self._known_outputs) > 64:
             self._known_outputs.popitem(last=False)
         now = self._monotonic_ns()
+        if self._last_push_ns is not None and (now - self._last_push_ns) / 1e9 <= self.NOTE_REPLY_WINDOW_S:
+            self._note_reply_outputs.add(output_id)
         fresh = [ns for ns in self._announcement_expected_ns if (now - ns) / 1e9 <= self.ANNOUNCEMENT_OUTPUT_WINDOW_S]
         if fresh:
             self._announcement_outputs.add(output_id)
@@ -456,11 +476,11 @@ class LiveFrontendSession:
         if output is None:
             return
         key = str(output)
-        if key in self._announcement_outputs:
+        if key in self._announcement_outputs or key in self._note_reply_outputs:
             return  # une publication de Speech coupée : l'ordonnanceur la remet en retenue, la voix n'en garde rien
         if key not in self._unsaid and key in self._reply_text and key not in self._cut_outputs:
             self._cut_outputs[key] = int(self._played_ms.get(key, 0))
-            self._schedule_push_unsaid()
+            self._arm_cut_resume()
 
     def _unsaid_texts(self) -> list[str]:
         texts: list[str] = []
@@ -517,10 +537,14 @@ class LiveFrontendSession:
 
     async def _push_unsaid(self) -> None:
         text = self._unsaid_note()
-        if self._closed or not text or text == self._pushed_unsaid:
-            return
+        if self._closed or not text or text in self._pushed_texts:
+            return  # jamais deux fois le même texte
         replaces = self._pushed_unsaid is not None
         self._pushed_unsaid = text
+        self._pushed_texts[text] = None
+        while len(self._pushed_texts) > 32:
+            self._pushed_texts.popitem(last=False)
+        self._last_push_ns = self._monotonic_ns()
         framed = (f"Vous alliez dire : « {text} ». Si c'est toujours pertinent après ce que la personne vient d'ajouter, "
                   "dites-le maintenant, sinon laissez tomber." + (" Cette note remplace la précédente." if replaces else ""))
         try:
@@ -920,6 +944,7 @@ class LiveFrontendSession:
             self._received_ms[out] = self._received_ms.get(out, 0.0) + len(event.payload.audio.pcm) / 48.0
         if isinstance(event.payload, UserTranscriptDelta) and event.payload.delta.strip():
             self._floor.note_words()
+            self._words_since_cut = True
         if isinstance(event.payload, UserTranscriptDelta) and self._utterances is not None:
             self.input_observation_revision += 1
             self._utterances.note_words(event.payload.delta)
@@ -1089,6 +1114,69 @@ class LiveFrontendSession:
         except Exception:  # noqa: BLE001 - argued: evidence only, the provider reader must go on
             pass
 
+    AUDIO_LOG_MAX_BYTES = 48000 * 60  # 60 s de voix par sortie
+    AUDIO_LOG_OUTPUTS = 3
+    CUT_RESUME_QUIET_S = 2.5
+
+    def _log_audio(self, output_id: str, pcm: bytes) -> None:
+        log = self._audio_log.get(output_id)
+        if log is None:
+            log = self._audio_log[output_id] = []
+            while len(self._audio_log) > self.AUDIO_LOG_OUTPUTS:
+                self._audio_log.popitem(last=False)
+        if sum(len(item) for item in log) + len(pcm) <= self.AUDIO_LOG_MAX_BYTES:
+            log.append(pcm)
+
+    def _has_cut_audio(self) -> bool:
+        return any(key in self._audio_log for key in self._cut_outputs)
+
+    def _replay_cut_output(self, why: str) -> bool:
+        """La voix a été coupée (ou baissée) pour rien : elle reprend sa phrase là où la personne l'a interrompue, sans régénérer.
+
+        Le reste non joué (déjà reçu, et ce que le fournisseur envoie encore après la coupure) est rejoué sous un nouvel identifiant
+        de sortie, le verrou de lecture levé. Ce qui n'était pas à dire (la réponse du fournisseur à un tour vide) est écarté."""
+
+        key = next((k for k in reversed(self._cut_outputs) if k in self._audio_log), None)
+        if key is None:
+            return False
+        played = int(self._played_ms.get(key, 0) or self._cut_outputs.get(key, 0) or 0)
+        data = b"".join(self._audio_log[key])
+        remainder = data[(played * 48) // 2 * 2:]
+        self._cut_outputs.pop(key, None)
+        self._unsaid.pop(key, None)
+        if not remainder:
+            return False
+        self._replays += 1
+        new_id = f"{key}-resume{self._replays}"
+        self._replay_alias[key] = new_id
+        self._floor.allow(new_id)
+        self._floor.give_floor()  # « non rien » : ces mots-là ne sont pas une prise de parole
+        self._playback_suppressed = False
+        self._resume_after = self._latch_sequence = None
+        self._dropped_while_suppressed = 0
+        common = {"output_id": new_id, "response_id": None, "item_id": None, "speech_id": None}
+        for offset in range(0, len(remainder), 4800):
+            self._replay_envelopes.extend(self._audio_envelopes(common, new_id, remainder[offset:offset + 4800]))
+        self._floor_wake.set()
+        self._trace_playback("voice.live.reply_replayed", "The cut reply resumes where it was interrupted", {
+            "why": why, "output_id": key, "played_ms": played, "remainder_ms": round(len(remainder) / 48)})
+        return True
+
+    def _arm_cut_resume(self) -> None:
+        """Après une coupure, sans un mot transcrit de la personne pendant `CUT_RESUME_QUIET_S` : c'était du bruit, la voix reprend."""
+
+        self._words_since_cut = False
+        if self._cut_timer is not None:
+            self._cut_timer.cancel()
+        try:
+            self._cut_timer = asyncio.get_running_loop().call_later(self.CUT_RESUME_QUIET_S, self._cut_resume_due)
+        except RuntimeError:
+            self._cut_timer = None
+
+    def _cut_resume_due(self) -> None:
+        if not self._words_since_cut and not self._closed and self._cut_outputs:
+            self._replay_cut_output("no_words_after_cut")
+
     def _audio_envelopes(self, common: dict, output_id: str | None, pcm: bytes):
         if output_id not in self._declared_outputs:
             self._declared_outputs.add(output_id)
@@ -1096,8 +1184,18 @@ class LiveFrontendSession:
         yield ProtocolEnvelope(message_type="realtime.audio", payload={**common, "pcm_b64": base64.b64encode(pcm).decode("ascii")})
 
     def _floor_flush(self):
-        """Rendre les retenues décidées : jetées si la personne a repris la parole, sinon jouées du début (ordre d'arrivée)."""
+        """Rendre les retenues décidées (jetées si la personne a repris la parole, sinon jouées du début) et les reprises de phrases."""
 
+        yield from self._drain_replay()
+        yield from self._floor_decide()
+        yield from self._drain_replay()
+
+    def _drain_replay(self):
+        if self._replay_envelopes:
+            ready, self._replay_envelopes = self._replay_envelopes, []
+            yield from ready
+
+    def _floor_decide(self):
         if not self.floor_guard_enabled or not self._held_outputs:
             return
         decided = self._floor.poll()
@@ -1110,7 +1208,17 @@ class LiveFrontendSession:
                     if kind == "env":
                         self._defer_unsaid(output_id, str((first.payload or {}).get("text") or ""), "person_resumed_during_hold")
                 continue
-            if verdict != "release" or self._playback_suppressed:
+            if verdict != "release":
+                continue
+            carry_on = (self._utterances is not None and self._has_cut_audio()
+                        and is_carry_on(self._utterances.pending_text()))
+            if carry_on:
+                # « Non rien, continue » : la réponse du fournisseur (« Ah ok ») n'a pas d'objet ; la voix coupée reprend sa phrase.
+                self._utterances.voice_started(suppressed=False)
+                self._floor.mute(output_id, "carry_on")
+                self._note_reply_outputs.add(str(output_id))
+                continue
+            if self._playback_suppressed:
                 continue
             if self._utterances is not None:
                 # La réponse retenue commence maintenant, `FLOOR_HOLD_S` après le dernier mot : c'est la fin du tour de la personne.
@@ -1127,7 +1235,13 @@ class LiveFrontendSession:
         common = {"output_id": output_id, "response_id": None, "item_id": None,
                   "speech_id": correlation.speech_id}
         if isinstance(payload, AssistantAudioChunk):
-            if self.playback_suppressed and not self._try_resume(event):
+            if output_id is not None and not is_silent_pcm16(payload.audio.pcm):
+                self._log_audio(output_id, payload.audio.pcm)
+            if output_id in self._replay_alias:
+                # La suite d'une sortie coupée puis reprise (`_replay_cut_output`) arrive sous le nouvel identifiant.
+                output_id = self._replay_alias[output_id]
+                common["output_id"] = output_id
+            elif self.playback_suppressed and not self._try_resume(event):
                 self._dropped_while_suppressed += 1
                 return  # Canonical received evidence remains, never playback.
             if is_silent_pcm16(payload.audio.pcm):
@@ -1264,6 +1378,8 @@ class LiveFrontendSession:
         delay = max(0.0, self._floor.hold_s - (age or 0.0)) + 0.01
         if self._floor_timer is not None:
             self._floor_timer.cancel()
+        if self._cut_timer is not None:
+            self._cut_timer.cancel()
         try:
             self._floor_timer = asyncio.get_running_loop().call_later(delay, self._floor_wake.set)
         except RuntimeError:

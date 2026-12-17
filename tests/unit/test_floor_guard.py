@@ -321,12 +321,12 @@ async def test_a_held_reply_the_person_interrupts_is_given_back_to_the_voice_aft
         clock.advance(0.1)
         assert list(session._floor_flush()) == []
         assert _quiet_notes(frontend) == []
-        await asyncio.sleep(0.4)  # la note part dès le report, avant la fin du tour (debounce 0,25 s)
-        [note] = _quiet_notes(frontend)
+        await asyncio.sleep(0.4)
+        assert _quiet_notes(frontend) == [], "aucune note pendant que la personne parle (elle déclenche une réponse du fournisseur)"
         clock.advance(2.0)
         session._utterances.cut("quiet")  # la personne a fini
         await asyncio.sleep(0.05)
-        assert _quiet_notes(frontend) == [note], "la note n'est pas envoyée deux fois"
+        [note] = _quiet_notes(frontend)
         assert note.startswith("Vous alliez dire : « Très bien, je vous écoute. »") and "toujours pertinent" in note
         assert not session._unsaid
     finally:
@@ -345,8 +345,12 @@ async def test_the_unplayed_remainder_of_a_reply_cut_by_a_barge_in_is_offered_af
             session._observe(_audio(frontend, "reply"))
         session._played_ms["reply"] = 500  # la moitié jouée
         session.suppress_playback_until_session_end()
-        await asyncio.sleep(0.4)
-        [note] = _quiet_notes(frontend)  # déjà dans le contexte avant la fin du tour
+        session._observe(_words(frontend, " attends je voulais autre chose"))  # un vrai tour, pas un « continue »
+        await asyncio.sleep(0.3)
+        assert _quiet_notes(frontend) == []
+        session._utterances.cut("quiet")
+        await asyncio.sleep(0.05)
+        [note] = _quiet_notes(frontend)
         assert "« cinq six sept huit »" in note
     finally:
         await session.close()
@@ -368,17 +372,20 @@ async def test_only_one_unsaid_survives_and_two_short_ones_merge():
         await session.close()
 
 
-async def test_the_note_is_pushed_at_defer_time_and_a_newer_one_replaces_it():
+async def test_the_note_is_pushed_once_at_the_end_of_the_turn_and_never_the_same_text_twice():
     frontend = FakeVoiceFrontend()
     session = await _session_with_turns(frontend)
     try:
         session._defer_unsaid("a", "Première idée.", "person_spoke")
-        await asyncio.sleep(0.4)
         session._defer_unsaid("b", "x" * 200, "person_spoke")
         await asyncio.sleep(0.4)
-        first, second = _quiet_notes(frontend)
-        assert "Première idée." in first and "remplace" not in first
-        assert "xxx" in second and "Première" not in second and second.endswith("Cette note remplace la précédente.")
+        assert _quiet_notes(frontend) == []
+        await session._resume_unsaid()
+        [note] = _quiet_notes(frontend)
+        assert "xxx" in note and "Première" not in note
+        session._defer_unsaid("c", "x" * 200, "person_spoke")
+        await session._resume_unsaid()
+        assert len(_quiet_notes(frontend)) == 1, "le même texte n'est jamais renvoyé"
         assert not [1 for kind, _, _ in frontend.calls if kind is VoiceOperationKind.SPOKEN_RESULT], "a note is never a spoken append"
     finally:
         await session.close()
@@ -400,9 +407,8 @@ async def test_a_cut_speech_announcement_is_left_to_the_scheduler_never_to_the_v
             session._observe(_audio(frontend, "provider-out-1"))
         session._played_ms["provider-out-1"] = 100
         session.suppress_playback_until_session_end()
-        await asyncio.sleep(0.4)
         session._defer_unsaid("provider-out-1", "Retour de Vatinel", "person_spoke")  # même un report de la garde
-        await asyncio.sleep(0.4)
+        await session._resume_unsaid()
         assert _quiet_notes(frontend) == [], "the scheduler re-holds it; the voice keeps nothing"
         # une réponse propre de la voix, elle, est gardée
         for word in (" Je", " vous", " écoute", " bien"):
@@ -411,7 +417,156 @@ async def test_a_cut_speech_announcement_is_left_to_the_scheduler_never_to_the_v
             session._observe(_audio(frontend, "reflex-2"))
         session._played_ms["reflex-2"] = 100
         session.suppress_playback_until_session_end()
-        await asyncio.sleep(0.4)
+        await session._resume_unsaid()
         assert len(_quiet_notes(frontend)) == 1 and "Vous alliez dire" in _quiet_notes(frontend)[0]
+    finally:
+        await session.close()
+
+
+# ---------------------------------------------------------------------- Slice 13 (suite) : pas de boucle, reprise après un faux départ
+
+
+@pytest.mark.parametrize("text", ["", "   ", "non rien", "non, t'inquiète", "Non mais t'inquiète, j'ai rien dit", "continue", "vas-y continue", "oui"])
+def test_carry_on_turns_are_recognised(text):
+    from jarvis.runtime.floor_guard import is_carry_on
+
+    assert is_carry_on(text)
+
+
+@pytest.mark.parametrize("text", ["note dans le board que les cartes sont cassées", "ouvre le projet Vatinel", "non je voulais dire autre chose de plus long que ça"])
+def test_a_turn_with_content_is_not_a_carry_on(text):
+    from jarvis.runtime.floor_guard import is_carry_on
+
+    assert not is_carry_on(text)
+
+
+async def test_a_person_who_keeps_talking_across_several_pauses_gets_no_reply_loop_and_one_note_at_the_end():
+    """10:49:24-10:49:31 : une note « Vous alliez dire » toutes les 1-2 s, chacune suivie d'une nouvelle sortie qui devenait un nouveau
+    « non dit ». Aucune note pendant que la personne parle ; une seule à la clôture ; la sortie qui suit la note n'en refait pas une."""
+    frontend = FakeVoiceFrontend()
+    session = await _session_with_turns(frontend)
+    clock = Clock()
+    session._monotonic_ns = clock
+    try:
+        for index in range(6):
+            session._observe(_words(frontend, f" mot{index}"))
+            clock.advance(0.1)
+            for event in (_said(frontend, f"reply-{index}", f"Réponse {index}."), _audio(frontend, f"reply-{index}")):
+                session._observe(event)
+                assert list(session._legacy_events(event)) == []
+            clock.advance(0.1)
+            session._observe(_words(frontend, " et encore"))  # elle reprend pendant la retenue
+            clock.advance(0.1)
+            assert list(session._floor_flush()) == []
+        await asyncio.sleep(0.4)
+        assert _quiet_notes(frontend) == []
+        clock.advance(2.0)
+        session._utterances.cut("quiet")
+        await asyncio.sleep(0.1)
+        [note] = _quiet_notes(frontend)
+        assert "Réponse 5." in note
+        # la sortie du fournisseur qui suit la note est sa réponse à la note : jamais un nouveau « non dit »
+        event = _said(frontend, "after-note", "Ah oui.")
+        session._observe(event)
+        session._defer_unsaid("after-note", "Ah oui.", "person_spoke")
+        session._observe(_words(frontend, " autre chose"))
+        session._utterances.cut("quiet")
+        await asyncio.sleep(0.1)
+        assert len(_quiet_notes(frontend)) == 1
+    finally:
+        await session.close()
+
+
+async def _cut_reply(frontend, session, *, played_ms=500):
+    for word in (" Un", " deux", " trois", " quatre"):
+        session._observe(_said(frontend, "reply", word))
+    audio = []
+    for index in range(10):  # 1 s de voix reçue, des blocs distincts pour reconnaître ce qui est rejoué
+        pcm = (3000 + index).to_bytes(2, "little") * 2400
+        event = frontend.event(AssistantAudioChunk(VoiceAudioChunk(pcm)), correlation=VoiceCorrelation("live-session", output_id="reply"))
+        session._observe(event)
+        audio.extend(session._legacy_events(event))
+    assert [e.message_type for e in audio][:2] == ["realtime.output_started", "realtime.audio"]
+    session._played_ms["reply"] = played_ms
+    session.suppress_playback_until_session_end()  # le barge-in coupe
+    # le fournisseur envoie encore la fin de la réponse après la coupure : gardée, pas jouée
+    tail = frontend.event(AssistantAudioChunk(VoiceAudioChunk((4000).to_bytes(2, "little") * 2400)),
+                          correlation=VoiceCorrelation("live-session", output_id="reply"))
+    session._observe(tail)
+    assert list(session._legacy_events(tail)) == []
+
+
+async def test_a_cut_then_a_carry_on_turn_replays_the_unplayed_remainder_without_regenerating():
+    import base64
+
+    frontend = FakeVoiceFrontend()
+    session = await _session_with_turns(frontend)
+    try:
+        await _cut_reply(frontend, session)
+        session._observe(_words(frontend, " non t'inquiète j'ai rien dit"))
+        session._utterances.cut("quiet")
+        replay = list(session._floor_flush())
+        kinds = [e.message_type for e in replay]
+        assert kinds[0] == "realtime.output_started" and kinds.count("realtime.audio") == 6  # 0,5 s restantes + la queue (0,1 s)
+        assert {e.payload["output_id"] for e in replay} == {"reply-resume1"}
+        levels = [int.from_bytes(base64.b64decode(e.payload["pcm_b64"])[:2], "little") for e in replay if e.message_type == "realtime.audio"]
+        assert levels == [3005, 3006, 3007, 3008, 3009, 4000], "joué depuis le point de coupure, sans regénération"
+        assert not session.playback_suppressed
+        assert _quiet_notes(frontend) == [], "pas de « Vous alliez dire » : la personne n'avait rien à dire"
+        # la suite du fournisseur arrive désormais sous le nouvel identifiant
+        more = frontend.event(AssistantAudioChunk(VoiceAudioChunk((4001).to_bytes(2, "little") * 2400)),
+                              correlation=VoiceCorrelation("live-session", output_id="reply"))
+        session._observe(more)
+        assert [e.payload["output_id"] for e in session._legacy_events(more)] == ["reply-resume1"]
+    finally:
+        await session.close()
+
+
+async def test_a_cut_then_a_real_request_does_not_replay_and_offers_the_note():
+    frontend = FakeVoiceFrontend()
+    session = await _session_with_turns(frontend)
+    try:
+        await _cut_reply(frontend, session)
+        session._observe(_words(frontend, " en fait ouvre plutôt le projet Vatinel"))
+        session._utterances.cut("quiet")
+        await asyncio.sleep(0.1)
+        assert list(session._floor_flush()) == []
+        [note] = _quiet_notes(frontend)
+        assert "Vous alliez dire" in note and "quatre" in note
+    finally:
+        await session.close()
+
+
+async def test_a_cut_with_no_words_from_the_person_resumes_the_reply_after_the_quiet():
+    frontend = FakeVoiceFrontend()
+    session = await _session_with_turns(frontend)
+    session.CUT_RESUME_QUIET_S = 0.2
+    try:
+        await _cut_reply(frontend, session)
+        await asyncio.sleep(0.5)  # un micro-bruit : personne n'a parlé
+        replay = list(session._floor_flush())
+        assert [e.message_type for e in replay].count("realtime.audio") == 6
+        assert _quiet_notes(frontend) == []
+    finally:
+        await session.close()
+
+
+async def test_the_reply_the_provider_gives_to_a_carry_on_turn_is_swallowed_and_the_cut_reply_resumes():
+    frontend = FakeVoiceFrontend()
+    session = await _session_with_turns(frontend)
+    clock = Clock()
+    session._monotonic_ns = clock
+    session._utterances._clock_ns = clock
+    try:
+        await _cut_reply(frontend, session)
+        session._observe(_words(frontend, " non t'inquiète"))
+        clock.advance(0.1)
+        for event in (_said(frontend, "ah-ok", "Ah ok."), _audio(frontend, "ah-ok")):
+            session._observe(event)
+            assert list(session._legacy_events(event)) == []
+        clock.advance(1.0)
+        out = list(session._floor_flush())
+        assert {e.payload["output_id"] for e in out if e.message_type == "realtime.audio"} == {"reply-resume1"}
+        assert not [e for e in out if e.message_type == "realtime.assistant_transcript_delta"], "pas de « ah ok »"
     finally:
         await session.close()

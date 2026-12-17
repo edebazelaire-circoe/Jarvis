@@ -96,10 +96,12 @@ async def test_a_turn_is_cut_after_the_quiet_and_sent_once_verbatim():
 
 
 async def test_each_word_rearms_the_quiet_so_a_pause_inside_a_sentence_does_not_cut_it():
-    sender, core, _journal, _clock = make(quiet_s=0.12)
+    # Marge x10 (quiet 0,5 s, pauses 0,05 s) : à 0,12 s / 0,06 s, un réveil retardé de 60 ms (minuteur Windows de 15,6 ms, machine
+    # chargée) laissait le silence s'écouler au milieu de la phrase.
+    sender, core, _journal, _clock = make(quiet_s=0.5)
     for word in ("Alors ", "voilà ", "ma ", "demande."):
         sender.note_words(word)
-        await asyncio.sleep(0.06)  # shorter than the quiet: the turn goes on
+        await asyncio.sleep(0.05)  # much shorter than the quiet: the turn goes on
     assert core.sent == []
     await until(lambda: core.sent)
     assert core.sent[0]["text"] == "Alors voilà ma demande."

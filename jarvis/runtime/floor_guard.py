@@ -65,6 +65,28 @@ def is_go_ahead(text: str) -> bool:
     return _GO_AHEAD.match(cleaned) is not None
 
 
+_CARRY_ON_WORDS = frozenset({
+    "non", "rien", "t'inquiete", "inquiete", "inquietes", "continue", "continuez", "poursuis", "poursuivez", "vas-y", "vas", "y", "allez", "oui",
+    "ouais", "ok", "okay", "j'ai", "ai", "dit", "dis", "rien", "pas", "laisse", "laissez", "tomber", "pardon", "excuse", "excuse-moi",
+    "desole", "desolee", "mais", "oh", "bah", "ben", "hum", "mm", "mmm", "euh", "c'est", "bon", "fait", "je", "n'ai", "t'en", "fais", "pas",
+    "ne", "t", "inquiete-toi", "toi", "reprends", "reprenez", "la", "suite", "finis", "finissez", "va", "au", "bout"})
+CARRY_ON_MAX_WORDS = 6
+
+
+def is_carry_on(text: str) -> bool:
+    """Le tour de la personne ne dit rien de neuf : vide, un bruit, ou « non rien », « t'inquiète », « continue », « j'ai rien dit ».
+
+    Alors la voix coupée (ou baissée) reprend sa phrase là où elle en était ; sinon la personne a dit quelque chose."""
+
+    cleaned = re.sub(r"[?!.,;:…\"«»]", " ", _fold(text or ""))
+    words = cleaned.split()
+    if not words:
+        return True
+    if len(words) > CARRY_ON_MAX_WORDS:
+        return False
+    return all(word in _CARRY_ON_WORDS for word in words)
+
+
 def subject_of(text: str, subject: str | None = None) -> str:
     """Le sujet d'une annonce : le champ `subject` de la publication s'il est là, sinon les premiers mots du texte."""
 
@@ -202,6 +224,17 @@ class FloorGuard:
                 decided.append((key, "release"))
         return decided
 
+    def allow(self, output_id: str) -> None:
+        """Une sortie rejouée (reprise d'une phrase coupée) n'est pas une nouvelle réponse : jamais retenue."""
+
+        self._admit(output_id)
+
+    def mute(self, output_id: str | None, why: str) -> None:
+        """Écarter une sortie entière (réponse sans objet : la personne n'avait rien à dire)."""
+
+        self._holds.pop(output_id or "", None)
+        self._mute(output_id or "", why)
+
     def _mute(self, key: str, why: str) -> None:
         self._muted[key] = 0.0
         while len(self._muted) > 256:
@@ -296,4 +329,4 @@ class AnnouncementHold:
 
 
 __all__ = ["AnnouncementHold", "DEFER", "FLOOR_HOLD_S", "HOLD", "PLAY", "FloorGuard", "GO_AHEAD_MAX_WORDS", "GRANT_S", "HOLD_AFTER_PERSON_S",
-           "SUBJECT_MAX_CHARS", "is_go_ahead", "subject_of"]
+           "SUBJECT_MAX_CHARS", "CARRY_ON_MAX_WORDS", "is_carry_on", "is_go_ahead", "subject_of"]
