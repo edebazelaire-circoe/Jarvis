@@ -1263,6 +1263,8 @@ class PersistentVoiceRuntime:
             else None
         )
         self._speech = speech
+        if speech is not None:
+            self._wire_announcement_hold(speech)
         if speech is not None and hasattr(self._session, "set_back_brain_presenter"):
             self._session.set_back_brain_presenter(speech.enqueue_controller_speech)
         audio_options: dict[str, object] = {}
@@ -2052,6 +2054,20 @@ class PersistentVoiceRuntime:
             self._engaged()
             self._last_output_at = self.clock.now()
             self._visual("speaking")
+
+    def _wire_announcement_hold(self, speech: SpeechScheduler) -> None:
+        """Slice 13 : les annonces retenues pendant que la personne parle, vues dans la fenêtre (`VisualSignalBus.voice_hold`),
+        libérées par un clic de la fenêtre ou par un « vas-y » de la personne (`LiveFrontendSession.go_ahead_handler`)."""
+
+        signals = self.signals
+        if signals is not None:
+            speech.hold_publish = signals.voice_hold
+            speech.hold_release_poll = lambda: (signals.read_voice_hold_request() or {}).get("request_id")
+            # Un clic d'avant cette séance ne libère rien.
+            speech._hold_handled_request = speech.hold_release_poll()
+            signals.voice_hold(None)
+        if hasattr(self._session, "go_ahead_handler"):
+            self._session.go_ahead_handler = speech.release_hold
 
     # -- boutons de la fenêtre : couper le micro, couper le son (Slice 16) ------------------------------------
 

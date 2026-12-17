@@ -25,8 +25,9 @@ from jarvis.domain.v2 import (
     SpeechProvenance,
     SpeechRequest,
 )
+from jarvis.runtime.floor_guard import AnnouncementHold, HOLD_AFTER_PERSON_S, subject_of
 from jarvis.domain.speech_bridge import (
-    is_opening_work_id, is_progress_work_id, opening_recap_work_id,
+    is_opening_work_id, is_progress_work_id, opening_recap_work_id, parse_publication_work_id,
 )
 from jarvis.domain.reflex_policy import ReflexAction, ReflexDecision, decide_reflex
 from jarvis.domain.voice_frontend import VoiceReflexRequest
@@ -640,6 +641,15 @@ class SpeechScheduler:
         self.interrupt_output: Callable[[str], Awaitable[bool]] | None = None
         self._user_speaking = False
         self._user_quiet = asyncio.Event()
+        # Slice 13 : les annonces de Speech retenues pendant que la personne parle (`floor_guard.AnnouncementHold`). La fenêtre de
+        # Maestro en montre le sujet (`hold_publish`, lu par `/api/status`) et rend le clic (`hold_release_poll`).
+        self.hold = AnnouncementHold()
+        self.hold_after_person_s = HOLD_AFTER_PERSON_S
+        self.hold_publish: Callable[[dict | None], object] | None = None
+        self.hold_release_poll: Callable[[], str | None] | None = None
+        self._hold_event = asyncio.Event()
+        self._hold_published: object = None
+        self._hold_handled_request: str | None = None
         self._user_quiet.set()
         self._active_continuation_until: float | None = None
 
@@ -2946,11 +2956,129 @@ class SpeechScheduler:
                 # peut voir arriver un résultat qui périme la progression qu'on
                 # aurait sinon déjà retirée de la file.
                 await self._wait_until_silent()
+                if await self._hold_for_person():
+                    continue
                 request = self._pop_next()
                 if request is None:
                     break
                 await self._speak(request)
             await self._maybe_speak_reflex()
+
+    # -- Slice 13 : l'annonce retenue pendant que la personne parle --------------------------------------------------
+
+    HOLD_POLL_S = 0.15
+
+    def _person_age_s(self) -> float | None:
+        reader = getattr(self.session, "person_words_age_s", None)
+        try:
+            return reader() if callable(reader) else None
+        except Exception:  # noqa: BLE001 - argued: a failing reader means no hold, the speech goes as before
+            return None
+
+    @staticmethod
+    def _is_holdable(request: object) -> bool:
+        """Une publication de Speech (`speak` / `verbatim`) : la seule parole qu'on retient. Erreurs, questions, prises d'acte
+        d'un évènement de l'écran et accueil passent comme avant."""
+
+        return (isinstance(request, SpeechRequest) and parse_publication_work_id(request.work_id) is not None
+                and not is_progress_work_id(request.work_id))
+
+    def release_hold(self, reason: str) -> bool:
+        """La personne donne la parole (`click`, `go_ahead`) : ce qui est retenu part, la garde de parole se lève."""
+
+        if not self.hold.release():
+            return False
+        give = getattr(self.session, "give_floor", None)
+        if callable(give):
+            give()
+        self._trace("voice.speech.hold_released", "Held announcements released", data={
+            "conversation_id": self.conversation_id, "reason": reason, "count": self.hold.count})
+        self._hold_event.set()
+        self._wakeup.set()
+        return True
+
+    def _poll_hold_request(self) -> None:
+        poll = self.hold_release_poll
+        if poll is None:
+            return
+        try:
+            request_id = poll()
+        except Exception:  # noqa: BLE001 - argued: the window's click is best effort, the quiet period still releases
+            return
+        if request_id and request_id != self._hold_handled_request:
+            self._hold_handled_request = request_id
+            self.release_hold("click")
+
+    def _publish_hold(self) -> None:
+        view = self.hold.view()
+        marker = None if view is None else (view["hold_id"], view["count"])
+        if marker == self._hold_published:
+            return
+        self._hold_published = marker
+        if self.hold_publish is not None:
+            try:
+                self.hold_publish(view)
+            except Exception:  # noqa: BLE001 - argued: the window is evidence, the voice never depends on it
+                pass
+
+    def _note_hold_to_voice(self, subject: str) -> None:
+        """Le sujet part à la voix en contexte discret : « c'est quoi ? » reçoit une réponse. Jamais une parole."""
+
+        append = getattr(self.session, "append_briefing", None)
+        if not callable(append):
+            return
+        text = (f"Note discrète : vous avez quelque chose d'important à dire à la personne (sujet : {subject}). "
+                "Vous le direz quand elle vous donnera la parole ; d'ici là, ne dites rien. "
+                "Si elle demande ce que c'est, répondez par ce sujet en quelques mots, sans rien ajouter.")
+        task = asyncio.create_task(self._append_briefing(append, text, {"conversation_id": self.conversation_id,
+                                                                         "code": "hold_subject"}),
+                                   name="jarvis-speech-hold-subject")
+        self._briefing_tasks.add(task)
+        task.add_done_callback(self._briefing_tasks.discard)
+
+    async def _hold_for_person(self) -> bool:
+        """Retenir les annonces de Speech tant que la personne parle ou vient de parler. Vrai : rien n'est dit, on réévalue."""
+
+        pending = [item for item in self._pending]
+        holdable = [item for item in pending if self._is_holdable(item)]
+        if not holdable or len(holdable) != len(pending) or self.hold_after_person_s <= 0:
+            self._clear_hold("nothing_held")
+            return False
+        age = self._person_age_s()
+        if self.hold.released or age is None or age >= self.hold_after_person_s:
+            self._clear_hold("released" if self.hold.released else "quiet")
+            return False
+        keys: dict[str, SpeechRequest] = {}
+        for item in holdable:
+            candidate = self._candidates.get(item.id)
+            keys.setdefault(candidate.chunk.chain_id if candidate is not None else item.id, item)
+        self.hold.retain_only(set(keys))
+        fresh = [key for key in keys if self.hold.add(key, subject_of(keys[key].text, getattr(keys[key], "subject", None)))]
+        if fresh:
+            self._trace("voice.speech.held", "Speech announcement held while the person speaks", data={
+                "conversation_id": self.conversation_id, "count": self.hold.count,
+                "person_gap_ms": None if age is None else round(age * 1000),
+                "hold_after_person_ms": round(self.hold_after_person_s * 1000)})
+            if self.hold.count == 1:
+                self._note_hold_to_voice(self.hold.view()["subject"] or "")
+        self._publish_hold()
+        self._poll_hold_request()
+        if self.hold.released:
+            return True
+        self._hold_event.clear()
+        try:
+            await asyncio.wait_for(self._hold_event.wait(), timeout=self.HOLD_POLL_S)
+        except asyncio.TimeoutError:
+            pass
+        return True
+
+    def _clear_hold(self, reason: str) -> None:
+        if self.hold.count:
+            self._trace("voice.speech.hold_ended", "Held announcements go to the voice", data={
+                "conversation_id": self.conversation_id, "count": self.hold.count, "reason": reason})
+        if self.hold.count or self.hold.released or self._hold_published is not None:
+            self.hold.clear()
+            self._publish_hold()
 
     async def _wait_for_work(self) -> None:
         """Attendre une demande de parole, ou l'échéance de l'accusé en attente."""

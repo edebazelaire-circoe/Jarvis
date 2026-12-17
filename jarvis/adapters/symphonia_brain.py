@@ -69,7 +69,7 @@ from jarvis.core.speech_observations import SpeechObservationFeed
 from jarvis.domain.maestro_brains import BRAINS_PATH, BrainsSnapshot, SpeechAnnouncement, observations_request
 from jarvis.domain.speech_bridge import (
     NOTICE_CHANNEL_KEY, NOTICE_CHANNEL_QUIET, OPENING_BY_VOICE_TURN_TEXT, OPENING_TEXT,
-    BridgeItem, Delivery, PublicationInbox, event_interrupt_work_id, opening_work_id, progress_slot,
+    BridgeItem, Delivery, PublicationInbox, event_interrupt_work_id, opening_work_id,
     question_opened_work_id, question_slot_key, quiet_context_texts,
 )
 from jarvis.domain.brain_notice import MAX_NOTICE_TTL_S, MIN_NOTICE_TTL_S
@@ -1576,21 +1576,18 @@ class SymphoniaPersonalAssistantBrainBackend:
                 "delivery": item.delivery.value, "slot": item.slot, "chars": len(item.text)}
         turn = item.progress_turn
         if turn is not None:
-            # Slice 12 / Slice 11 Symphonia : un point d'étape est une publication `speak` `progress:<tour>:<n>`, dit avec le
-            # cadre « Point d'étape », jamais après un résultat du même tour (déjà dit, ou dans ce lot).
-            if turn in self.connection.resulted_turns or turn in resulted:
-                self._emit("progress.dropped_after_result", "point d'étape de Symphonia non dit : le résultat du tour est déjà là",
-                           data={**data, "turn_id": turn})
-                return None
-            self._emit("progress.relayed", "point d'étape de Symphonia confié à la parole de Core (cadre « Point d'étape »)",
+            # Slice 13 (retour du Human, 17/12/2026) : la personne n'a pas besoin d'entendre comment le travail avance. Un point
+            # d'étape (`progress:<tour>:<n>`) n'est plus dit par la voix ; il reste visible dans la fenêtre de Maestro (Symphonia
+            # l'y montre) et dans cette trace.
+            self._emit("progress.not_spoken", "point d'étape de Symphonia gardé pour l'écran : la voix ne le dit plus",
                        data={**data, "turn_id": turn})
-            return {"text": item.text, "kind": SpeechKind.PROGRESS.value, "supersedes_key": progress_slot(turn),
-                    "ttl_s": None if ttl is None else min(ttl, MAX_NOTICE_TTL_S), "work_id": item.work_id}
+            return None
         if item.turn_id and item.delivery is not Delivery.QUIET:
             self.connection.note_result_turn(item.turn_id)
         self._emit("speech.relayed", "publication de Speech confiée à la parole de Core", data=data)
         return {"text": item.text, "kind": SpeechKind.RESULT.value, "supersedes_key": item.slot,
-                "ttl_s": None if ttl is None else min(ttl, MAX_NOTICE_TTL_S), "work_id": item.work_id}
+                "ttl_s": None if ttl is None else min(ttl, MAX_NOTICE_TTL_S), "work_id": item.work_id,
+                "subject": item.subject or None}
 
     def _log_expired(self, items: list[BridgeItem]) -> None:
         for item in items:

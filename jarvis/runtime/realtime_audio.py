@@ -3703,6 +3703,8 @@ class RealtimeConversationBridge:
     TRANSCRIPT_BARGE_IN_WINDOW_S = 2.5
     #: Lettres transcrites exigées avant de couper (« stop » en a quatre).
     TRANSCRIPT_BARGE_IN_MIN_LETTERS = 3
+    #: Séance à garde de parole (`floor_guard`, Slice 13) : « Tu », « oui » coupent la voix.
+    FLOOR_GUARD_BARGE_IN_MIN_LETTERS = 2
     #: Ce que JARVIS a dit récemment, en caractères, pour reconnaître l'écho transcrit.
     RECENT_ASSISTANT_TEXT_CHARS = 600
 
@@ -3737,12 +3739,17 @@ class RealtimeConversationBridge:
             return
         opened = self._barge_candidate_at
         now = asyncio.get_running_loop().time()
-        if opened is None or now - opened > self.TRANSCRIPT_BARGE_IN_WINDOW_S:
+        # Slice 13 (la voix ne coupe jamais la personne) : sur une séance à garde de parole, un mot transcrit de la personne
+        # gagne TOUJOURS sur la voix. Plus de candidat acoustique exigé (le 17/12/2026, « Tu me coupes la parole » : le candidat
+        # avait été rejeté « parole trop brève, la voix reprend » et la voix a continué ~1 s par-dessus) ; deux lettres suffisent
+        # (« Tu », « oui »). L'écho de la voix, transcrit, reste écarté ci-dessous.
+        floor_guard = bool(getattr(self.session, "floor_guard", False))
+        if not floor_guard and (opened is None or now - opened > self.TRANSCRIPT_BARGE_IN_WINDOW_S):
             self._barge_user_text = ""
             return
         self._barge_user_text = (self._barge_user_text + text)[-200:]
         heard = self._letters(self._barge_user_text)
-        if len(heard) < self.TRANSCRIPT_BARGE_IN_MIN_LETTERS:
+        if len(heard) < (self.FLOOR_GUARD_BARGE_IN_MIN_LETTERS if floor_guard else self.TRANSCRIPT_BARGE_IN_MIN_LETTERS):
             return
         if heard in self._letters(self._recent_assistant_text):
             # L'écho de JARVIS transcrit comme une entrée : surtout ne pas se couper soi-même.
@@ -3752,7 +3759,8 @@ class RealtimeConversationBridge:
             "Mots de l'utilisateur transcrits pendant que JARVIS parle : coupure",
             data={"conversation_id": self.conversation_id,
                   "session_id": str(getattr(self.session, "session_id", "")) or None,
-                  "after_candidate_ms": round((now - opened) * 1000),
+                  "after_candidate_ms": None if opened is None else round((now - opened) * 1000),
+                  "floor_guard": floor_guard,
                   "letters": len(heard), "was_confirming": self._barge_confirming,
                   "decider": self.barge_in_decider, **self._near_end_levels()},
         )

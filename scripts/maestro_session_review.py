@@ -84,6 +84,12 @@ UTTERANCE_SENT_WITHIN_S = 8.0
 UTTERANCE_SLOW_MS = 3000
 #: S12: a Speech SPEAK / verbatim publication queued for the voice must be said within this time, else D18.
 SPEAK_SAID_WITHIN_S = 120.0
+#: S13 (the voice never cuts the person): same value as `jarvis.runtime.floor_guard.FLOOR_HOLD_S`. The voice starting to answer this
+#: soon after the person's last transcribed word talks over them (D19). Measured on the 2026-12-17 trace: `quiet_ms` 360-399 on the
+#: `voice_answered` utterances.
+FLOOR_HOLD_S = 0.9
+#: S13: utterance-lane PA turns (Symphonia Home runs): a run starting within this long after an utterance was handed over belongs to it.
+UTTERANCE_RUN_JOIN_S = 25.0
 
 
 # --------------------------------------------------------------------------- small helpers
@@ -295,6 +301,8 @@ def summarise_run(run_dir: Path) -> dict[str, Any]:
                            "outside_cli_ms": timing.get("outside_cli_ms"), "prepare_ms": timing.get("prepare_ms"),
                            "has_timing": bool(timing)})
     out["passes"] = passes
+    #: Runs of older harnesses plan no `provider_pass_planned`: `model_call` is then the count of model passes (S13).
+    out["model_calls"] = sum(1 for r in rows if r.get("event") == "model_call")
     for key in ("wall_ms", "cli_ms", "outside_cli_ms", "prepare_ms"):
         values = [p[key] for p in passes if isinstance(p.get(key), (int, float))]
         out[f"sum_{key}"] = round(sum(values), 1) if values else None
@@ -336,6 +344,68 @@ def list_event_runs(runs_root: Path, begin: datetime | None, end: datetime | Non
         if (begin is None or moment >= begin) and (end is None or moment < end):
             found.append((moment, path))
     return [path for _, path in sorted(found)]
+
+
+def list_utterance_runs(runs_root: Path, begin: datetime | None, end: datetime | None) -> list[dict[str, Any]]:
+    """S13: PA runs of the utterance lane = Home `assistant-<turn_id>` runs of reason `conversation_turn` started in the window.
+
+    The directory mtime pre-filters (the folder holds thousands of runs; it never predates the run's start), the `run_start` row of `events.jsonl` decides."""
+
+    found: list[dict[str, Any]] = []
+    try:
+        names = list(runs_root.iterdir())
+    except OSError:
+        return []
+    low = None if begin is None else begin.timestamp() - 3600
+    for path in names:
+        if not path.name.startswith("assistant-"):
+            continue
+        try:
+            mtime = path.stat().st_mtime
+        except OSError:
+            continue
+        if low is not None and mtime < low:
+            continue  # a run directory is written during the run: older than the window means not in it
+        rows = _read_jsonl(path / "events.jsonl")
+        start = next((r for r in rows if r.get("event") == "run_start"), None)
+        moment = _at(start) if start else None
+        if start is None or moment is None or (begin and moment < begin) or (end and moment >= end):
+            continue
+        if ((start.get("instance") or {}).get("reason_kind")) != "conversation_turn":
+            continue
+        found.append({"turn_id": path.name[len("assistant-"):], "start": moment, "summary": summarise_run(path)})
+    return sorted(found, key=lambda r: r["start"])
+
+
+def join_utterance_lane(events: list[dict[str, Any]], runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """S13: each utterance-lane PA run with the utterances it handled, joined by time and utterance id.
+
+    `core.brain.symphonia.utterance.sent` (`task` started / grouped) is the hand-over to Symphonia: the `started` one opens a run
+    (the run starts within `UTTERANCE_RUN_JOIN_S` after it), the `grouped` ones sent while a run is open join it."""
+
+    sent = sorted(_kind(events, "core.brain.symphonia.utterance.sent"), key=_t)
+    queued = {str(e["data"].get("utterance_id")): _t(e) for e in _kind(events, "core.brain.symphonia.utterance.queued")}
+    lane: list[dict[str, Any]] = []
+    for index, run in enumerate(runs):
+        until = runs[index + 1]["start"] if index + 1 < len(runs) else None
+        opener = None
+        for e in sent:
+            if e["data"].get("task") == "started" and _t(e) <= run["start"] + timedelta(seconds=1) \
+                    and run["start"] - _t(e) <= timedelta(seconds=UTTERANCE_RUN_JOIN_S):
+                opener = e
+        members = []
+        if opener is not None:
+            members.append(opener)
+            members += [e for e in sent if e is not opener and _t(e) >= _t(opener)
+                        and (until is None or _t(e) < until) and e["data"].get("task") == "grouped"]
+        ids = [str(e["data"].get("utterance_id")) for e in members]
+        cut = min((queued[i] for i in ids if i in queued), default=None)
+        summary = run["summary"]
+        lane.append({"turn_id": run["turn_id"], "run": summary.get("run"), "start": run["start"], "total_s": summary.get("total_s"),
+                     "status": summary.get("status"), "model": summary.get("model"), "passes": len(summary.get("passes") or []),
+                     "utterance_ids": ids, "utterance_cut": cut,
+                     "cut_to_run_s": _secs(run["start"], cut), "summary": summary})
+    return lane
 
 
 def server_log_problems(symphonia: Path, begin: datetime | None, end: datetime | None) -> dict[str, Any]:
@@ -872,6 +942,24 @@ def detect_converse(events: list[dict[str, Any]], utterances: list[dict[str, Any
     found.append(_anomaly("D18", "Speech SPEAK never said (or said very late)", "high", d18,
                           "`core.brain.symphonia.speech.received` (speak / verbatim, queued) with no `voice.speech.started` of the same `speech_publication:<delivery>:<announcement_id>`. "
                           "Since S12 nothing holds a publication for a PA turn: it is said as soon as the voice and the person are quiet."))
+    # D19 - the voice talks over the person (S13) ---------------------------------------------------------------------------------------
+    d19: list[dict[str, Any]] = []
+    for e in sent:
+        d = e["data"]
+        if d.get("end_reason") == "voice_answered" and (d.get("quiet_ms") or 0) < FLOOR_HOLD_S * 1000:
+            d19.append(_item(_t(e), f"the voice started answering {d.get('quiet_ms')} ms after the person's last word (< {int(FLOOR_HOLD_S * 1000)} ms): "
+                                    f"turn cut `voice_answered`", utterance=d.get("utterance_id"), said=_cut(d.get("text"), 100)))
+    held = _kind(events, "voice.live.floor_held")
+    prevented = [e for e in held if e["data"].get("phase") == "start"]
+    found.append(_anomaly("D19", "Voice talks over the person (starts within FLOOR_HOLD_S of a person word)", "high", d19,
+                          f"`voice.live.utterance_sent` with `end_reason=voice_answered` and `quiet_ms` < {int(FLOOR_HOLD_S * 1000)}: GPT-Live started answering a pause of the person. "
+                          f"Since S13 the floor guard drops those outputs (`voice.live.floor_held`, {len(prevented)} prevented in this window) and no `voice_answered` cut "
+                          "should remain below the threshold."))
+    # D20 - progress said by the voice (S13: never) --------------------------------------------------------------------------------------
+    d20 = [_item(_t(e), f"progress speech said: {e['data'].get('work_id')}") for e in sorted(_kind(events, "voice.speech.started"), key=_t)
+           if str(e["data"].get("work_id") or "").startswith("speech_progress:")]
+    found.append(_anomaly("D20", "Progress points said by the voice", "medium", d20,
+                          "`voice.speech.started` on a `speech_progress:` work id. Since S13 progress is shown in the window only, never said."))
     return found
 
 
@@ -883,6 +971,36 @@ def _parse(value: Any) -> datetime | None:
 
 
 # --------------------------------------------------------------------------- scorecard
+
+
+def _stats(values: list[float]) -> dict[str, Any]:
+    ordered = sorted(values)
+    if not ordered:
+        return {"n": 0, "p50": None, "p95": None, "max": None}
+    return {"n": len(ordered), "p50": statistics.median(ordered),
+            "p95": ordered[min(len(ordered) - 1, max(0, round(0.95 * (len(ordered) - 1))))], "max": ordered[-1]}
+
+
+def request_to_first_content(events: list[dict[str, Any]]) -> dict[str, Any]:
+    """S13: utterance end (the cut, `core.brain.symphonia.utterance.queued`) -> the first Speech SPEAK said after it.
+
+    One value per person turn that was followed, within `SPEAK_SAID_WITHIN_S`, by a `voice.speech.started` of a published
+    `speech_publication:` (progress and the acknowledgements of the voice itself are not content)."""
+
+    said = sorted(_t(e) for e in _kind(events, "voice.speech.started") if str(e["data"].get("work_id") or "").startswith("speech_publication:"))
+    cuts = sorted(_t(e) for e in _kind(events, "core.brain.symphonia.utterance.queued"))
+    values: list[float] = []
+    waiting: list[datetime] = []
+    marks = sorted([(c, 0) for c in cuts] + [(m, 1) for m in said])
+    for moment, is_speak in marks:
+        if not is_speak:
+            waiting.append(moment)
+        elif waiting:
+            # One Speech SPEAK answers every person turn that was waiting: the request is the OLDEST of them.
+            if (moment - waiting[0]).total_seconds() <= SPEAK_SAID_WITHIN_S:
+                values.append((moment - waiting[0]).total_seconds())
+            waiting = []
+    return _stats(values)
 
 
 def scorecard(report: dict[str, Any], delegations: list[dict[str, Any]], utterances: list[dict[str, Any]], events: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
@@ -902,6 +1020,8 @@ def scorecard(report: dict[str, Any], delegations: list[dict[str, Any]], utteran
              f"n={summary['speech_end_to_first_audio_s']['n']}, p50={_f(summary['speech_end_to_first_audio_s']['p50'])} s, p95={_f(summary['speech_end_to_first_audio_s']['p95'])} s)",
         None if not chit["n"] else summary["chit_chat_over_target"] == 0)
     content = summary["first_content_s"]
+    if events is not None and is_converse_only(events):
+        content = request_to_first_content(events)
     row("Request -> first content p50", f"<= {FIRST_CONTENT_P50_S:.0f} s", f"{_f(content['p50'])} s over {content['n']} answered requests" if content["n"] else "no answered request",
         None if not content["n"] else content["p50"] <= FIRST_CONTENT_P50_S)
     row("Request -> first content p95", f"<= {FIRST_CONTENT_P95_S:.0f} s", f"{_f(content['p95'])} s (max {_f(content['max'])} s)" if content["n"] else "no answered request",
@@ -915,6 +1035,13 @@ def scorecard(report: dict[str, Any], delegations: list[dict[str, Any]], utteran
     row("Empty acks per request", "<= 1", f"{summary['empty_acks_per_request']} per request, {summary['requests_with_more_than_one_empty_ack']} requests with more than 1",
         summary["requests_with_more_than_one_empty_ack"] == 0 if summary["requests"] else None)
     row("Delegated acknowledgements", "0", str(summary["acknowledgements_delegated"]), summary["acknowledgements_delegated"] == 0)
+    if events is not None and is_converse_only(events):
+        over = [e for e in _kind(events, "voice.live.utterance_sent")
+                if e["data"].get("end_reason") == "voice_answered" and (e["data"].get("quiet_ms") or 0) < FLOOR_HOLD_S * 1000]
+        row("Voice never talks over the person", f"0 voice starts within {int(FLOOR_HOLD_S * 1000)} ms of a person word", str(len(over)),
+            len(over) == 0 if _kind(events, "voice.live.utterance_sent") else None)
+        said_progress = [e for e in _kind(events, "voice.speech.started") if str(e["data"].get("work_id") or "").startswith("speech_progress:")]
+        row("Progress never said", "0", str(len(said_progress)), len(said_progress) == 0)
     return rows
 
 
@@ -1026,12 +1153,14 @@ def review(events: list[dict[str, Any]], *, window: str, window_end: datetime | 
     orb = orb_intervals(events, end_of_talk)
     lifecycle = lifecycle_intervals(events, end_of_talk)
     speech_runs = [summarise_run(p) for p in list_event_runs(runs_root, begin, window_end)] if runs_root is not None else []
+    lane_runs = list_utterance_runs(runs_root, begin, window_end) if runs_root is not None else []
+    utterance_lane = join_utterance_lane(events, lane_runs)
     anomalies = detect(events, report, delegations, utterances, orb, lifecycle, speech_runs, timings)
     server = server_log_problems(symphonia, begin, window_end) if symphonia is not None else None
     return {
         "window": window, "events": len(events), "person_words_source": source, "report": report,
         "transcript": transcript_rows(events, delegations, utterances, source, timings), "utterances": utterances,
-        "orb": orb, "lifecycle": lifecycle, "delegations": delegations, "speech_runs": speech_runs,
+        "orb": orb, "lifecycle": lifecycle, "delegations": delegations, "speech_runs": speech_runs, "utterance_lane": utterance_lane,
         "anomalies": anomalies, "scorecard": scorecard(report, delegations, utterances, events), "server_log": server,
         "symphonia": {"root": str(symphonia) if symphonia else None, "runs_root": str(runs_root) if runs_root else None},
         "trace_features": {"user_turn": bool(_kind(events, "voice.live.user_turn")), "session_config": bool(_kind(events, "voice.live.session_config")),
@@ -1103,7 +1232,17 @@ def render_markdown(result: dict[str, Any]) -> str:
     out += [f"| {_hms(i['start'])} | {i['duration_s']:.1f} s | {i['state']} | {i['code'] or '-'} | {i['preference']} |" for i in result["lifecycle"]]
     out.append("")
 
-    out += ["## 5. PA turns (Jarvis trace joined with Symphonia run journals)", "",
+    out += ["## 5. PA turns (Jarvis trace joined with Symphonia run journals)", ""]
+    lane = result.get("utterance_lane") or []
+    if lane:
+        out += ["### Utterance-lane PA turns (Symphonia Home runs of reason `conversation_turn`, joined to the person's utterances by time and id)", "",
+                "| # | Run start (UTC) | Utterance end -> run | Run | Status | Passes | Model | Utterances handled |", "|---|---|---|---|---|---|---|---|"]
+        for index, turn in enumerate(lane, 1):
+            ids = ", ".join(i.rsplit(":", 1)[-1] for i in turn["utterance_ids"]) or "-"
+            out.append(f"| {index} | {_hms(turn['start'])} | {_f(turn['cut_to_run_s']) + ' s' if turn['cut_to_run_s'] is not None else 'no utterance (event / wake)'} | {_f(turn['total_s'])} s | {turn['status'] or '-'} | {turn['passes'] or '-'} | "
+                       f"{turn['model'] or '-'} | {len(turn['utterance_ids'])} (#{ids}) |")
+        out.append("")
+    out += [
             "| # | Delegated (UTC) | Submit->PA | Dispatch->run | Run | Run->done | PA turn | PA->said | Model | Effort | Passes | Tools (approx. ms) | Retries | Answer chars |", "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for index, d in enumerate(result["delegations"], 1):
         row, run = d["bench"], d["run"] or {}
@@ -1135,9 +1274,10 @@ def render_markdown(result: dict[str, Any]) -> str:
     if result["speech_runs"]:
         out += ["### Speech-brain runs in the window", "", "| Start (UTC) | Run | Total | Passes | Model | Effort | Final answer |", "|---|---|---|---|---|---|---|"]
         for run in result["speech_runs"]:
-            out.append(f"| {_hms(_parse(run.get('start')))} | `{run['run']}` | {_f(run.get('total_s'))} s | {len(run.get('passes') or []) or '-'} | {run.get('model') or '-'} | "
+            out.append(f"| {_hms(_parse(run.get('start')))} | `{run['run']}` | {_f(run.get('total_s'))} s | {len(run.get('passes') or []) or run.get('model_calls') or '-'} | {run.get('model') or '-'} | "
                        f"{(run.get('reasoning') or {}).get('effective') or '-'} | {_cell(run.get('final_answer'), 80)} |")
-        out.append("")
+        passes = [len(run.get("passes") or []) or run.get("model_calls") or 0 for run in result["speech_runs"]]
+        out += ["", f"Speech run passes: {sum(passes)} over {len(passes)} runs ({sum(passes) / len(passes):.1f} per run, max {max(passes)}; a pass beyond the first is a repeated output).", ""]
     server = result.get("server_log")
     if server is not None:
         out += ["### Symphonia server log, warnings and errors in the window", ""]
