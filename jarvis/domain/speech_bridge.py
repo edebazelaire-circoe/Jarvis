@@ -456,6 +456,9 @@ def _fingerprint(delivery: Delivery, content: str) -> str:
     return hashlib.sha256(f"{delivery.value}\0{content}".encode("utf-8")).hexdigest()[:32]
 
 
+ANNOUNCE_SUFFIX = " (Speech a demandé de l'annoncer à la personne)"
+
+
 class PublicationInbox:
     """État de Voice vis-à-vis de Speech, pour UNE connexion de Core : file d'attente, briefing permanent, mémoire
     bornée de ce qui a été remis (pour relier les observations aux publications).
@@ -509,7 +512,7 @@ class PublicationInbox:
         if expires_at is not None and expires_at <= now:
             return Receipt("expired", aid, cid, delivery, tuple(withdrawn))
         line = briefing_line(publication, corrects=tuple(corrects))
-        standing = line if delivery is Delivery.QUIET else f"{line} (Speech a demandé de l'annoncer à la personne)"
+        standing = line if delivery is Delivery.QUIET else f"{line}{ANNOUNCE_SUFFIX}"
         self._remember(self._standing, cid, _Standing(standing, expires_at))
         while len(self._standing) > self.MAX_STANDING:
             self._standing.popitem(last=False)
@@ -580,6 +583,11 @@ class PublicationInbox:
         digest = self._fingerprints.get(candidate_id)
         if digest is not None:
             self._remember(self._spoken, digest, None)
+        standing = self._standing.get(candidate_id)
+        if standing is not None and ANNOUNCE_SUFFIX in standing.line:
+            # Dit et entendu : le briefing d'une séance neuve ne demande plus de l'annoncer (la voix le redisait à chaque ouverture).
+            self._standing[candidate_id] = _Standing(
+                standing.line.replace(ANNOUNCE_SUFFIX, " (déjà dit à la personne : ne le redites pas)"), standing.expires_at)
 
 
 __all__ = [

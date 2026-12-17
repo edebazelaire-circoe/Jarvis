@@ -291,3 +291,33 @@ def test_a_closing_note_withdraws_a_re_held_announcement_and_leaves_other_slots_
 
     spoken, last_view = run_virtual(scenario())
     assert spoken == 1 and last_view is None
+
+
+def test_a_started_announcement_superseded_by_a_newer_one_of_the_same_slot_is_cut_not_finished():
+    """17:54:01 : le SPEAK « la demande attend dans le dock » fini 44 s après son remplacement par « aucune demande »."""
+    async def scenario():
+        surface = shared(lambda request: [(8000, 0)])
+        scheduler, journal, _, consumer = await rig(surface)
+        person = Person(asyncio.get_running_loop(), age=None)
+        _wire(scheduler, surface, person)
+        cuts = []
+
+        async def interrupt(reason):
+            cuts.append(reason)
+            return True
+
+        scheduler.interrupt_output = interrupt
+        try:
+            from dataclasses import replace
+            scheduler._enqueue(replace(announcement(), supersedes_key="speech:topic-a"))
+            await until(lambda: len(surface.spoken) == 1)
+            second = "mann_" + "d" * 32
+            scheduler._enqueue(replace(announcement("Aucune demande n'apparaît.", "s2", publication_work_id(Delivery.SPEAK, second)),
+                                       supersedes_key="speech:topic-a"))
+            await asyncio.sleep(1.0)
+            return cuts, journal.of("voice.speech.superseded_cut")
+        finally:
+            await close(surface, scheduler, consumer)
+
+    cuts, trace = run_virtual(scenario())
+    assert cuts == ["superseded"] and len(trace) == 1

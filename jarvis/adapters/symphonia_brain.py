@@ -73,6 +73,9 @@ from jarvis.domain.speech_bridge import (
     question_opened_work_id, question_slot_key, quiet_context_texts,
 )
 from jarvis.domain.brain_notice import MAX_NOTICE_TTL_S, MIN_NOTICE_TTL_S
+
+#: S16d (debug) : texte d'une publication relayée à la voix, borné, dans les lignes `speech.received` / `speech.relayed` du journal.
+RELAY_TRACE_CHARS = 400
 from jarvis.runtime.tool_brain_ownership import UiBrainView, write_ui_brain
 from jarvis.domain.symphonia_assistant import (
     ANNOUNCEMENT_KIND_ATTENTION_SETTLED,
@@ -1117,7 +1120,8 @@ class SymphoniaConnection:
         receipt = self.speech_inbox.receive(item, self._clock())
         data.update(outcome=receipt.outcome, delivery=receipt.delivery.value, withdrawn=list(receipt.withdrawn))
         if receipt.outcome in ("queued", "revised"):
-            self._emit("speech.received", "publication de Speech reçue : remise à Voice", data=data)
+            self._emit("speech.received", "publication de Speech reçue : remise à Voice",
+                       data={**data, "subject": publication.subject[:120], "text": item.content[:RELAY_TRACE_CHARS]})
             self.notice_ready.set()
         else:
             self._emit("speech.dropped", "publication de Speech non remise à Voice", data=data)
@@ -1558,7 +1562,7 @@ class SymphoniaPersonalAssistantBrainBackend:
             if withdraw:
                 data["withdraw_slots"] = withdraw  # S16c : la voix retire ce qui attend encore sous ces emplacements
             self._emit("speech.relayed", "publication de Speech confiée au contexte discret de Voice",
-                       data={**data, "delivery": "quiet", "chars": len(text)})
+                       data={**data, "delivery": "quiet", "chars": len(text), "text": text[:RELAY_TRACE_CHARS]})
             notices.append({NOTICE_CHANNEL_KEY: NOTICE_CHANNEL_QUIET, "text": text, **data})
         return notices
 
@@ -1587,7 +1591,7 @@ class SymphoniaPersonalAssistantBrainBackend:
             return None
         if item.turn_id and item.delivery is not Delivery.QUIET:
             self.connection.note_result_turn(item.turn_id)
-        self._emit("speech.relayed", "publication de Speech confiée à la parole de Core", data=data)
+        self._emit("speech.relayed", "publication de Speech confiée à la parole de Core", data={**data, "text": item.text[:RELAY_TRACE_CHARS]})
         return {"text": item.text, "kind": SpeechKind.RESULT.value, "supersedes_key": item.slot,
                 "ttl_s": None if ttl is None else min(ttl, MAX_NOTICE_TTL_S), "work_id": item.work_id,
                 "subject": item.subject or None}

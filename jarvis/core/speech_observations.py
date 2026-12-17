@@ -39,6 +39,9 @@ from jarvis.domain.voice_state import VoiceConversationSnapshot, VoiceSpeechReco
 MAX_BATCH = 32
 #: Observations en attente d'envoi au-delà desquelles les plus anciennes sont abandonnées (comptées au journal).
 MAX_QUEUE = 256
+#: Un énoncé (de la voix ou de la personne) de ce nombre de caractères ou moins est un fragment : 21 des 40 observations retenues par Speech
+#: (17/12/2026) en étaient (S16d).
+MIN_OUTPUT_CHARS = 15
 _SETTLED_STATES = frozenset({VoiceSpeechState.COMPLETE, VoiceSpeechState.INTERRUPTED, VoiceSpeechState.CANCELLED,
                              VoiceSpeechState.UNSPOKEN})
 
@@ -102,6 +105,10 @@ class SpeechObservationFeed:
             key = ("in", user.correlation.session_id, user.transcript_id)
             if user.correlation.session_id != current or key in self._seen or not user.text.strip():
                 continue
+            if len(user.text.strip()) <= MIN_OUTPUT_CHARS:
+                self._mark(key)  # un fragment de reconnaissance (≤ 15 caractères) n'est jamais une observation
+                self.skipped += 1
+                continue
             later = any(other.correlation.session_id == user.correlation.session_id for other in users[index + 1:])
             if not (user.committed or later or stopped):
                 continue  # encore en train d'être dite
@@ -127,7 +134,11 @@ class SpeechObservationFeed:
         else:
             text, basis = speech.intended_text or "", "estimated"
         if not text.strip() and not played:
-            return None  # ni dit ni joué : rien à rapporter (une parole jamais commencée n'est pas un énoncé)
+            return None  # ni dit ni joué
+        if (not VoiceLedgerService.speech_was_cut(speech) and len(text.strip()) <= MIN_OUTPUT_CHARS
+                and not parse_publication_work_id(speech.correlation.backend_work_id)):
+            self.skipped += 1
+            return None  # un fragment (« rapide, », « relevé ») n'est pas un énoncé : Speech n'en tire rien : rien à rapporter (une parole jamais commencée n'est pas un énoncé)
         publication = parse_publication_work_id(speech.correlation.backend_work_id)
         announcement_id = (publication[1] if publication
                            else parse_progress_publication_work_id(speech.correlation.backend_work_id))

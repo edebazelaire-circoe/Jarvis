@@ -843,3 +843,42 @@ async def test_the_unsaid_note_never_carries_what_the_person_already_heard():
         assert len(_quiet_notes(frontend)) == 1
     finally:
         await session.close()
+
+
+async def test_a_finished_announcement_sends_the_full_heard_text_confirmed_to_core_at_once():
+    """S16d (audit 4a) : les réponses complètes n'arrivaient à Symphonia que par un lot `estimated` à la fermeture de la séance."""
+    from jarvis.domain.speech_bridge import Delivery, publication_work_id
+    from jarvis.domain.v2 import SpeechRequest
+    from jarvis.domain.voice_events import VoicePlaybackStatus
+
+    class Dispatcher(_RecordingDispatcher):
+        def __init__(self):
+            super().__init__()
+            self.locals = []
+
+        def local(self, payload, correlation):
+            self.locals.append((payload, correlation))
+
+        async def register_speech(self, correlation, text):
+            pass
+
+    frontend = FakeVoiceFrontend()
+    session = await _session_with_turns(frontend)
+    session._dispatcher = Dispatcher()
+    clock = Clock()
+    session._monotonic_ns = clock
+    try:
+        work = publication_work_id(Delivery.SPEAK, "mann_" + "a" * 32)
+        await session.speak(SpeechRequest(conversation_id="conversation", text="Retour de Vatinel.", id="speech", work_id=work), output_id="out-1")
+        clock.advance(5.0)
+        for event in (_said(frontend, "provider-1", "Vatinel a répondu : "), _audio(frontend, "provider-1"),
+                      _said(frontend, "provider-1", "la réunion est confirmée.")):
+            session._observe(event)
+            list(session._legacy_events(event))
+        session.note_speech_finished("out-1", completed=True)
+        [(evidence, correlation)] = session._dispatcher.locals
+        assert evidence.status is VoicePlaybackStatus.COMPLETE
+        assert evidence.confirmed_text == "Vatinel a répondu : la réunion est confirmée."
+        assert correlation.backend_work_id == work
+    finally:
+        await session.close()

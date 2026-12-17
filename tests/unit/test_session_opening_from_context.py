@@ -104,7 +104,7 @@ def test_the_opening_texts_say_vous_never_tu_and_never_name_anyone_else() -> Non
 
 
 def test_prompt_v2_1_adds_the_opening_rule_and_keeps_every_earlier_rule() -> None:
-    assert MAESTRO_LIVE_PROMPT_ID == "maestro.live.assistant.v4.2"
+    assert MAESTRO_LIVE_PROMPT_ID == "maestro.live.assistant.v4.3"
     rules = MAESTRO_LIVE_OPERATING_RULES
     for kept in ("ONE single assistant", "Never say or suggest that you transmit, delegate, relay", "never \"tu\"",
                  "varied", "Speech keeps your context", "never naming Speech", "say nothing at all about it",
@@ -406,3 +406,75 @@ async def test_the_session_opening_briefing_counts_as_the_opening_context() -> N
         await scheduler.stop()
     assert [row["code"] for row in journal.of("voice.speech.briefing_dropped")] == ["recap_already_in_opening_context"]
     assert not [r for r in queued if str(r.work_id).startswith("speech_opening_recap:")]
+
+
+# ---------------------------------------------------------------------- S16d : le contexte initial de la voix = ce que Speech donne, rien d'autre
+
+_SHARED_CONVERSATION = {
+    "speech_briefing": "Contexte d'ouverture : la personne attend la réponse de Vatinel.\n- Retour de Vatinel attendu demain.",
+    "voice_ledger": {},
+    "recent_turns": [
+        {"kind": "user", "content": "Parle-moi de la branche Jarvis."},
+        {"kind": "assistant", "content": "La branche Jarvis est en avance de trois commits sur main, voulez-vous les détails ?"},
+        {"kind": "user", "content": "Non c'est bon j'ai compris."},
+        {"kind": "assistant", "content": "D'accord, je ne reparle plus de la branche Jarvis."},
+    ],
+    "switch_task_context": "Travail actif : fusion de la branche Jarvis.",
+}
+
+
+def test_before_the_initial_context_replayed_the_earlier_sessions_turns():
+    """AVANT (comportement historique, toujours celui des modes locaux) : briefing + les 4 derniers tours de la conversation partagée."""
+    from jarvis.runtime.conversation_context import selected_voice_context
+
+    messages = selected_voice_context(_SHARED_CONVERSATION).messages
+    assert [m.role.value for m in messages] == ["developer", "user", "assistant", "user", "assistant", "developer"]
+    assert any("branche Jarvis" in m.text for m in messages)
+
+
+def test_after_a_maestro_session_starts_with_the_speech_briefing_only():
+    """APRÈS (G4 : Speech est la seule source du contexte de la voix) : le briefing seul. Aucun échange des séances d'avant, aucun sujet
+    clos ou rejeté, pas le contexte de travail d'une bascule de pile."""
+    from jarvis.runtime.conversation_context import selected_voice_context
+
+    messages = selected_voice_context(_SHARED_CONVERSATION, speech_only=True).messages
+    assert [m.role.value for m in messages] == ["developer"]
+    assert "Vatinel" in messages[0].text
+    assert not any("branche Jarvis" in m.text for m in messages)
+
+
+async def test_the_live_session_of_maestro_sends_only_the_briefing_at_session_start(monkeypatch):
+    import jarvis.runtime.live_frontend_session as facade_module
+    from jarvis.runtime.live_frontend_session import LiveFrontendSession
+
+    seen = {}
+
+    class StubFrontend:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def validate_start(self, config, operation):
+            seen["messages"] = [(m.role.value, m.text) for m in config.initial_context.messages]
+            raise RuntimeError("stop here: only the start payload matters")
+
+    monkeypatch.setattr(facade_module, "OpenAILiveFrontend", StubFrontend)
+    for assistant_mode, expected in ((True, 1), (False, 6)):
+        with pytest.raises(RuntimeError, match="stop here"):
+            await LiveFrontendSession.connect(api_key="k", voice="marin", context=dict(_SHARED_CONVERSATION), assistant_mode=assistant_mode)
+        assert len(seen["messages"]) == expected, (assistant_mode, seen["messages"])
+
+
+def test_a_standing_line_already_said_no_longer_asks_the_next_session_to_announce_it():
+    from datetime import datetime, timezone
+
+    from jarvis.domain.speech_bridge import PublicationInbox
+    from tests.unit.test_speech_bridge import announcement
+
+    now = datetime.now(timezone.utc)
+    inbox = PublicationInbox()
+    inbox.receive(announcement("cand-a", "speak", ("Retour de Vatinel reçu.",), announcement_id="mann_" + "a" * 32), now)
+    assert "demandé de l'annoncer" in inbox.standing(now)
+    inbox.take(now, include_spoken=True)
+    inbox.note_confirmed_spoken("cand-a")
+    after = inbox.standing(now)
+    assert "demandé de l'annoncer" not in after and "ne le redites pas" in after
