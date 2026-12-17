@@ -1964,6 +1964,9 @@ class SpeechScheduler:
             self._trace(SPEECH_BRIEFING_FAILED, "Contexte discret de Speech hors forme : écarté", level="warning",
                         data={**data, "code": "briefing_invalid"})
             return
+        withdraw = refs.get("withdraw_slots")
+        if isinstance(withdraw, list) and withdraw:
+            self.withdraw_slots([item for item in withdraw if isinstance(item, str)])
         candidate_ids = refs.get("candidate_ids")
         if (self._opened_by_voice and isinstance(candidate_ids, list) and candidate_ids
                 and all(isinstance(item, str) and item.startswith(RECAP_CANDIDATE_PREFIX) for item in candidate_ids)):
@@ -3014,6 +3017,38 @@ class SpeechScheduler:
             "played_ms": getattr(active, "played_ms", None), "count": count + 1})
         self._enqueue(fresh)
         self._wakeup.set()
+
+    def withdraw_slots(self, slots: list[str]) -> int:
+        """Speech a clos le sujet (publication `closed:*` dont `supersedes` nomme ces candidats) : ce qui attend encore sous leurs
+        emplacements de parole (en file, retenu, remis en retenue) est retiré, jamais redit ; la parole en cours est seulement marquée
+        pour ne pas être remise en retenue si elle est coupée."""
+
+        wanted = set(slots)
+        withdrawn = 0
+        for queued in tuple(self._pending) + tuple(self._deferred.values()):
+            if not self._is_holdable(queued) or queued.supersedes_key not in wanted:
+                continue
+            parsed = parse_publication_work_id(queued.work_id)
+            if parsed is not None:
+                self._cancelled_announcements.add(parsed[1])
+            if queued in self._pending:
+                self._pending.remove(queued)
+                self._decision(queued, SpeechCandidateStatus.SUPERSEDED, "withdrawn_by_speech")
+            else:
+                self._defer(queued, SpeechCandidateStatus.SUPERSEDED, "withdrawn_by_speech")
+            withdrawn += 1
+        active = self._active
+        if active is not None and isinstance(active.request, SpeechRequest) and active.request.supersedes_key in wanted:
+            parsed = parse_publication_work_id(active.request.work_id)
+            if parsed is not None:
+                self._cancelled_announcements.add(parsed[1])
+        if withdrawn:
+            self.hold.retain_only({self._candidates[item.id].chunk.chain_id if item.id in self._candidates else item.id
+                                   for item in self._pending if self._is_holdable(item)})
+            self._publish_hold()
+            self._trace("voice.speech.withdrawn_by_speech", "Announcements withdrawn: Speech closed the topic", data={
+                "conversation_id": self.conversation_id, "withdrawn": withdrawn, "slots": len(wanted)})
+        return withdrawn
 
     def cancel_held_by_person(self, reason: str = "rejection") -> int:
         """« C'est bon, j'ai compris » : tout ce que Maestro retient ou allait redire est abandonné, remis en retenue comprise."""

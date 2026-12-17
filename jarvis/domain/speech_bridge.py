@@ -404,6 +404,9 @@ class BridgeItem:
     turn_id: str | None = None
     #: `publication.subject` de Speech (Slice 13) : le sujet de la notification d'une annonce retenue.
     subject: str = ""
+    #: Emplacements de parole des candidats que cette publication `supersedes` : ce qui est déjà remis à Voice (en file, retenu,
+    #: remis en retenue) sous ces emplacements est retiré (S16c, « clôture » d'un sujet par Speech : `closed:<énoncé>`).
+    withdraw_slots: tuple[str, ...] = ()
 
     @property
     def progress_turn(self) -> str | None:
@@ -487,7 +490,10 @@ class PublicationInbox:
         corrects: list[str] = []
         slot = self._slots.get(cid, f"speech:{cid}")
         inherited = False
+        withdraw_slots: list[str] = []
         for old in publication.supersedes:
+            if old in self._slots:
+                withdraw_slots.append(self._slots[old])
             if self._pending.pop(old, None) is not None:
                 withdrawn.append(old)
             self._standing.pop(old, None)
@@ -515,7 +521,8 @@ class PublicationInbox:
         text = line if delivery is Delivery.QUIET else spoken_text(publication, announcement.content)
         revised = self._pending.pop(cid, None) is not None
         turn = announcement.turn_id or next((ref.ref for ref in publication.source_refs if ref.kind == "home_turn"), None)
-        self._pending[cid] = BridgeItem(aid, cid, delivery, text, slot, expires_at, turn, publication.subject)
+        self._pending[cid] = BridgeItem(aid, cid, delivery, text, slot, expires_at, turn, publication.subject,
+                                  tuple(dict.fromkeys(withdraw_slots)))
         self.received += 1
         while len(self._pending) > self.MAX_PENDING:
             self._pending.popitem(last=False)
