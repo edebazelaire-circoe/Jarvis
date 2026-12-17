@@ -222,3 +222,19 @@ async def test_a_floor_guard_session_cuts_on_any_transcribed_word_even_without_a
         assert audio.stop_output_calls >= 1
     finally:
         await _finish(queue, running, microphone)
+
+
+async def test_a_rejection_because_the_output_finished_never_teaches_the_voice_as_echo():
+    """S13 : 10:14:59 « barge_in_output_finished, learned: true, voiced_ms 0 » : la voix de la personne apprise comme écho."""
+
+    bridge, audio, capture, session, journal, *_ = _bridge(barge_in_decider="local")
+    learns = []
+    audio.release_near_end = lambda learn=True: learns.append(learn)
+    queue, running = await _consume(bridge)
+    microphone = Microphone(capture)
+    try:
+        await bridge._reject_barge_confirmation("barge_in_output_finished")
+        assert learns == [False]
+        assert journal.of("voice.barge_in_rejected")[-1]["data"]["learned"] is False
+    finally:
+        await _finish(queue, running, microphone)

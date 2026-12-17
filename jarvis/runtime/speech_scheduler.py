@@ -650,6 +650,8 @@ class SpeechScheduler:
         self._hold_event = asyncio.Event()
         self._hold_published: object = None
         self._hold_handled_request: str | None = None
+        self._reheld: dict[str, int] = {}
+        self._reheld_at: float | None = None
         self._user_quiet.set()
         self._active_continuation_until: float | None = None
 
@@ -2983,6 +2985,31 @@ class SpeechScheduler:
         return (isinstance(request, SpeechRequest) and parse_publication_work_id(request.work_id) is not None
                 and not is_progress_work_id(request.work_id))
 
+    #: Une annonce coupée n'est remise en retenue que deux fois : une personne qui parle sans cesse ne doit pas la faire tourner.
+    MAX_REHOLDS = 2
+
+    def _rehold_interrupted(self, request: SpeechRequest, active: object) -> None:
+        """Une publication de Speech coupée avant d'avoir été entendue en entier n'est jamais perdue : elle retourne à la retenue
+        (notification dans la fenêtre), puis est dite quand la personne a fini. Une publication remplacée par une plus récente du
+        même emplacement l'est par `_enqueue` (`supersedes_key`), jamais redite."""
+
+        if self._stopping or not self._is_holdable(request):
+            return
+        count = self._reheld.get(request.id, 0)
+        if count >= self.MAX_REHOLDS:
+            return
+        loop_now = asyncio.get_running_loop().time()
+        fresh = replace(request, id=str(uuid.uuid4()))
+        self._reheld[fresh.id] = count + 1
+        while len(self._reheld) > 256:
+            self._reheld.pop(next(iter(self._reheld)))
+        self._reheld_at = loop_now
+        self._trace("voice.speech.reheld", "Interrupted announcement goes back to the hold", data={
+            "conversation_id": self.conversation_id, "speech_id": request.id, "new_speech_id": fresh.id,
+            "played_ms": getattr(active, "played_ms", None), "count": count + 1})
+        self._enqueue(fresh)
+        self._wakeup.set()
+
     def release_hold(self, reason: str) -> bool:
         """La personne donne la parole (`click`, `go_ahead`) : ce qui est retenu part, la garde de parole se lève."""
 
@@ -3045,6 +3072,10 @@ class SpeechScheduler:
             self._clear_hold("nothing_held")
             return False
         age = self._person_age_s()
+        if self._reheld_at is not None:
+            # Une annonce coupée : la personne a pris la parole à cet instant, même sans mot transcrit encore.
+            since = asyncio.get_running_loop().time() - self._reheld_at
+            age = since if age is None else min(age, since)
         if self.hold.released or age is None or age >= self.hold_after_person_s:
             self._clear_hold("released" if self.hold.released else "quiet")
             return False
@@ -3078,6 +3109,7 @@ class SpeechScheduler:
                 "conversation_id": self.conversation_id, "count": self.hold.count, "reason": reason})
         if self.hold.count or self.hold.released or self._hold_published is not None:
             self.hold.clear()
+            self._reheld_at = None
             self._publish_hold()
 
     async def _wait_for_work(self) -> None:
@@ -3423,6 +3455,7 @@ class SpeechScheduler:
                         **interrupted_ref})
             if active.interrupted and active.played_ms > 0:
                 await self._persist(request, output_id=output_id, played_ms=active.played_ms)
+            self._rehold_interrupted(request, active)
             return
         if candidate is not None:
             # Completed or unconfirmed: the chain goes on. Only an interruption blocks it.

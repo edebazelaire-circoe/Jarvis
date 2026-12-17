@@ -31,7 +31,7 @@ from jarvis.domain.speech_bridge import CONTEXT_BRIEFING_KEY
 from jarvis.runtime.conversation_context import selected_voice_context
 from jarvis.domain.backchannel import is_open_offer
 from jarvis.runtime.live_delegation import LiveDelegationController, delegation_correlation_id
-from jarvis.runtime.floor_guard import DROP, HOLD, FloorGuard, is_go_ahead
+from jarvis.runtime.floor_guard import DEFER, HOLD, FloorGuard, is_go_ahead
 from jarvis.runtime.live_exchange_trace import LiveExchangeTrace
 from jarvis.runtime.live_primary_owner import DurableLiveSessionOwner
 from jarvis.runtime.live_utterances import LiveUtteranceSender
@@ -124,6 +124,21 @@ class LiveFrontendSession:
         self.floor_guard_enabled = self.converse_only
         #: Sorties retenues par la garde de parole : audio et transcript en attente, dans l'ordre d'arrivée.
         self._held_outputs: dict[str | None, list[tuple]] = {}
+        #: Ce que la voix allait dire et que la personne n'a pas entendu (réponse retenue puis différée, ou reste d'une réponse coupée) :
+        #: offert à la voix quand la personne a fini (`_resume_unsaid`), jamais perdu (règle du Human, 17/12/2026).
+        self._unsaid: dict[str, str] = {}
+        self._unsaid_traced: set[str] = set()
+        self._reply_text: OrderedDict[str, str] = OrderedDict()
+        self._received_ms: dict[str, float] = {}
+        self._cut_outputs: dict[str, int] = {}
+        self._resume_tasks: set[asyncio.Task] = set()
+        self._push_task: asyncio.Task | None = None
+        self._pushed_unsaid: str | None = None
+        #: Sorties du fournisseur qui portent une publication de Speech (un append `speak` / `verbatim`) : leur reste est affaire de
+        #: l'ordonnanceur (retenue, `SpeechScheduler._rehold_interrupted`), jamais du « Vous alliez dire » de la voix.
+        self._announcement_expected_ns: list[int] = []
+        self._announcement_outputs: set[str] = set()
+        self._known_outputs: OrderedDict[str, None] = OrderedDict()
         self._floor_wake = asyncio.Event()
         self._floor_timer: asyncio.TimerHandle | None = None
         self._floor = FloorGuard(clock_ns=lambda: self._monotonic_ns(), on_event=self._on_floor_event)
@@ -389,6 +404,7 @@ class LiveFrontendSession:
     def _turn_closed(self, text: str, reason: str) -> None:
         """Un tour de la personne vient d'être clos : s'il ne fait que donner la parole, ce que Maestro retient part."""
 
+        self._schedule_resume_unsaid()
         handler = self.go_ahead_handler
         if handler is None or not is_go_ahead(text):
             return
@@ -399,6 +415,141 @@ class LiveFrontendSession:
             pass
         self._trace_playback("voice.live.go_ahead", "The person gave the floor to Maestro", {
             "end_reason": reason, "chars": len(text)})
+
+    # -- ce que la voix allait dire et que la personne n'a pas entendu ----------------------------------------------------
+
+    UNSAID_MAX_CHARS = 600
+    UNSAID_MERGE_SHORT_CHARS = 160
+
+    def _defer_unsaid(self, output_id: object, text: str, why: str) -> None:
+        key = str(output_id)
+        if not text or key in self._announcement_outputs:
+            return
+        self._unsaid[key] = (self._unsaid.get(key, "") + text)[-4000:]
+        if key not in self._unsaid_traced:
+            self._unsaid_traced.add(key)
+            self._trace_playback("voice.live.reply_deferred", "A reply the person did not hear is kept for after their turn", {
+                "why": why, "output_id": key})
+        self._schedule_push_unsaid()
+
+    ANNOUNCEMENT_OUTPUT_WINDOW_S = 30.0
+
+    def _note_announcement_output(self, output_id: str) -> None:
+        """La première sortie nouvelle qui suit un append de publication est celle de cette publication."""
+
+        if output_id in self._known_outputs:
+            return
+        self._known_outputs[output_id] = None
+        while len(self._known_outputs) > 64:
+            self._known_outputs.popitem(last=False)
+        now = self._monotonic_ns()
+        fresh = [ns for ns in self._announcement_expected_ns if (now - ns) / 1e9 <= self.ANNOUNCEMENT_OUTPUT_WINDOW_S]
+        if fresh:
+            self._announcement_outputs.add(output_id)
+            fresh.pop(0)
+        self._announcement_expected_ns = fresh
+
+    def _note_cut_output(self) -> None:
+        """Un barge-in coupe la réponse qui joue : retenir où, pour offrir le reste après."""
+
+        output = self.active_output_id
+        if output is None:
+            return
+        key = str(output)
+        if key in self._announcement_outputs:
+            return  # une publication de Speech coupée : l'ordonnanceur la remet en retenue, la voix n'en garde rien
+        if key not in self._unsaid and key in self._reply_text and key not in self._cut_outputs:
+            self._cut_outputs[key] = int(self._played_ms.get(key, 0))
+            self._schedule_push_unsaid()
+
+    def _unsaid_texts(self) -> list[str]:
+        texts: list[str] = []
+        order = list(self._unsaid)
+        for key in self._cut_outputs:
+            if key not in order:
+                order.append(key)
+        for key in order:
+            if key in self._unsaid:
+                text = " ".join(self._unsaid[key].split())
+            else:
+                total, played = self._received_ms.get(key, 0.0), self._cut_outputs[key]
+                share = min(1.0, played / total) if total > 0 else 0.0
+                if share >= 0.95:
+                    continue
+                words = self._reply_text.get(key, "").split()
+                text = " ".join(words[int(len(words) * share):])
+            if text:
+                texts.append(text)
+        return texts
+
+    UNSAID_PUSH_DEBOUNCE_S = 0.25
+
+    def _unsaid_note(self) -> str | None:
+        """Le « non dit » courant : un seul, le plus récent ; deux courts se joignent."""
+
+        texts = self._unsaid_texts()
+        if not texts:
+            return None
+        text = texts[-1]
+        if len(texts) > 1 and len(text) < self.UNSAID_MERGE_SHORT_CHARS and len(texts[-2]) < self.UNSAID_MERGE_SHORT_CHARS:
+            text = texts[-2] + " " + text
+        return text[-self.UNSAID_MAX_CHARS:]
+
+    def _schedule_push_unsaid(self) -> None:
+        """Dès que du texte est différé ou coupé, la note part en contexte discret (`thinking`, qui ne déclenche pas de réponse) :
+        elle est déjà dans le contexte de la voix quand le fournisseur génère sa réponse au tour fini de la personne."""
+
+        if self._closed:
+            return
+        if self._push_task is not None and not self._push_task.done():
+            self._push_task.cancel()  # les mots arrivent un par un : on n'envoie que le dernier état
+        try:
+            self._push_task = asyncio.get_running_loop().create_task(self._push_after_debounce(), name="jarvis-live-push-unsaid")
+        except RuntimeError:
+            self._push_task = None
+
+    async def _push_after_debounce(self) -> None:
+        try:
+            await asyncio.sleep(self.UNSAID_PUSH_DEBOUNCE_S)
+        except asyncio.CancelledError:
+            return
+        await self._push_unsaid()
+
+    async def _push_unsaid(self) -> None:
+        text = self._unsaid_note()
+        if self._closed or not text or text == self._pushed_unsaid:
+            return
+        replaces = self._pushed_unsaid is not None
+        self._pushed_unsaid = text
+        framed = (f"Vous alliez dire : « {text} ». Si c'est toujours pertinent après ce que la personne vient d'ajouter, "
+                  "dites-le maintenant, sinon laissez tomber." + (" Cette note remplace la précédente." if replaces else ""))
+        try:
+            await self.send_context(framed)
+        except Exception:  # noqa: BLE001 - argued: a lost note never stops the voice
+            return
+        self._trace_playback("voice.live.reply_resumed", "The unsaid reply was given back to the voice as quiet context", {
+            "chars": len(text), "outputs": len(self._unsaid) + len(self._cut_outputs), "replaces": replaces})
+
+    def _schedule_resume_unsaid(self) -> None:
+        if not (self._unsaid or self._cut_outputs) or self._closed:
+            return
+        try:
+            task = asyncio.get_running_loop().create_task(self._resume_unsaid(), name="jarvis-live-resume-unsaid")
+        except RuntimeError:
+            return
+        self._resume_tasks.add(task)
+        task.add_done_callback(self._resume_tasks.discard)
+
+    async def _resume_unsaid(self) -> None:
+        """Le tour de la personne est clos : ce qui n'est pas encore parti part, puis l'état est soldé (la note vit dans le contexte)."""
+
+        if self._push_task is not None and not self._push_task.done():
+            self._push_task.cancel()
+        await self._push_unsaid()
+        self._unsaid.clear()
+        self._unsaid_traced.clear()
+        self._cut_outputs.clear()
+        self._pushed_unsaid = None
 
     def _on_floor_event(self, phase: str, data: dict) -> None:
         self._trace_playback("voice.live.floor_held", "The voice stayed silent while the person speaks", {
@@ -565,6 +716,8 @@ class LiveFrontendSession:
                        or is_progress_work_id(request.work_id)
                        or parse_event_interrupt_work_id(request.work_id) is not None
                        or parse_question_opened_work_id(request.work_id) is not None)
+        if parse_publication_work_id(request.work_id) is not None:
+            self._announcement_expected_ns.append(self._monotonic_ns())
         delegation = None if publication else self._delegation_of(request.correlation_id)
         if self._delegations is not None and not publication:
             self._delegations.note_result(request.correlation_id, kind=getattr(request.kind, "value", None),
@@ -664,6 +817,7 @@ class LiveFrontendSession:
         Le pont l'appelle de façon synchrone avant d'attendre l'arrêt du périphérique.
         """
         self._suppress_epoch += 1
+        self._note_cut_output()
         if not self._playback_suppressed:
             self._latch_sequence = getattr(self.frontend, "last_sequence", None)
             self._resume_after = None
@@ -749,8 +903,21 @@ class LiveFrontendSession:
 
     def _observe(self, event) -> None:
         self._observe_exchange(event)
+        if event.correlation.output_id and isinstance(event.payload, (AssistantTranscriptDelta, AssistantAudioChunk)):
+            self._note_announcement_output(str(event.correlation.output_id))
         if isinstance(event.payload, AssistantTranscriptDelta):
             self._note_model_words(event.payload.delta)
+            if event.correlation.output_id and event.payload.delta:
+                out = str(event.correlation.output_id)
+                self._reply_text[out] = (self._reply_text.get(out, "") + event.payload.delta)[-4000:]
+                while len(self._reply_text) > 16:
+                    gone, _ = self._reply_text.popitem(last=False)
+                    self._received_ms.pop(gone, None)
+                    self._cut_outputs.pop(gone, None)
+        if (isinstance(event.payload, AssistantAudioChunk) and event.correlation.output_id
+                and not is_silent_pcm16(event.payload.audio.pcm)):
+            out = str(event.correlation.output_id)
+            self._received_ms[out] = self._received_ms.get(out, 0.0) + len(event.payload.audio.pcm) / 48.0
         if isinstance(event.payload, UserTranscriptDelta) and event.payload.delta.strip():
             self._floor.note_words()
         if isinstance(event.payload, UserTranscriptDelta) and self._utterances is not None:
@@ -938,6 +1105,11 @@ class LiveFrontendSession:
             self._arm_floor_timer()  # une retenue reste ouverte : la personne a parlé entre-temps, nouveau reste à attendre
         for output_id, verdict in decided:
             items = self._held_outputs.pop(output_id, [])
+            if verdict == "defer":
+                for kind, first, _second in items:
+                    if kind == "env":
+                        self._defer_unsaid(output_id, str((first.payload or {}).get("text") or ""), "person_resumed_during_hold")
+                continue
             if verdict != "release" or self._playback_suppressed:
                 continue
             if self._utterances is not None:
@@ -970,8 +1142,8 @@ class LiveFrontendSession:
                 return
             if self.floor_guard_enabled:
                 verdict = self._floor.admit(output_id, len(payload.audio.pcm))
-                if verdict == DROP:
-                    return  # La personne a la parole : cette sortie n'est jamais jouée (`voice.live.floor_held`).
+                if verdict == DEFER:
+                    return  # La personne a la parole : rien n'est joué maintenant ; le texte est gardé (transcript, `_defer_unsaid`).
                 if verdict == HOLD:
                     # Retenue : l'audio attend, du début, que `FLOOR_HOLD_S` passe sans nouveau mot (`_floor_flush`).
                     self._held_outputs.setdefault(output_id, []).append(("audio", common, payload.audio.pcm))
@@ -985,7 +1157,8 @@ class LiveFrontendSession:
                 # Les mots d'une réponse sont, comme son audio, le début d'une réponse : retenus tant que la personne parle, jetés
                 # avec elle (ni légendés, ni pris pour l'écho), rendus à la fin de la retenue.
                 verdict = self._floor.admit(output_id, 0)
-                if verdict == DROP:
+                if verdict == DEFER:
+                    self._defer_unsaid(output_id, payload.delta, "person_spoke")
                     return
                 if verdict == HOLD:
                     self._held_outputs.setdefault(output_id, []).append(("env", envelope, None))

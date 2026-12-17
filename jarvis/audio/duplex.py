@@ -440,6 +440,8 @@ class NearEndDetector:
     #: l'utilisateur suffirait à enseigner au détecteur que la pièce lui
     #: renvoie une voix, donc à le rendre sourd.
     COUPLING_MIN_FRAMES = 100
+    #: Un candidat récusé ne relève jamais le couplage de plus de ce nombre de dB au-dessus de sa valeur initiale (S13).
+    LEARN_CEILING_ABOVE_INITIAL_DB = 6.0
     #: Le percentile n'est retrié qu'une trame sur cinq : 600 flottants triés
     #: toutes les 50 ms dans le thread PortAudio, soit quelques dizaines de µs.
     COUPLING_REFRESH_FRAMES = 5
@@ -574,6 +576,11 @@ class NearEndDetector:
         excess = max(self._recent_excess) if self._recent_excess else self.latched_excess_db
         if learn and excess is not None:
             observed = excess - self.echo_margin_db + 2.0
+            # Borne physique (S13, trace du 17/12/2026 10:14:59 : « learned: true, voiced_ms 0 » sur +22 dB d'excès, puis 23 s
+            # de parole impossibles à couper) : un écho ne dépasse pas la référence qui le produit. Ce qui la dépasse de
+            # beaucoup est la voix de la personne ; l'apprendre comme écho levait le couplage à +14 dB, soit un détecteur
+            # sourd tant que `_released_db` tenait (0,2 dB par seconde de parole).
+            observed = min(observed, self.initial_coupling_db + self.LEARN_CEILING_ABOVE_INITIAL_DB)
             self.coupling_db = min(20.0, max(self.coupling_db, observed))
             # La preuve entre aussi dans la fenêtre du percentile : cette
             # bouffée-là avait été jugée « proche », donc écartée de

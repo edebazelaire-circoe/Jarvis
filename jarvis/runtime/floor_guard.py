@@ -39,7 +39,7 @@ GO_AHEAD_MAX_WORDS = 6
 OUTPUT_RATE_HZ = 24000
 #: Tampon d'une retenue : 16 s d'audio ; au-delà la sortie est jetée.
 MAX_HOLD_BYTES = OUTPUT_RATE_HZ * 2 * 16
-PLAY, HOLD, DROP = "play", "hold", "drop"
+PLAY, HOLD, DEFER = "play", "hold", "defer"
 
 
 def _fold(text: str) -> str:
@@ -133,7 +133,7 @@ class FloorGuard:
     # -- l'audio de la voix --------------------------------------------------------------------------------------
 
     def admit(self, output_id: str | None, pcm_bytes: int) -> str:
-        """Verdict sur un bloc audible de la sortie `output_id` : `PLAY`, `HOLD` (tenu en tampon) ou `DROP` (jeté).
+        """Verdict sur un bloc audible de la sortie `output_id` : `PLAY`, `HOLD` (tenu en tampon) ou `DEFER` (différé : rien n'est joué maintenant, le texte non entendu est gardé par l'appelant).
 
         Le fournisseur répond en général 0,1 s après le DERNIER mot transcrit (p50 0,1 s, p95 0,8 s, trace du 17/12/2026 : les
         transcriptions retardent sur l'audio) : jeter une réponse qui commence moins de `hold_s` après un mot rendrait la voix
@@ -145,14 +145,14 @@ class FloorGuard:
         key = output_id or ""
         if key in self._muted:
             self._count(key, pcm_bytes)
-            return DROP
+            return DEFER
         if key in self._holds:
             start, held_bytes = self._holds[key]
             held_bytes += pcm_bytes
             self._holds[key] = (start, held_bytes)
             if held_bytes > MAX_HOLD_BYTES:
-                self._drop_hold(key, "hold_buffer_full")
-                return DROP
+                self._defer_hold(key, "hold_buffer_full")
+                return DEFER
             return HOLD
         if key in self._admitted:
             if self.held():
@@ -160,7 +160,7 @@ class FloorGuard:
                 # haut-parleur sur ses mots, `RealtimeConversationBridge._transcript_barge_in`).
                 self._mute(key, "person_spoke_during_output")
                 self._count(key, pcm_bytes)
-                return DROP
+                return DEFER
             return PLAY
         if self.held():
             self._holds[key] = (self._clock_ns(), pcm_bytes)
@@ -179,22 +179,22 @@ class FloorGuard:
     def is_held(self, output_id: str | None) -> bool:
         return (output_id or "") in self._holds
 
-    def _drop_hold(self, key: str, why: str) -> None:
+    def _defer_hold(self, key: str, why: str) -> None:
         start, held_bytes = self._holds.pop(key)
         self._muted[key] = held_bytes / 2 / OUTPUT_RATE_HZ * 1000
         self.suppressed_ms_total += self._muted[key]
-        self._emit("drop", {"output_id": key, "why": why, "held_ms": round((self._clock_ns() - start) / 1e6),
+        self._emit("defer", {"output_id": key, "why": why, "held_ms": round((self._clock_ns() - start) / 1e6),
                             "suppressed_ms": round(self._muted[key])})
 
     def poll(self) -> list[tuple[str, str]]:
-        """Décider des retenues en cours : `[(sortie, "release" | "drop")]`. Appelé à chaque évènement du fournisseur (il émet un
+        """Décider des retenues en cours : `[(sortie, "release" | "defer")]`. Appelé à chaque évènement du fournisseur (il émet un
         bloc de silence toutes les 100 ms : pas de minuteur à part)."""
 
         decided: list[tuple[str, str]] = []
         for key, (start, _bytes) in list(self._holds.items()):
             if self._last_words_ns is not None and self._last_words_ns > start:
-                self._drop_hold(key, "person_spoke_again_during_hold")
-                decided.append((key, "drop"))
+                self._defer_hold(key, "person_spoke_again_during_hold")
+                decided.append((key, "defer"))
             elif not self.held():
                 self._holds.pop(key)
                 self._admit(key)
@@ -207,7 +207,7 @@ class FloorGuard:
         while len(self._muted) > 256:
             self._muted.popitem(last=False)
         age = self.person_age_s()
-        self._emit("drop", {"output_id": key, "gap_ms": None if age is None else round(age * 1000), "why": why,
+        self._emit("defer", {"output_id": key, "gap_ms": None if age is None else round(age * 1000), "why": why,
                              "hold_ms": round(self.hold_s * 1000)})
 
     def _count(self, key: str, pcm_bytes: int) -> None:
@@ -295,5 +295,5 @@ class AnnouncementHold:
                 "since": self.since}
 
 
-__all__ = ["AnnouncementHold", "DROP", "FLOOR_HOLD_S", "HOLD", "PLAY", "FloorGuard", "GO_AHEAD_MAX_WORDS", "GRANT_S", "HOLD_AFTER_PERSON_S",
+__all__ = ["AnnouncementHold", "DEFER", "FLOOR_HOLD_S", "HOLD", "PLAY", "FloorGuard", "GO_AHEAD_MAX_WORDS", "GRANT_S", "HOLD_AFTER_PERSON_S",
            "SUBJECT_MAX_CHARS", "is_go_ahead", "subject_of"]
