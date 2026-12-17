@@ -190,3 +190,50 @@ def test_an_announcement_interrupted_before_it_was_heard_goes_back_to_the_hold_a
 
     spoken, reheld = run_virtual(scenario())
     assert spoken == 2 and len(reheld) == 1
+
+
+def test_the_rehold_cap_follows_the_original_announcement_not_each_re_enqueued_request():
+    """16:43-16:45 : 5 `voice.speech.reheld` en chaîne (chaque nouvelle demande repartait à zéro) : la même annonce dite et coupée sans fin."""
+    async def scenario():
+        surface = shared(lambda request: [(5000, 0)])
+        scheduler, journal, _, consumer = await rig(surface)
+        person = Person(asyncio.get_running_loop(), age=None)
+        published, _ = _wire(scheduler, surface, person)
+        try:
+            scheduler._enqueue(announcement())
+            await until(lambda: len(surface.spoken) == 1)
+            scheduler.note_interruption(None)  # 1re coupure : remise en retenue
+            scheduler.note_floor_decided("noise")
+            await asyncio.sleep(2.0)
+            scheduler.release_hold("click")
+            await until(lambda: len(surface.spoken) == 2)
+            scheduler.note_interruption(None)  # 2e coupure de la MÊME annonce : plus jamais remise en retenue
+            scheduler.note_floor_decided("noise")
+            await asyncio.sleep(8.0)
+            return len(surface.spoken), len(journal.of("voice.speech.reheld"))
+        finally:
+            await close(surface, scheduler, consumer)
+
+    spoken, reheld = run_virtual(scenario())
+    assert (spoken, reheld) == (2, 1)
+
+
+def test_an_acknowledgement_cancels_every_held_announcement_and_they_never_come_back():
+    async def scenario():
+        surface = shared(lambda request: [(300, 0)])
+        scheduler, journal, _, consumer = await rig(surface)
+        person = Person(asyncio.get_running_loop(), age=0.3)
+        published, _ = _wire(scheduler, surface, person)
+        try:
+            scheduler._enqueue(announcement())
+            await asyncio.sleep(1.0)
+            assert [view for view in published if view]
+            assert scheduler.cancel_held_by_person("rejection") == 1
+            person.age = None
+            await asyncio.sleep(10.0)
+            return len(surface.spoken), published[-1], journal.of("voice.speech.hold_cancelled_by_person")
+        finally:
+            await close(surface, scheduler, consumer)
+
+    spoken, last_view, trace = run_virtual(scenario())
+    assert spoken == 0 and last_view is None and trace[0]["data"]["cancelled"] == 1

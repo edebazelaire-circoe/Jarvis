@@ -651,6 +651,7 @@ class SpeechScheduler:
         self._hold_published: object = None
         self._hold_handled_request: str | None = None
         self._reheld: dict[str, int] = {}
+        self._cancelled_announcements: set[str] = set()
         self._reheld_at: float | None = None
         self._user_quiet.set()
         self._active_continuation_until: float | None = None
@@ -2986,7 +2987,7 @@ class SpeechScheduler:
                 and not is_progress_work_id(request.work_id))
 
     #: Une annonce coupée n'est remise en retenue que deux fois : une personne qui parle sans cesse ne doit pas la faire tourner.
-    MAX_REHOLDS = 2
+    MAX_REHOLDS = 1
 
     def _rehold_interrupted(self, request: SpeechRequest, active: object) -> None:
         """Une publication de Speech coupée avant d'avoir été entendue en entier n'est jamais perdue : elle retourne à la retenue
@@ -2995,12 +2996,16 @@ class SpeechScheduler:
 
         if self._stopping or not self._is_holdable(request):
             return
-        count = self._reheld.get(request.id, 0)
-        if count >= self.MAX_REHOLDS:
+        # Le compte suit la PUBLICATION d'origine (son annonce), pas la demande : chaque remise en retenue crée une demande neuve, et le
+        # plafond « deux fois » repartait à zéro à chaque fois (16:43-16:45 : 5 reheld en chaîne, la même annonce dite et coupée sans fin).
+        parsed = parse_publication_work_id(request.work_id)
+        origin = parsed[1] if parsed is not None else request.id
+        count = self._reheld.get(origin, 0)
+        if count >= self.MAX_REHOLDS or origin in self._cancelled_announcements:
             return
         loop_now = asyncio.get_running_loop().time()
         fresh = replace(request, id=str(uuid.uuid4()))
-        self._reheld[fresh.id] = count + 1
+        self._reheld[origin] = count + 1
         while len(self._reheld) > 256:
             self._reheld.pop(next(iter(self._reheld)))
         self._reheld_at = loop_now
@@ -3009,6 +3014,38 @@ class SpeechScheduler:
             "played_ms": getattr(active, "played_ms", None), "count": count + 1})
         self._enqueue(fresh)
         self._wakeup.set()
+
+    def cancel_held_by_person(self, reason: str = "rejection") -> int:
+        """« C'est bon, j'ai compris » : tout ce que Maestro retient ou allait redire est abandonné, remis en retenue comprise."""
+
+        cancelled = 0
+        for queued in tuple(self._pending) + tuple(self._deferred.values()):
+            if not self._is_holdable(queued):
+                continue
+            parsed = parse_publication_work_id(queued.work_id)
+            if parsed is not None:
+                self._cancelled_announcements.add(parsed[1])
+            if queued in self._pending:
+                self._pending.remove(queued)
+                self._decision(queued, SpeechCandidateStatus.EXPIRED, "cancelled_by_person")
+            else:
+                self._defer(queued, SpeechCandidateStatus.SUPERSEDED, "cancelled_by_person")
+            cancelled += 1
+        active = self._active
+        if active is not None and isinstance(active.request, SpeechRequest):
+            parsed = parse_publication_work_id(active.request.work_id)
+            if parsed is not None:
+                self._cancelled_announcements.add(parsed[1])  # coupée par la personne : jamais remise en retenue
+        had = self.hold.count
+        self.hold.clear()
+        self._reheld_at = None
+        self._publish_hold()
+        while len(self._cancelled_announcements) > 256:
+            self._cancelled_announcements.pop()
+        self._trace("voice.speech.hold_cancelled_by_person", "The person acknowledged or rejected: held announcements dropped", data={
+            "conversation_id": self.conversation_id, "reason": reason, "cancelled": cancelled, "held": had})
+        self._hold_event.set()
+        return cancelled
 
     def release_hold(self, reason: str) -> bool:
         """La personne donne la parole (`click`, `go_ahead`) : ce qui est retenu part, la garde de parole se lève."""
