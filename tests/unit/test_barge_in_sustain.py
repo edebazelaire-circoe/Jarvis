@@ -175,15 +175,31 @@ async def test_only_repeated_rejections_learn_the_voice_as_echo():
 def test_a_release_without_learning_keeps_the_coupling():
     from jarvis.audio.duplex import NearEndDetector
 
-    detector = NearEndDetector(initial_coupling_db=-30.0)
-    detector._recent_excess.extend([5.0, 8.0])
+    detector = NearEndDetector(initial_coupling_db=-40.0)
+    detector._recent_excess.extend([-30.0, -28.0])
     detector.latched = True
     detector.release(learn=False)
-    assert detector.coupling_db == -30.0 and not detector.latched
+    assert detector.coupling_db == -40.0 and not detector.latched
 
-    detector._recent_excess.extend([5.0, 8.0])
+    detector._recent_excess.extend([-30.0, -28.0])
     detector.release()
-    assert detector.coupling_db == 8.0 - detector.echo_margin_db + 2.0
+    assert detector.coupling_db == -28.0 - detector.echo_margin_db + 2.0
+
+
+def test_a_released_candidate_never_deafens_the_detector_to_a_real_voice():
+    """S13, trace du 17/12/2026 10:14:59 : une voix à +22 dB d'excès récusée « learned: true » levait le couplage à +14 dB ;
+    les 23 s de parole suivantes étaient impossibles à couper. Un écho ne dépasse pas sa référence : le relèvement est borné."""
+    from jarvis.audio.duplex import NearEndDetector
+
+    detector = NearEndDetector(initial_coupling_db=-15.0)
+    detector._recent_excess.extend([20.0, 22.0])
+    detector.latched = True
+    detector.release()  # learn=True
+    assert detector.coupling_db == -15.0 + NearEndDetector.LEARN_CEILING_ABOVE_INITIAL_DB
+    # Une voix à -36 dB sur une référence à -59 dB (excès +23 dB) franchit toujours la marge, parole après parole.
+    detector.coupling_db = max(detector.coupling_db, detector._released_db)
+    predicted = -59.0 + detector.coupling_db
+    assert -36.0 > predicted + detector.echo_margin_db
 
 
 # -- Preuve locale mesurée pendant la fenêtre (18/09/2026, poste réel) ---------
