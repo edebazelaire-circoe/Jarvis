@@ -54,7 +54,7 @@ def _initial_context(values: Mapping[str, object]) -> str:
     from jarvis.runtime.conversation_context import selected_voice_context
 
     raw = values.get("context")
-    selected = selected_voice_context(raw if isinstance(raw, dict) else {})
+    selected = selected_voice_context(raw if isinstance(raw, dict) else {}, speech_only=bool(values.get("speech_only")))
     return json.dumps(
         [{"role": item.role.value, "text": item.text} for item in selected.messages],
         ensure_ascii=False,

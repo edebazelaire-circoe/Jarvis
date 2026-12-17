@@ -276,7 +276,7 @@ class LiveFrontendSession:
         # Speech qui n'en dirait pas plus (`SpeechScheduler._recap_covered_by_opening`).
         briefing = context.get(CONTEXT_BRIEFING_KEY) if isinstance(context, dict) else None
         session.opening_briefing = briefing if isinstance(briefing, str) and briefing.strip() else None
-        config = VoiceFrontendConfig(mode, initial_context=selected_voice_context(context),
+        config = VoiceFrontendConfig(mode, initial_context=selected_voice_context(context, speech_only=bool(assistant_mode)),
                                      instructions=instructions,
                                      input_format=VoicePcmFormat(24000))
         # S9 (supervision, logging only): what is sent at `session.start`, journaled once by `attach_core`.

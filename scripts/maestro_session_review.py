@@ -84,6 +84,9 @@ UTTERANCE_SENT_WITHIN_S = 8.0
 UTTERANCE_SLOW_MS = 3000
 #: S12: a Speech SPEAK / verbatim publication queued for the voice must be said within this time, else D18.
 SPEAK_SAID_WITHIN_S = 120.0
+#: S16d: a voice turn this short, with no relayed answer after it, is a bare filler (« Je regarde. », « J'y pense. ») (D22).
+BARE_FILLER_MAX_CHARS = 15
+BARE_FILLER_ANSWER_WITHIN_S = 20.0
 #: S13 (the voice never cuts the person): same value as `jarvis.runtime.floor_guard.FLOOR_HOLD_S`. The voice starting to answer this
 #: soon after the person's last transcribed word talks over them (D19). Measured on the 2026-12-17 trace: `quiet_ms` 360-399 on the
 #: `voice_answered` utterances.
@@ -964,6 +967,23 @@ def detect_converse(events: list[dict[str, Any]], utterances: list[dict[str, Any
     found.append(_anomaly("D21", "Reply generated, never heard", "high", d21,
                           "`voice.live.exchange` with model words and `heard: false` (S16: nothing of it was played, so nothing may be reported to Symphonia as said). "
                           "Typical cause: a barge-in latch dropping the reply to the next turn (17/12/2026 10:47-10:54)."))
+    # D22 - bare filler as a whole turn (S16d) ---------------------------------------------------------------------------------------------
+    answers = sorted([_t(e) for e in _kind(events, "voice.speech.started") if str(e["data"].get("work_id") or "").startswith("speech_publication:")]
+                     + [_t(e) for e in _kind(events, "voice.live.exchange") if e["data"].get("kind") == "relayed"])
+    d22: list[dict[str, Any]] = []
+    for e in sorted(_kind(events, "voice.live.exchange"), key=_t):
+        d = e["data"]
+        model = str(d.get("model_text") or "").strip()
+        if d.get("kind") != "reflex" or not model or len(model) > BARE_FILLER_MAX_CHARS or d.get("heard") is False or not str(d.get("user_text") or "").strip():
+            continue
+        moment = _t(e)
+        if any(moment < answer <= moment + timedelta(seconds=BARE_FILLER_ANSWER_WITHIN_S) for answer in answers):
+            continue
+        d22.append(_item(moment, f"the voice answered « {model} » ({len(model)} chars) and nothing relayed followed within {int(BARE_FILLER_ANSWER_WITHIN_S)} s",
+                         user=_cut(d.get("user_text"), 120)))
+    found.append(_anomaly("D22", "Bare filler as a whole turn (« je regarde », « j'y pense » then silence)", "high", d22,
+                          f"`voice.live.exchange` kind `reflex` of <= {BARE_FILLER_MAX_CHARS} chars on a real person turn, with no published Speech answer said and no relayed exchange "
+                          f"within {int(BARE_FILLER_ANSWER_WITHIN_S)} s. Prompt v4.3 forbids it: the voice answers with its context or says plainly what it lacks."))
     # D20 - progress said by the voice (S13: never) --------------------------------------------------------------------------------------
     d20 = [_item(_t(e), f"progress speech said: {e['data'].get('work_id')}") for e in sorted(_kind(events, "voice.speech.started"), key=_t)
            if str(e["data"].get("work_id") or "").startswith("speech_progress:")]

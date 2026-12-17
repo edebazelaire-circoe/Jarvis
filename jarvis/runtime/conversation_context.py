@@ -44,11 +44,19 @@ def _fit_briefing(text: str, limit: int) -> str:
     return f"{opening}\n\n{standing}" if standing else opening
 
 
-def selected_voice_context(context: dict) -> VoiceContext:
+def selected_voice_context(context: dict, *, speech_only: bool = False) -> VoiceContext:
+    """Le contexte remis à GPT-Live au démarrage d'une séance.
+
+    `speech_only` (Maestro, mode assistant, G4 : Speech est la seule source du contexte de la voix) : rien que le briefing de Speech.
+    Pas les derniers tours de la conversation partagée (les échanges des séances d'avant, rejoués à chaque ouverture : la voix
+    « ne peut que me reparler de la même interaction en boucle », 17/12/2026 17:53 ; `initial_context_messages: 2`, 3204 octets, sur
+    la même `conversation_id` d'une séance à l'autre), ni le contexte de travail d'une bascule de pile. Ce qui est clos ou rejeté ne
+    revient pas : Speech le retire de son briefing (`supersedes`, notes `closed:*`)."""
+
     briefing = context.get(CONTEXT_BRIEFING_KEY)
     briefing = _fit_briefing(briefing, MAX_BRIEFING_BYTES) if isinstance(briefing, str) else ""
     task_context = context.get("switch_task_context")
-    task_context = task_context if isinstance(task_context, str) and 0 < len(task_context) <= 4096 else ""
+    task_context = task_context if isinstance(task_context, str) and 0 < len(task_context) <= 4096 and not speech_only else ""
     # Without a briefing the historical budget (8192 characters of turns) is unchanged; with one, the turns share
     # the provider's byte budget with it, so the start payload never grows past what GPT-Live accepts.
     budget = (MAX_INITIAL_CONTEXT_BYTES - len(briefing.encode("utf-8")) - len(task_context.encode("utf-8"))
@@ -58,7 +66,7 @@ def selected_voice_context(context: dict) -> VoiceContext:
         return len(text.encode("utf-8")) if briefing else len(text)
 
     selected, size = [], 0
-    for item in reversed(context.get("recent_turns", [])[-8:]):
+    for item in reversed([] if speech_only else context.get("recent_turns", [])[-8:]):
         if not isinstance(item, dict) or item.get("kind") not in ("user", "assistant"):
             continue
         if item.get("kind") == "assistant" and "voice_ledger" not in context:

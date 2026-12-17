@@ -485,3 +485,18 @@ def test_d21_flags_a_reply_generated_but_never_heard(tmp_path):
     result = converse_result(tmp_path, muted, played, old)
     (item,) = anomaly(result, "D21")["items"]
     assert "never played" in item["text"] and "Oui, je suis là." in item["said"]
+
+
+def test_d22_flags_a_bare_filler_with_no_answer_after_it_and_not_one_that_was_followed(tmp_path):
+    def reflex(at_s, user, model):
+        return ev(at_s, "voice.live.exchange", session_id=SESSION, kind="reflex", close_reason="user_spoke_again", user_text=user, model_text=model,
+                  user_chars=len(user), model_chars=len(model), heard_chars=len(model), heard=True, commentary_appends=0)
+
+    rows = [reflex(50, "Explique-moi d'où ça vient", "J'y pense."),               # filler, nothing follows
+            reflex(100, "Affiche-moi le board", "Je regarde."),                       # filler, but an answer is said 8 s later
+            ev(108, "voice.speech.started", kind="result", work_id="speech_publication:speak:mann_" + "a" * 32, speech_id="s1"),
+            reflex(200, "Dis-moi tout", "Voici ce que je sais : le projet Vatinel est actif, rien n'attend de vous."),  # substantive
+            reflex(300, "", "Maestro ?")]                                                # a fragment without a person turn
+    result = converse_result(tmp_path, *rows)
+    (item,) = anomaly(result, "D22")["items"]
+    assert "J'y pense." in item["text"] and "Explique-moi" in item["user"]
