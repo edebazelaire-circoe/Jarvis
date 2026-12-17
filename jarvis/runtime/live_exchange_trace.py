@@ -52,6 +52,8 @@ class _Exchange:
     last_model_ns: int | None = None
     #: The user's last word before the model first spoke: the reflex latency is measured from there.
     user_before_model_ns: int | None = None
+    #: Characters of the model's words that were actually played (S16).
+    heard_chars: int = 0
 
 
 class LiveExchangeTrace:
@@ -149,6 +151,16 @@ class LiveExchangeTrace:
                 self._delegated_since_end = self._commentary_since_end = self._utterance_since_end = False
         current.last_user_ns = now
 
+    #: Une sortie du modèle de ce nombre de lettres ou moins, coupée par la reprise de parole de la personne, n'est pas un échange.
+    FRAGMENT_LETTERS = 9
+
+    def heard(self, text: str) -> None:
+        """Texte du modèle réellement JOUÉ (S16) : un échange dont le modèle a généré des mots que personne n'a entendus est rapporté."""
+
+        current = self._current
+        if current is not None and text:
+            current.heard_chars += len(text)
+
     def model_delta(self, text: str) -> None:
         if not text:
             return
@@ -240,6 +252,10 @@ class LiveExchangeTrace:
         if current is None or not (current.user or current.model or current.delegations):
             return None
         user, model = " ".join("".join(current.user).split()), " ".join("".join(current.model).split())
+        if (reason == "user_spoke_again" and model and not current.commentary and not current.delegations
+                and current.heard_chars == 0 and sum(char.isalnum() for char in model) <= self.FRAGMENT_LETTERS):
+            model = ""  # un fragment (« Maestro ? ») produit à chaque pause : l'échange reste celui de la personne
+            current.model.clear()
         if current.delegations:
             kind = "delegated"
         elif current.commentary:
@@ -269,6 +285,8 @@ class LiveExchangeTrace:
             "progress_appends": current.progress,
             "user_text": user[:MAX_TRACE_CHARS], "model_text": model[:MAX_TRACE_CHARS],
             "user_chars": len(user), "model_chars": len(model),
+            # S16 : ce que le modèle a généré et ce qui a été joué ; un échange avec des mots et 0 joué = une réponse jamais entendue.
+            "heard_chars": current.heard_chars, "heard": current.heard_chars > 0,
             "response_ms": ms(current.first_model_ns, current.user_before_model_ns),
             "first_audio_ms": ms(current.first_audio_ns, current.user_before_model_ns or current.last_user_ns),
             "duration_ms": ms(end, current.started_ns),
