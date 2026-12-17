@@ -471,26 +471,16 @@ du PA en Duplex, voie spéculative `409`, réponse d'un tour abandonné jamais d
 **Non prouvé ici** : le comportement du vrai GPT-Live 1.1 (taux de délégation, respect de la liste des réflexes,
 paraphrase des commentary, append portant un `delegation_id` sur le vrai fil) — recette Windows (L1), Slice 05.
 
-**Convergence des deux compositions (Slice 05).** `tests/integration/test_maestro_assistant_convergence.py` passe la
-**même** liste de tâches françaises dans Duplex 1.1 et dans `continuous_brain`, contre le même Core en mode assistant
-et le même faux PA : salut, question privée, demande d'action, correction en cours de phrase, silence, panne du PA,
-parole simultanée, voix changée. Côté `continuous_brain`, c'est le vrai `PersistentVoiceRuntime` (pont, ordonnanceur
-de parole) sur un faux fil Realtime. Résultat sur faux (2026-12-09) :
-
-| Tâche | Tours PA Duplex | Tours PA Continu | Ce qui est dit |
-| --- | --- | --- | --- |
-| salut | 0 (réflexe) | 1 | Duplex : la réponse de GPT-Live seul ; Continu : la réponse du PA |
-| question privée, action, correction, voix changée | 1 chacune | 1 chacune | la réponse du PA, une fois ; le PA reçoit la même demande entière dans les deux |
-| silence (délégation sans mots / transcription vide) | 0 | 0 | Duplex : `NOT_HEARD_NOTICE` une fois ; Continu : rien |
-| panne du PA | 1 | 1 | « L'assistant de Symphonia n'a pas pu traiter la demande. », rien d'autre |
-| parole simultanée (« Attends. » pendant la réponse) | 0 | 0 | Duplex : la réponse reste donnée à GPT-Live (le fournisseur gère la coupure) ; Continu : lecture coupée (`response.cancel` + `conversation.item.truncate`), interjection écartée (`short_near_playback`) |
-
-Une seule Maestro Session de bout en bout dans les deux, bascule de voix comprise ; aucune action exécutée, aucune
-confirmation avant le résultat. Voix changée : Duplex fait **une** bascule et rouvre GPT-Live 1.1 avec
-`{"id": "voice_…"}` et la note après les règles ; `continuous_brain` n'en fait aucune. Les champs de timing (`submit_ms`,
-`pa_result_ms`, `first_audio_ms` `ack`/`result`, `response_ms` des réflexes ; côté Continu `voice.latency.
-brain_turn_accepted` et `first_brain_audio`) existent et s'ordonnent ; leurs valeurs viennent d'une horloge de test et
-**ne mesurent aucune performance**. `JARVIS_CONVERGENCE_REPORT=<fichier>` écrit le relevé.
+**Maestro en Duplex : la voix converse seulement (tâche `maestro-fluid-conversation`, Slice 12).** *Remplace tout ce que ce § 5 bis
+dit de la délégation de la voix (l'ancienne « convergence des deux compositions » et son test sont supprimés).* En mode assistant,
+GPT-Live ne déclare plus aucune délégation, ne transmet rien et n'agit jamais ; il converse et dit ce que Speech publie
+(prompt `maestro.live.assistant.v4`). Chaque tour de parole fini de la personne (silence de 1,2 s après le dernier mot, ou voix qui
+se met à répondre, ou fermeture de séance) part tel quel, une fois, à Core (`POST /v1/conversations/<id>/utterances`), qui le garde dans
+une boîte bornée (15 min) et le remet à Symphonia (`POST /api/maestro/sessions/<id>/utterances`, même `utterance_id` rejoué tant
+qu'il n'est pas accusé) : le PA (qui agit dans Symphonia ou ignore) et le Speech Brain (qui nourrit seul la voix) le reçoivent en
+parallèle. Jarvis ne soumet plus de tour `brain-turns` pour la voix et n'envoie plus `user_heard`. Détail, constantes, journal et
+revue de séance : [maestro-supervision.md](maestro-supervision.md) et [maestro-brains.md](maestro-brains.md) § *La voix converse
+seulement (S12)*. Les modes locaux gardent la délégation décrite plus haut.
 
 **Recette fournisseur réel.** `scripts/maestro_duplex_recette.py`, lancé sur le PC Windows (seul poste avec une clé) :
 séance 1.1 et écho du modèle, délégation client répondue en segments `commentary` sur le `delegation_id`, voix

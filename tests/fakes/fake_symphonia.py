@@ -162,6 +162,14 @@ class FakeSymphonia:
         self.brains_payload: dict[str, Any] | None = None
         #: Corps reçus par `POST …/observations` (contrat `maestro-brains.md` § 5.4, Slice 03), dans l'ordre.
         self.observation_batches: list[dict[str, Any]] = []
+        #: Tours de parole reçus par `POST …/utterances` (README maestro-fluid-conversation § « Contrat Tour de parole »,
+        #: Slice 12), un par `utterance_id` (un rejeu ne s'ajoute pas) ; `utterance_posts` compte TOUS les envois.
+        self.utterances: list[dict[str, Any]] = []
+        self.utterance_posts = 0
+        #: Refus forcé sur les N prochains envois d'un tour de parole : (statut, code).
+        self.utterance_refusals: list[tuple[int, str]] = []
+        #: Nombre d'envois dont la réponse est perdue (connexion coupée APRÈS l'enregistrement du tour).
+        self.drop_utterance_responses = 0
         self._runner: web.AppRunner | None = None
 
     # -- cycle de vie ------------------------------------------------------------------------------------
@@ -183,6 +191,7 @@ class FakeSymphonia:
             web.post("/api/assistant/threads/main/stop", self.stop_turn),
             web.get("/api/maestro/brains", self.brains),
             web.post("/api/maestro/sessions/{session_id}/observations", self.observations),
+            web.post("/api/maestro/sessions/{session_id}/utterances", self.utterance),
         ])
         self._runner = web.AppRunner(app, access_log=None, shutdown_timeout=0.5)
         await self._runner.setup()
@@ -344,6 +353,44 @@ class FakeSymphonia:
             return _refusal(400, "voice_observation_session_mismatch", "Une observation nomme une autre session.")
         self.observation_batches.append(body)
         return web.json_response({"ok": True, "accepted": len(items)})
+
+    async def utterance(self, request: web.Request) -> web.Response:
+        refused = self._authenticate(request) or self._protocol(request)
+        if refused is not None:
+            return refused
+        found = self.sessions.get(request.match_info["session_id"])
+        if found is not None and found.state == "closed":
+            return _refusal(409, "maestro_session_closed", "Cette session Maestro est fermée.")
+        session = self._live_session(request.match_info["session_id"])
+        if isinstance(session, web.Response):
+            return session
+        self.utterance_posts += 1
+        if self.utterance_refusals:
+            status, code = self.utterance_refusals.pop(0)
+            return _refusal(status, code, "Refus forcé du tour de parole.")
+        try:
+            body = await request.json()
+        except ValueError:
+            return _refusal(400, "maestro_utterance_invalid", "Corps non JSON.", field="", reason="not_json")
+        # Même contrat que `tests/fixtures/maestro_brains/utterances.json` (codes `maestro_utterance_invalid` / `_too_long`).
+        from jarvis.domain.symphonia_assistant import UtteranceRequest, WireError
+        try:
+            UtteranceRequest.from_payload(body)
+        except WireError as exc:
+            if exc.code == "utterance_too_long":
+                return _refusal(413, "maestro_utterance_too_long", "Tour de parole trop long.", field="text")
+            return _refusal(400, "maestro_utterance_invalid", str(exc), field="utterance")
+        utterance_id = body["utterance_id"]
+        replayed = any(item["utterance_id"] == utterance_id for item in self.utterances)
+        if not replayed:
+            self.utterances.append(body)
+        if self.drop_utterance_responses:
+            self.drop_utterance_responses -= 1
+            request.transport.close()  # type: ignore[union-attr]
+            return web.Response(status=202)
+        return web.json_response({"utterance_id": utterance_id, "replayed": replayed,
+                                  "task": "replayed" if replayed else "started",
+                                  "speech": "grouped" if replayed else "woken"}, status=202)
 
     async def register(self, request: web.Request) -> web.Response:
         refused = self._authenticate(request) or self._protocol(request)

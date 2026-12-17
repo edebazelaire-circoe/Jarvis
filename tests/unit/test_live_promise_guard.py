@@ -156,14 +156,6 @@ def test_plain_words_are_not_promises(text):
     assert not promises_work(text)
 
 
-def test_the_prompt_puts_the_delegation_first_and_forbids_a_promise_without_one():
-    rules = MAESTRO_LIVE_OPERATING_RULES
-    assert MAESTRO_LIVE_PROMPT_ID == "maestro.live.assistant.v3.1"
-    assert "your very first action is the client delegation tool call, BEFORE any spoken word" in rules
-    assert "is NEVER said without a delegation made in the same turn" in rules
-    assert "confirm in ONE short" in rules  # v3.1 : plus de mutisme après la délégation
-
-
 LONG_EXPLANATION = ("Alors voilà, l'activité fait doublon avec l'historique : on garde une seule colonne. "
                     "Et dans les traces je ne vois pas le prix de chaque événement, c'est tout l'intérêt de la feature. ") * 2
 

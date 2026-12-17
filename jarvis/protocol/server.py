@@ -14,7 +14,7 @@ from jarvis.domain.speech_bridge import CONTEXT_BRIEFING_KEY
 from jarvis.domain.scene import SceneActor, SceneCommand
 from jarvis.domain.scene_purge import ScenePurgeCode, ScenePurgeError
 from jarvis.domain.symphonia_assistant import (
-    LOCAL_BRAIN_REFUSED, AssistantConnectionStatus, AssistantMode, AssistantModeConfig,
+    LOCAL_BRAIN_REFUSED, AssistantConnectionStatus, AssistantMode, AssistantModeConfig, UtteranceRequest, WireError,
 )
 from jarvis.domain.conversation_event_ingest import (
     MAX_CONVERSATION_EVENT_BATCH_BODY_BYTES, decode_conversation_event_batch, encode_append_results,
@@ -214,6 +214,7 @@ class LocalProtocolServer:
             web.post("/v1/conversations/{conversation_id}/turns", self.append_turn),
             web.post("/v1/conversations/{conversation_id}/brain-turns", self.submit_brain_turn),
             web.post("/v1/conversations/{conversation_id}/brain-turns/cancel", self.cancel_brain_turn),
+            web.post("/v1/conversations/{conversation_id}/utterances", self.submit_utterance),
             web.get("/v1/conversations/{conversation_id}/speech-context", self.speech_context),
             web.get("/v1/conversations/{conversation_id}/outcomes", self.list_brain_outcomes),
             web.get("/v1/conversations/{conversation_id}/outcomes/{outcome_id}", self.get_brain_outcome),
@@ -427,10 +428,6 @@ class LocalProtocolServer:
         # Briefing permanent de Speech (maestro-brains-v1, Slice 03) : une séance vocale neuve démarre en le sachant.
         briefing = getattr(self.core, "speech_briefing", None)
         text = briefing() if callable(briefing) else None
-        # Réponses directes du PA que la voix n'a pas dites (séance close à la réponse) : redites une fois à l'ouverture.
-        replay = getattr(self.core, "arm_direct_answer_replay", None)
-        if callable(replay):
-            replay()
         if text:
             context = {**context, CONTEXT_BRIEFING_KEY: text}
         return web.json_response(context)
@@ -845,6 +842,35 @@ class LocalProtocolServer:
         payload = {**jsonable(acceptance), **await self.core.brain.speech_context(turn.conversation_id),
                    "source": source.to_payload() if source else None}
         return web.json_response(payload, status=200 if acceptance.duplicate else 202)
+
+    async def submit_utterance(self, request: web.Request) -> web.Response:
+        """Un tour de parole fini de la personne, tel quel, pour Symphonia (maestro-fluid-conversation, Slice 12, G2).
+
+        Corps : `UtteranceRequest` (`utterance_id`, `text`, `started_at`, `ended_at`, `end_reason`). Core ne l'interprète
+        pas : il le met dans la boîte d'envoi du mode assistant (`UtteranceOutbox`, bornée, ordonnée, renvoyée avec le même
+        id tant que Symphonia n'a pas accusé) et répond tout de suite.
+
+        - 202 : mis en file (`status: queued`) ou rejeu reconnu (`status: replayed`) ;
+        - 400 : corps invalide ; 413 : texte au-delà de 32 768 octets ;
+        - 404 `utterances_unavailable` : ce Core n'est pas en mode assistant Symphonia ;
+        - 503 : Core en cours d'arrêt (la voix peut réessayer avec le même id).
+        """
+
+        body = await request.json()
+        try:
+            utterance = UtteranceRequest.from_payload(body)
+        except WireError as exc:
+            status = 413 if exc.code == "utterance_too_long" else 400
+            return web.json_response({"error": {"code": exc.code, "message": str(exc)}}, status=status)
+        submit = getattr(self.core.brain.backend, "submit_utterance", None)
+        if not callable(submit):
+            return web.json_response({"error": {"code": "utterances_unavailable",
+                                                "message": "this Core has no Symphonia assistant"}}, status=404)
+        try:
+            payload = submit(utterance)
+        except RuntimeError as exc:
+            return web.json_response({"error": {"code": "core_stopping", "message": str(exc)}}, status=503)
+        return web.json_response(payload, status=202)
 
     async def _text_turn_guards(self, turn: BrainTurnInput, body: dict) -> tuple[web.Response | None, bool]:
         """Étapes 1 à 3 de `docs/chat.md` › *Core: same `brain-turns` route* pour un tour écrit.

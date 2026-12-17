@@ -201,3 +201,19 @@ def test_a_provider_vad_once_seen_stays_the_authority():
     exchanges.model_audio()
     (row,) = _first_audio_rows(journal)
     assert row["end_source"] == "provider_vad" and 200 <= row["speech_end_to_first_audio_ms"] <= 230
+
+
+def test_a_turn_handed_to_both_brains_is_not_a_missing_response_when_the_voice_stays_quiet():
+    """S12 : la voix ne répond pas à chaque tour (le PA et Speech le font) ; `utterance_sent` suffit à ne pas le tracer comme perdu."""
+    silent, quiet = Journal(), Journal()
+    for journal, sent in ((silent, False), (quiet, True)):
+        exchanges, clock = trace(journal)
+        exchanges.user_delta("Crée un dossier Factures.")
+        exchanges.speech_stopped()
+        if sent:
+            exchanges.utterance_sent()
+        clock[0] += 3_000_000_000  # three silent seconds, then the session closes
+        exchanges.close("session_closed")
+    assert [row for row in silent.rows if row[0] == "voice.live.turn_no_response"], "without the hand-over the same silence is a lost turn"
+    assert not [row for row in quiet.rows if row[0] == "voice.live.turn_no_response"]
+

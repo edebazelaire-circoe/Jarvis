@@ -29,7 +29,7 @@ from jarvis.domain.maestro_brains import SpeechAnnouncement
 from jarvis.domain.speech_bridge import (
     BRAIN_CONTEXT_REQUESTED, CONTEXT_BRIEFING_KEY, LIVE_SPEAK_FRAME, LIVE_VERBATIM_FRAME, NOTICE_CHANNEL_KEY,
     NOTICE_CHANNEL_QUIET, QUIET_HEADER, STANDING_HEADER, Delivery, PublicationInbox, live_commentary,
-    parse_publication_work_id, publication_work_id, quiet_context_texts,
+    is_progress_work_id, parse_publication_work_id, progress_slot, publication_work_id, quiet_context_texts,
 )
 from jarvis.domain.v2 import ProtocolEnvelope, SpeechKind, SpeechRequest
 from jarvis.domain.voice_events import VoiceGenerationStatus, VoicePlaybackStatus
@@ -355,6 +355,24 @@ def test_what_voice_heard_goes_back_when_the_utterance_is_closed() -> None:
     assert [item.text for item in feed.take_batch()] == ["Et demain"]
 
 
+def test_what_voice_heard_no_longer_goes_back_once_symphonia_records_the_utterances_but_what_it_said_still_does() -> None:
+    """S12 : une voix qui envoie les tours de parole (`POST …/utterances`) ne dit plus ce qu'elle a entendu ; ce qu'elle a dit part toujours."""
+
+    sent_utterances = [False]
+    spoken: list[str] = []
+    feed = SpeechObservationFeed(session_id=lambda: MAESTRO, enabled=lambda: True, candidate_of=lambda aid: None,
+                                 on_confirmed_spoken=spoken.append, user_heard=lambda: not sent_utterances[0],
+                                 clock=lambda: datetime(2026, 12, 9, 9, 0, tzinfo=timezone.utc))
+    first = VoiceUserRecord(VoiceCorrelation(SESSION, turn_id="turn-1"), "tr-1", 1, "Bonjour Maestro.", True, UserCommitSource.PROVIDER)
+    feed.observe("conv", _snapshot(users=(first,)))
+    assert [item.kind for item in feed.take_batch()] == ["user_heard"]
+    sent_utterances[0] = True
+    second = VoiceUserRecord(VoiceCorrelation(SESSION, turn_id="turn-2"), "tr-2", 1, "Crée un dossier.", True, UserCommitSource.PROVIDER)
+    said = _speech("s-said", confirmed="Très bien, c'est noté.")
+    feed.observe("conv", _snapshot(users=(first, second), speeches=(said,)))
+    assert [(item.kind, item.text) for item in feed.take_batch()] == [("voice_output", "Très bien, c'est noté.")]
+
+
 def test_nothing_leaves_while_speech_is_not_bound_and_batches_hold_32_at_most() -> None:
     feed, _ = _feed(enabled=False)
     many = [_speech(f"s-{index}", confirmed=f"Phrase {index}.") for index in range(40)]
@@ -394,7 +412,7 @@ def _brains_with_speech_bound() -> dict:
     return payload
 
 
-async def test_the_long_poll_feeds_quiet_context_at_once_and_speech_after_the_turn(symphonia, tmp_path):
+async def test_the_long_poll_feeds_quiet_context_and_speech_at_once_even_during_a_pa_turn(symphonia, tmp_path):
     symphonia.default_script = TurnScript(delay_s=0.6)
     backend, journal = backend_for(symphonia, tmp_path)
     try:
@@ -405,11 +423,11 @@ async def test_the_long_poll_feeds_quiet_context_at_once_and_speech_after_the_tu
                                                          expires_in=600)))
         symphonia.queue_publication(**_split(wire("cand-ctx", "silent_context", ("Rendez-vous à 14 h 30.",))))
         quiet = await asyncio.wait_for(backend.next_notices(), 5)  # during the turn: the quiet one passes
-        relay = asyncio.ensure_future(backend.next_notices())
-        await until(lambda: journal.of("announcement.held"))
-        assert not relay.done(), "a spoken publication waits for the turn in flight"
+        # S12 (G4) : « la parole sort dès que la voix est libre » -- aucun tour du PA en vol ne la retient plus.
+        spoken = await asyncio.wait_for(backend.next_notices(), 5)
+        assert not turn.done(), "the publication did not wait for the PA turn"
         await asyncio.wait_for(turn, 5)
-        spoken = await asyncio.wait_for(relay, 5)
+        assert not journal.of("announcement.held")
     finally:
         await backend.close()
 
@@ -566,3 +584,95 @@ async def test_continuous_brain_takes_a_briefing_as_context_without_a_response()
 
     assert [event["type"] for event in sent] == ["conversation.item.create"]
     assert sent[0]["item"]["content"][0]["text"].endswith("14 h 30.")
+
+
+# ---------------------------------------------------------------------- points d'étape de Symphonia (S12, Slice 11 Symphonia)
+
+
+def _with_turn(item: dict, turn: str) -> dict:
+    item["publication"]["source_refs"] = [{"kind": "home_turn", "ref": turn}]
+    return item
+
+
+def test_a_progress_candidate_is_said_with_the_progress_frame_and_keeps_its_announcement() -> None:
+    from jarvis.domain.speech_bridge import (
+        LIVE_PROGRESS_FRAME, LIVE_SPEAK_FRAME, is_progress_work_id, live_commentary, parse_progress_candidate,
+        parse_progress_publication_work_id,
+    )
+
+    assert parse_progress_candidate("progress:turn_9a42:3") == ("turn_9a42", 3) and parse_progress_candidate("cand-1") is None
+    inbox = PublicationInbox()
+    item = _with_turn(wire("progress:turn_9a42:3", "speak", ("Je lis votre agenda.",), announcement_id="mann_" + "7" * 32), "turn_9a42")
+    inbox.receive(SpeechAnnouncement.from_payload(item), FIXTURE_NOW)
+    plain = wire("cand-plain", "speak", ("Voici le résultat.",), announcement_id="mann_" + "8" * 32)
+    inbox.receive(SpeechAnnouncement.from_payload(plain), FIXTURE_NOW)
+    progress, result = inbox.take(FIXTURE_NOW, include_spoken=True)[0]
+    assert progress.progress_turn == "turn_9a42" and progress.turn_id == "turn_9a42" and result.progress_turn is None
+    assert is_progress_work_id(progress.work_id) and parse_progress_publication_work_id(progress.work_id) == progress.announcement_id
+    assert parse_publication_work_id(progress.work_id) is None
+    assert live_commentary(progress.work_id, "Je lis votre agenda.") == LIVE_PROGRESS_FRAME + "Je lis votre agenda."
+    assert live_commentary(result.work_id, "Voici.").startswith(LIVE_SPEAK_FRAME)
+
+
+def test_what_voice_said_as_a_published_progress_goes_back_with_its_publication() -> None:
+    from jarvis.domain.speech_bridge import progress_publication_work_id
+
+    spoken: list[str] = []
+    feed = SpeechObservationFeed(session_id=lambda: MAESTRO, enabled=lambda: True,
+                                 candidate_of=lambda aid: "progress:turn_1:2" if aid == AID else None,
+                                 on_confirmed_spoken=spoken.append, clock=lambda: datetime(2026, 12, 9, 9, 0, tzinfo=timezone.utc))
+    feed.observe("conv", _snapshot(speeches=(_speech("s-progress", confirmed="Je lis votre agenda.",
+                                                      work_id=progress_publication_work_id(AID)),)))
+    (item,) = feed.take_batch()
+    assert item.announcement_id == AID and item.candidate_id == "progress:turn_1:2" and spoken == ["progress:turn_1:2"]
+
+
+async def test_a_progress_is_relayed_framed_and_never_after_the_result_of_the_same_turn(symphonia, tmp_path):
+    backend, journal = backend_for(symphonia, tmp_path)
+    try:
+        await connected(backend)
+
+        def publish(cid, turn, text, ann):
+            symphonia.queue_publication(**_split(_with_turn(wire(cid, "speak", (text,), announcement_id=ann), turn)))
+
+        publish("progress:turn_A:1", "turn_A", "Je lis votre agenda.", "mann_" + "1" * 32)
+        first = await asyncio.wait_for(backend.next_notices(), 5)
+        publish("cand-result-A", "turn_A", "Votre rendez-vous est demain.", "mann_" + "2" * 32)
+        second = await asyncio.wait_for(backend.next_notices(), 5)
+        publish("progress:turn_A:2", "turn_A", "Je prépare la réponse.", "mann_" + "3" * 32)
+        publish("progress:turn_B:1", "turn_B", "Je cherche vos notes.", "mann_" + "4" * 32)
+        third = await asyncio.wait_for(backend.next_notices(), 5)
+        # Same batch: a result then a progress of the same turn, whatever the arrival order inside the batch.
+        publish("progress:turn_C:1", "turn_C", "Je regarde.", "mann_" + "5" * 32)
+        publish("cand-result-C", "turn_C", "C'est noté.", "mann_" + "6" * 32)
+        await until(lambda: len(journal.of("speech.received")) == 6)
+        fourth = await asyncio.wait_for(backend.next_notices(), 5)
+    finally:
+        await backend.close()
+
+    (progress,) = first
+    assert progress["kind"] == "progress" and progress["text"] == "Je lis votre agenda."
+    assert is_progress_work_id(progress["work_id"]) and progress["supersedes_key"] == progress_slot("turn_A")
+    (result,) = second
+    assert result["kind"] == "result" and parse_publication_work_id(result["work_id"]) is not None
+    assert [(item["text"], item["kind"]) for item in third] == [("Je cherche vos notes.", "progress")], \
+        "turn A's later progress is dropped, turn B's goes out"
+    assert [row["turn_id"] for row in journal.of("progress.dropped_after_result")][:1] == ["turn_A"]
+    assert [item["text"] for item in fourth] == ["C'est noté."], "a progress of turn C never follows its result"
+    assert {row["turn_id"] for row in journal.of("progress.relayed")} == {"turn_A", "turn_B"}
+    assert [row["turn_id"] for row in journal.of("progress.dropped_after_result")] == ["turn_A", "turn_C"]
+
+
+async def test_live_says_a_published_progress_with_its_frame_in_session_context() -> None:
+    from jarvis.domain.speech_bridge import LIVE_PROGRESS_FRAME, progress_publication_work_id
+    from jarvis.runtime.live_frontend_session import LiveFrontendSession
+
+    frontend = FakeVoiceFrontend()
+    await _ready(frontend)
+    session = LiveFrontendSession(frontend, "live-session", converse_only=True)
+    await session.speak(SpeechRequest(conversation_id="conv", text="Je lis votre agenda.", kind=SpeechKind.PROGRESS,
+                                      correlation_id="speech:progress", work_id=progress_publication_work_id(AID)))
+    assert _appends(frontend) == [(VoiceOperationKind.SPOKEN_RESULT, LIVE_PROGRESS_FRAME + "Je lis votre agenda.")]
+    (call,) = [item for item in frontend.calls if item[0] is VoiceOperationKind.SPOKEN_RESULT]
+    assert call[1].correlation.provider_delegation_id is None
+

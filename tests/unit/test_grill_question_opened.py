@@ -63,7 +63,7 @@ def test_the_symphonia_fixture_reads_as_a_non_interrupting_grill_question():
 # ---------------------------------------------------------------------- Core : après le tour en vol, jamais un tour
 
 
-async def test_a_grill_question_waits_for_the_turn_in_flight_then_becomes_a_question_speech(symphonia, tmp_path):  # noqa: F811
+async def test_a_grill_question_goes_out_at_once_even_during_a_pa_turn_as_a_question_speech(symphonia, tmp_path):  # noqa: F811
     content = load(FIXTURE)["announcements"][0]["content"]
     symphonia.default_script = TurnScript(delay_s=0.6)
     backend, journal = backend_for(symphonia, tmp_path)
@@ -73,11 +73,9 @@ async def test_a_grill_question_waits_for_the_turn_in_flight_then_becomes_a_ques
         await until(lambda: dispatches(symphonia))
         item = symphonia.queue_announcement(content, kind="question_opened",
                                             source={"kind": "question", "id": "qin-7d2b9e4f1a6c"})
-        relay = asyncio.ensure_future(backend.next_notices())
-        await until(lambda: journal.of("announcement.held"))
-        assert not relay.done()  # la question attend la réponse du tour en vol, comme toute parole
+        notices = await asyncio.wait_for(backend.next_notices(), 5)  # S12 : plus rien n'attend un tour du PA en vol
+        assert not turn.done()
         await asyncio.wait_for(turn, 5)
-        notices = await asyncio.wait_for(relay, 5)
     finally:
         await backend.close()
 
@@ -193,22 +191,16 @@ async def test_a_question_settled_in_the_same_poll_is_never_asked(symphonia, tmp
     assert "Question ?" not in repr(journal.rows)  # jamais le texte au journal
 
 
-async def test_a_question_held_by_a_turn_then_settled_by_the_next_poll_is_never_asked(symphonia, tmp_path):  # noqa: F811
-    symphonia.default_script = TurnScript(delay_s=0.8)
+async def test_a_question_settled_in_the_same_poll_as_its_announcement_is_never_asked(symphonia, tmp_path):  # noqa: F811
     backend, journal = backend_for(symphonia, tmp_path)
     try:
         await connected(backend)
-        turn = asyncio.ensure_future(backend.run_turn(a_turn(), STATE, BrainSink()))
-        await until(lambda: dispatches(symphonia))
         question = symphonia.queue_announcement("Question ?", kind="question_opened",
                                                 source={"kind": "question", "id": QID})
-        relay = asyncio.ensure_future(backend.next_notices())
-        await until(lambda: journal.of("announcement.held"))  # poll 1 : la question attend le tour en vol
         settled = symphonia.queue_announcement("Réponse cliquée.", kind="attention_settled", interrupt=True,
                                                source={"kind": "question", "id": QID})
-        notices = await asyncio.wait_for(relay, 5)  # poll 2 : la prise d'acte passe aussitôt
-        await asyncio.wait_for(turn, 5)
-        assert backend.connection.announcements_empty()  # après le tour, rien à poser
+        notices = await asyncio.wait_for(backend.next_notices(), 5)  # la prise d'acte passe, la question est retirée
+        assert backend.connection.announcements_empty()  # rien à poser
     finally:
         await backend.close()
 
