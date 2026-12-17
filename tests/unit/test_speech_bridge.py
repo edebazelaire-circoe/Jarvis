@@ -347,12 +347,12 @@ def test_what_voice_heard_goes_back_when_the_utterance_is_closed() -> None:
     feed, _ = _feed()
     first = VoiceUserRecord(VoiceCorrelation(SESSION, turn_id="turn-1"), "tr-1", 1, "Bonjour Maestro.", True,
                             UserCommitSource.PROVIDER)
-    open_ = VoiceUserRecord(VoiceCorrelation(SESSION), "tr-2", 1, "Et demain", False, None)
+    open_ = VoiceUserRecord(VoiceCorrelation(SESSION), "tr-2", 1, "Et demain matin à neuf heures", False, None)
     feed.observe("conv", _snapshot(users=(first, open_)))
     (heard,) = feed.take_batch()
     assert (heard.kind, heard.text, heard.turn_id) == ("user_heard", "Bonjour Maestro.", "turn-1")
     feed.observe("conv", _snapshot(users=(first, open_), lifecycle=FrontendState.STOPPED))
-    assert [item.text for item in feed.take_batch()] == ["Et demain"]
+    assert [item.text for item in feed.take_batch()] == ["Et demain matin à neuf heures"]
 
 
 def test_what_voice_heard_no_longer_goes_back_once_symphonia_records_the_utterances_but_what_it_said_still_does() -> None:
@@ -375,7 +375,7 @@ def test_what_voice_heard_no_longer_goes_back_once_symphonia_records_the_utteran
 
 def test_nothing_leaves_while_speech_is_not_bound_and_batches_hold_32_at_most() -> None:
     feed, _ = _feed(enabled=False)
-    many = [_speech(f"s-{index}", confirmed=f"Phrase {index}.") for index in range(40)]
+    many = [_speech(f"s-{index}", confirmed=f"Une phrase numéro {index} de la voix.") for index in range(40)]
     assert feed.observe("conv", _snapshot(speeches=many)) == 0 and feed.take_batch() == ()
     assert feed.skipped == 40
     bound, _ = _feed()
@@ -438,7 +438,10 @@ async def test_the_long_poll_feeds_quiet_context_and_speech_at_once_even_during_
     assert notice["text"] == "Le Chief a fini." and notice["kind"] == "result"
     assert notice["work_id"] == publication_work_id(Delivery.SPEAK, speak["announcement_id"])
     assert notice["supersedes_key"] == "speech:cand-report" and 590 < notice["ttl_s"] <= 600
-    assert "Le Chief a fini" not in repr(journal.rows) and "14 h 30" not in repr(journal.rows)
+    # S16d (vue de debug) : le texte relayé à la voix est journalisé, borné (avant : jamais dans le journal).
+    relayed = [row["text"] for row in journal.of("speech.relayed") if "text" in row] + [row["text"] for row in journal.of("speech.received") if "text" in row]
+    assert any("Le Chief a fini" in text for text in relayed) and any("14 h 30" in text for text in relayed)
+    assert all(len(text) <= 400 for text in relayed)
     assert len(dispatches(symphonia)) == 1, "a publication is never a turn"
 
 
@@ -467,14 +470,14 @@ async def test_observations_reach_speech_only_while_it_is_bound(symphonia, tmp_p
         await connected(backend)
         await until(lambda: backend.connection.speech_brain_bound is True)
         session_id = backend.connection.session.session_id
-        backend.connection.observe_voice("conv", _snapshot(speeches=(_speech("s-1", confirmed="Bonjour."),)))
+        backend.connection.observe_voice("conv", _snapshot(speeches=(_speech("s-1", confirmed="Bonjour, comment allez-vous ?"),)))
         await until(lambda: symphonia.observation_batches, timeout=5)
     finally:
         await backend.close()
 
     (body,) = symphonia.observation_batches
     (item,) = body["observations"]
-    assert item["maestro_session_id"] == session_id and item["text"] == "Bonjour." and item["kind"] == "voice_output"
+    assert item["maestro_session_id"] == session_id and item["text"] == "Bonjour, comment allez-vous ?" and item["kind"] == "voice_output"
     assert journal.of("observation.posted")[0]["accepted"] == 1
     assert journal.of("brains.speech_role")[0]["bound"] is True
 
@@ -699,3 +702,14 @@ async def test_the_closing_note_reaches_core_as_quiet_context_with_the_slots_to_
     (note,) = second
     assert note["channel"] == "quiet_context" and note["withdraw_slots"] == ["speech:cand-a"]
     assert "N'en reparlez plus" in note["text"]
+
+
+def test_fragments_are_never_observations_but_a_short_announced_speech_still_is() -> None:
+    """S16d (audit 17/12/2026) : 21 des 40 observations retenues par Speech étaient des fragments de 15 caractères ou moins."""
+    feed, _ = _feed()
+    fragments = [_speech("s-a", confirmed="rapide,"), _speech("s-b", confirmed="relevé")]
+    user = VoiceUserRecord(VoiceCorrelation(SESSION, turn_id="turn-1"), "tr-1", 1, "Et demain", True, UserCommitSource.PROVIDER)
+    assert feed.observe("conv", _snapshot(speeches=tuple(fragments), users=(user,))) == 0
+    assert feed.skipped == 3 and feed.take_batch() == ()
+    full = _speech("s-c", confirmed="Votre rendez-vous de demain est confirmé à neuf heures.")
+    assert feed.observe("conv", _snapshot(speeches=(full,))) == 1

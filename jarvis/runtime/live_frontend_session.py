@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import time
 from collections import OrderedDict, deque
 from dataclasses import replace
@@ -18,6 +19,7 @@ from jarvis.domain.speech_bridge import (
 from jarvis.domain.v2 import PlaybackCursor, ProtocolEnvelope, SpeechRequest
 from jarvis.domain.voice_architecture import DuplexVoiceConfig, VoiceModelRef
 from jarvis.domain.voice_events import (
+    VoicePlaybackStatus as _PlaybackStatus,
     AssistantAudioChunk, AssistantGenerationFinished, AssistantPlaybackEvidence, AssistantTranscriptDelta,
     UserSpeechActivity, UserTranscriptDelta, VoiceDelegationRequested, VoiceSpeechPhase,
     VoiceFrontendFailed, VoicePlaybackStatus, VoiceUsageSource, VoiceUsageUpdated,
@@ -105,6 +107,16 @@ def append_segments(text: str, limit: int = MAX_APPEND_CHUNK_UTF8) -> list[str]:
     return segments
 
 
+INITIAL_CONTEXT_TRACE_CHARS = 4000
+
+
+def initial_context_hash(context) -> str:
+    digest = hashlib.sha256()
+    for message in context.messages:
+        digest.update(message.role.value.encode("utf-8") + b"\0" + message.text.encode("utf-8") + b"\0")
+    return digest.hexdigest()[:16]
+
+
 class LiveFrontendSession:
     """Migration facade for the existing device bridge; canonical Core remains primary."""
 
@@ -151,6 +163,10 @@ class LiveFrontendSession:
         self._words_since_latch = False
         #: Évènements retenus avec leur sortie : observés par Core (« la voix a dit ») seulement quand ils sont JOUÉS.
         self._held_events: dict[str | None, list] = {}
+        #: Paroles de l'ordonnanceur (publications de Speech) en cours : sortie -> corrélation et mots joués depuis leur append. À la fin
+        #: (`note_speech_finished`) le registre de Core reçoit le texte réellement entendu, `confirmed`, avec l'annonce qu'il a dite :
+        #: Speech ne voyait que des queues d'un mot et un lot `estimated` à la fermeture de la séance (17:52:55).
+        self._speech_open: OrderedDict[str, tuple] = OrderedDict()
         self._words_since_cut = True
         self._cut_timer: asyncio.TimerHandle | None = None
         self._pushed_unsaid: str | None = None
@@ -235,6 +251,8 @@ class LiveFrontendSession:
         self.opening_briefing: str | None = None
         #: S9: résumé sans contenu de ce qui part au `session.start` (posé par `connect`), journalisé par `attach_core`.
         self.start_summary: dict[str, object] | None = None
+        #: S16d : le texte (borné) du contexte initial servi, journalisé par `attach_core` (`voice.initial_context.served`).
+        self.initial_context_texts: list[dict[str, str]] | None = None
 
     @classmethod
     async def connect(cls, *, api_key: str, voice: str, context: dict[str, object],
@@ -276,15 +294,21 @@ class LiveFrontendSession:
         # Speech qui n'en dirait pas plus (`SpeechScheduler._recap_covered_by_opening`).
         briefing = context.get(CONTEXT_BRIEFING_KEY) if isinstance(context, dict) else None
         session.opening_briefing = briefing if isinstance(briefing, str) and briefing.strip() else None
-        config = VoiceFrontendConfig(mode, initial_context=selected_voice_context(context),
+        config = VoiceFrontendConfig(mode, initial_context=selected_voice_context(context, speech_only=bool(assistant_mode)),
                                      instructions=instructions,
                                      input_format=VoicePcmFormat(24000))
         # S9 (supervision, logging only): what is sent at `session.start`, journaled once by `attach_core`.
+        session.initial_context_texts = [{"role": m.role.value, "text": m.text[:INITIAL_CONTEXT_TRACE_CHARS]}
+                                         for m in config.initial_context.messages]
         session.start_summary = {
             "model": mode.conversation_model.model_id, "voice": voice,
             "instructions_chars": len(instructions), "instructions_bytes": len(instructions.encode("utf-8")),
             "initial_context_messages": len(config.initial_context.messages),
             "initial_context_bytes": sum(len(m.text.encode("utf-8")) for m in config.initial_context.messages),
+            # S16d (debug) : ce qui est réellement servi, par message ; le texte (borné) est dans `voice.initial_context.served`.
+            "initial_context_hash": initial_context_hash(config.initial_context),
+            "initial_context": [{"role": m.role.value, "chars": len(m.text), "sha": hashlib.sha256(m.text.encode("utf-8")).hexdigest()[:12]}
+                                for m in config.initial_context.messages],
             "input_rate_hz": config.input_format.sample_rate_hz,
             "delegation": "none" if assistant_mode else "client", "store": False,
             # The Live start payload carries no VAD / eagerness / silence setting: turn-taking is the provider's.
@@ -385,6 +409,13 @@ class LiveFrontendSession:
             for item in self.prompt_applications:
                 journal.emit("voice.prompt", "Prompt application recorded", data=dict(item))
             if self.start_summary is not None:
+                try:
+                    if self.initial_context_texts is not None:
+                        journal.emit("voice.initial_context.served", "Initial context served to GPT-Live at session start", data={
+                            "session_id": self.session_id, "conversation_id": conversation_id,
+                            "hash": self.start_summary.get("initial_context_hash"), "messages": self.initial_context_texts})
+                except Exception:  # noqa: BLE001 - argued: evidence only
+                    pass
                 try:
                     journal.emit("voice.live.session_config", "GPT-Live session configuration sent", data={
                         "session_id": self.session_id, "conversation_id": conversation_id, **self.start_summary,
@@ -785,6 +816,10 @@ class LiveFrontendSession:
                        or parse_question_opened_work_id(request.work_id) is not None)
         if parse_publication_work_id(request.work_id) is not None:
             self._announcement_expected_ns.append(self._monotonic_ns())
+        if output_id is not None:
+            self._speech_open[str(output_id)] = [correlation, [], 0.0]
+            while len(self._speech_open) > 8:
+                self._speech_open.popitem(last=False)
         delegation = None if publication else self._delegation_of(request.correlation_id)
         if self._delegations is not None and not publication:
             self._delegations.note_result(request.correlation_id, kind=getattr(request.kind, "value", None),
@@ -1244,8 +1279,25 @@ class LiveFrontendSession:
         if isinstance(event.payload, AssistantTranscriptDelta):
             self.exchanges.heard(event.payload.delta)
             self._recent_heard = (self._recent_heard + event.payload.delta)[-2000:]
+            for entry in self._speech_open.values():
+                entry[1].append(event.payload.delta)
+        elif isinstance(event.payload, AssistantAudioChunk):
+            for entry in self._speech_open.values():
+                entry[2] += len(event.payload.audio.pcm) / 48.0  # ms joués (PCM16 mono 24 kHz)
         if self._dispatcher is not None:
             self._dispatcher.observe(event)
+
+    def note_speech_finished(self, output_id: str, *, completed: bool) -> None:
+        """L'ordonnanceur a conclu cette parole : le registre de Core reçoit tout de suite le texte joué (`confirmed`, `COMPLETE`)."""
+
+        entry = self._speech_open.pop(str(output_id), None)
+        if entry is None or self._dispatcher is None or not completed:
+            return
+        correlation, heard, played_ms = entry
+        text = " ".join("".join(heard).split())
+        if not text or played_ms <= 0:
+            return
+        self._dispatcher.local(AssistantPlaybackEvidence(VoicePlaybackStatus.COMPLETE, played_ms, confirmed_text=text[:4000]), correlation)
 
     def _lift_latch(self, output_id: object) -> bool:
         """Le verrou de lecture ne couvre que la queue de la sortie coupée : la réponse au tour SUIVANT de la personne se joue."""
