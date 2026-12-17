@@ -4069,6 +4069,10 @@ class RealtimeConversationBridge:
         # bouffée ; dangereux quand la capture a bel et bien entendu une voix
         # tenue — un locuteur qui reprend son souffle deviendrait inaudible.
         learn = seen_ms < self.barge_in_min_voiced_ms
+        # S13 : une sortie qui vient de finir ne dit rien de l'écho (la voix a pu être celle de la personne, le 17/12/2026 à
+        # +22 dB de marge) : rien n'est appris.
+        if code == "barge_in_output_finished":
+            learn = False
         self._barge_counters = None
         self._release_near_end(learn=learn)
         self._trace(
