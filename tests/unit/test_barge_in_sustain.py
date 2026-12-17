@@ -233,6 +233,9 @@ class MeasuredAudio(GuardedAudio):
         return {"mic_db": -28.0, "margin_db": self.margin_db, "latched": True, "guard_open": self.gate_open}
 
 
+FRAME_S = 0.01
+
+
 async def _capture(audio: MeasuredAudio, duration_s: float, *, voice_s: float) -> None:
     """Faire tourner la capture `duration_s`, dont `voice_s` de voix réelle.
 
@@ -241,13 +244,20 @@ async def _capture(audio: MeasuredAudio, duration_s: float, *, voice_s: float) -
     ressemblent que pour qui ne compte pas les deux.
     """
 
+    # Les trames suivent l'HORLOGE, pas le nombre de réveils : sous Windows `asyncio.sleep(0.01)` dort ~15,6 ms (et davantage sous
+    # charge), donc compter une trame par réveil donnait ~26 trames de « voix » en 400 ms au lieu de 40 et faisait échouer, une fois
+    # sur deux sous charge, les seuils de 250 ms de voix (`barge_in_local_voice_too_short` au lieu de `..._too_weak`).
     loop = asyncio.get_running_loop()
     start = loop.time()
+    produced = 0
     while (elapsed := loop.time() - start) < duration_s:
         await asyncio.sleep(0.01)
-        audio.processed += 1
-        if elapsed < voice_s:
-            audio.voiced += 1
+        due = int((loop.time() - start) / FRAME_S)
+        for index in range(produced, due):
+            audio.processed += 1
+            if index * FRAME_S < voice_s:
+                audio.voiced += 1
+        produced = max(produced, due)
 
 
 async def _measured_bridge(*, margin_db: float = 18.0, **options):
