@@ -666,3 +666,36 @@ async def test_live_says_a_published_progress_with_its_frame_in_session_context(
     (call,) = [item for item in frontend.calls if item[0] is VoiceOperationKind.SPOKEN_RESULT]
     assert call[1].correlation.provider_delegation_id is None
 
+
+
+def test_a_silent_closing_note_names_the_slots_of_every_candidate_it_supersedes_even_if_already_relayed() -> None:
+    """S16c (Symphonia Slice 18) : « …N'en reparlez plus » : le `closed:<énoncé>` silencieux liste les SPEAK en attente."""
+    inbox = PublicationInbox()
+    for cid in ("cand-a", "cand-b"):
+        inbox.receive(announcement(cid, "speak", ("Un point à dire.",), announcement_id="mann_" + cid.encode().hex().ljust(32, "0")[:32]), FIXTURE_NOW)
+    relayed, _ = inbox.take(FIXTURE_NOW, include_spoken=True)  # déjà remis à Voice : plus dans la boîte
+    assert {item.candidate_id for item in relayed} == {"cand-a", "cand-b"}
+    inbox.receive(announcement("closed:live-1", "silent_context", ("La personne a clos ce sujet. N'en reparlez plus.",),
+                               supersedes=("cand-a", "cand-b")), FIXTURE_NOW)
+    (note,), _ = inbox.take(FIXTURE_NOW, include_spoken=False)
+    assert note.delivery is Delivery.QUIET
+    assert set(note.withdraw_slots) == {"speech:cand-a", "speech:cand-b"}
+
+
+async def test_the_closing_note_reaches_core_as_quiet_context_with_the_slots_to_withdraw(symphonia, tmp_path):
+    backend, journal = backend_for(symphonia, tmp_path)
+    try:
+        await connected(backend)
+        symphonia.queue_publication(**_split(wire("cand-a", "speak", ("Un point à dire.",), announcement_id="mann_" + "a" * 32)))
+        await until(lambda: len(journal.of("speech.received")) == 1)
+        first = await asyncio.wait_for(backend.next_notices(), 5)  # remis à Voice
+        symphonia.queue_publication(**_split(wire("closed:live-1", "silent_context", ("La personne a clos ce sujet. N'en reparlez plus.",),
+                                                  supersedes=("cand-a",), announcement_id="mann_" + "b" * 32)))
+        await until(lambda: len(journal.of("speech.received")) == 2)
+        second = await asyncio.wait_for(backend.next_notices(), 5)
+    finally:
+        await backend.close()
+    assert first and first[0]["supersedes_key"] == "speech:cand-a"
+    (note,) = second
+    assert note["channel"] == "quiet_context" and note["withdraw_slots"] == ["speech:cand-a"]
+    assert "N'en reparlez plus" in note["text"]
