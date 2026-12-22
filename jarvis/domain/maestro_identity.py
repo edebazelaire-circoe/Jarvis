@@ -65,6 +65,13 @@ class MaestroIdentity:
     session_voice: str | None = None
     fallback_voice: str | None = None
     note_added: bool = False
+    #: Les règles et l'ajout SANS note, à envoyer avec `fallback_voice` ; `None` : pas de voix de reprise.
+    fallback_instructions: str | None = field(default=None, repr=False)
+    #: Faux : serveur plus ancien, qui ne sert pas `session.fallback_instructions`.
+    fallback_instructions_served: bool = True
+    #: L'ouverture : le cadre posé devant la première parole sur GPT-Live, et cette parole.
+    opening_frame: str = field(default="", repr=False)
+    opening_text: str = field(default="", repr=False)
 
     @classmethod
     def from_payload(cls, payload: object) -> "MaestroIdentity":
@@ -86,6 +93,7 @@ class MaestroIdentity:
         if not all(isinstance(item, Mapping) for item in voices):
             raise WireError("maestro identity: custom_voices is malformed")
         note = session.get("performance_note")
+        opening = require(identity, "opening", Mapping)
         return cls(
             held=require(identity, "held", bool), revision=require(identity, "revision", int),
             rules_id=require(rules, "id", str), instructions=instructions, addition=require(identity, "addition", str),
@@ -93,14 +101,20 @@ class MaestroIdentity:
             custom_voices=tuple(dict(item) for item in voices),
             session_voice=str(session.get("voice") or "") or None,
             fallback_voice=str(session.get("fallback_voice") or "") or None,
-            note_added=bool(isinstance(note, Mapping) and note.get("added")))
+            note_added=bool(isinstance(note, Mapping) and note.get("added")),
+            fallback_instructions=str(session.get("fallback_instructions") or "") or None,
+            fallback_instructions_served="fallback_instructions" in session,
+            opening_frame=require(opening, "frame", str), opening_text=require(opening, "text", str))
 
     def instructions_for(self, voice: str) -> str:
         """Les instructions de la séance ouverte avec `voice` : la note d'interprétation ne suit que sa propre voix
-        (une voix de reprise reçoit les règles sans la note de la voix refusée)."""
+        (une voix de reprise reçoit `fallback_instructions`, sans la note de la voix refusée). Serveur plus ancien,
+        sans ce champ : la note est coupée à sa tête."""
 
         if not self.note_added or voice == self.session_voice:
             return self.instructions
+        if self.fallback_instructions_served:
+            return self.fallback_instructions or self.instructions
         cut = self.instructions.rfind(PERFORMANCE_NOTE_HEAD)
         return self.instructions if cut < 0 else self.instructions[:cut]
 

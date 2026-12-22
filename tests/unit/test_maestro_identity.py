@@ -207,3 +207,39 @@ async def test_the_brain_window_edits_the_addition_in_symphonia(tmp_path, monkey
     assert result["config"]["fields"]["instructions"]["value"] == "Après."
     path = tmp_path / "control-center-settings.json"
     assert "Après." not in (path.read_text(encoding="utf-8") if path.is_file() else "")
+
+
+def test_the_fallback_voice_gets_the_server_fallback_instructions_and_the_heading_cut_only_without_them():
+    voice = {"id": "voice_abc", "name": "N", "description": "timbre grave"}
+    wire = fake.payload(live_voice="voice_abc", custom_voices=[voice])
+    session = wire["identity"]["session"]
+    session["fallback_instructions"] = "SERVIES POUR LA REPRISE"
+    served = MaestroIdentity.from_payload(wire)
+    assert served.instructions_for("voice_abc") == session["instructions"]
+    assert served.instructions_for("marin") == "SERVIES POUR LA REPRISE"
+    del session["fallback_instructions"]
+    older = MaestroIdentity.from_payload(wire)
+    assert older.fallback_instructions_served is False and older.instructions_for("marin") == fake.RULES
+
+
+async def test_an_older_server_without_fallback_instructions_is_logged():
+    from jarvis.runtime.maestro_identity_client import MaestroIdentityClient
+
+    rows: list[str] = []
+
+    class Journal:
+        def emit(self, kind, _message, *, level="info", data=None):
+            rows.append(kind)
+
+    wire = fake.payload()
+
+    class Core:
+        async def maestro_identity(self):
+            return wire
+
+    client = MaestroIdentityClient.for_core(Core(), journal=Journal())
+    await client.read()
+    assert rows == []
+    del wire["identity"]["session"]["fallback_instructions"]
+    await client.read()
+    assert rows == ["voice.identity.fallback_instructions_absent"]

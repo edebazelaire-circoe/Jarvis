@@ -16,11 +16,12 @@ from types import SimpleNamespace
 import pytest
 
 from tests import support_maestro_identity as fake_identity
+from tests.support_maestro_identity import OPENING_FRAME, OPENING_TEXT
 from jarvis.core.assistant_welcome import WELCOME_TURN_TEXT, AssistantWelcome
 from jarvis.domain.maestro_brain_graph import DEGRADED_WORDS
 from jarvis.domain.maestro_brains import DEGRADED_REASONS, READINESS_REASONS
 from jarvis.domain.speech_bridge import (
-    CONTEXT_BRIEFING_KEY, LIVE_OPENING_FRAME, OPENING_BY_VOICE_TURN_TEXT, OPENING_TEXT, STANDING_HEADER,
+    CONTEXT_BRIEFING_KEY, OPENING_BY_VOICE_TURN_TEXT, STANDING_HEADER,
     is_opening_work_id, live_commentary, opening_work_id,
 )
 from jarvis.domain.v2 import BrainRunStatus, BrainEventKind
@@ -91,16 +92,16 @@ def test_the_opening_work_id_names_the_launch_and_the_frame_wraps_it_for_gpt_liv
     assert not is_opening_work_id("speech_opening:") and not is_opening_work_id("speech_reflex:0:abc")
     with pytest.raises(ValueError):
         opening_work_id("")
-    assert live_commentary(work_id, OPENING_TEXT) == LIVE_OPENING_FRAME + OPENING_TEXT
-    assert live_commentary("brain-turn:x", OPENING_TEXT) == OPENING_TEXT  # tout autre travail : inchangé
+    framed = live_commentary(work_id, OPENING_TEXT, opening_frame=OPENING_FRAME)
+    assert framed == OPENING_FRAME + OPENING_TEXT
+    assert live_commentary("brain-turn:x", OPENING_TEXT, opening_frame=OPENING_FRAME) == OPENING_TEXT  # inchangé
 
 
-def test_the_opening_texts_say_vous_never_tu_and_never_name_anyone_else() -> None:
-    for text in (LIVE_OPENING_FRAME, OPENING_TEXT, OPENING_BY_VOICE_TURN_TEXT):
-        assert not TUTOIEMENT.search(text), text
-        assert "assistant" not in text.lower() or text is OPENING_BY_VOICE_TURN_TEXT
-    assert "vouvoyant" in LIVE_OPENING_FRAME and "Contexte d'ouverture" in LIVE_OPENING_FRAME
-    assert OPENING_TEXT.endswith("?") and "vous" in OPENING_TEXT
+def test_the_voice_turn_marker_says_vous_and_jarvis_keeps_no_opening_of_its_own() -> None:
+    from jarvis.domain import speech_bridge
+
+    assert not TUTOIEMENT.search(OPENING_BY_VOICE_TURN_TEXT)
+    assert not hasattr(speech_bridge, "LIVE_OPENING_FRAME") and not hasattr(speech_bridge, "OPENING_TEXT")
 
 
 # ---------------------------------------------------------------------- la garde d'accueil décide une fois
@@ -211,6 +212,22 @@ async def test_the_opening_turn_speaks_once_with_the_opening_work_id_and_sends_n
     assert not [item for item in symphonia.requests if item["method"] == "POST" and item["path"].endswith("/messages")]
     [row] = journal.of("greeting_opened_by_voice")
     assert row["raised_note_ids"] == ["dentiste"] and row["launch_id"] == LAUNCH
+
+
+async def test_without_a_readable_identity_the_voice_opening_says_nothing_of_its_own(symphonia, tmp_path) -> None:
+    symphonia.voice_context = RAISED
+    symphonia.identity_payload = None  # serveur sans la route : aucune ouverture de secours
+    backend, journal = await bound_backend(symphonia, tmp_path)
+    sink = RecordingSink()
+    turn = a_turn(OPENING_BY_VOICE_TURN_TEXT, correlation_id=f"greeting:{LAUNCH}", source=__import__(
+        "jarvis.domain.v2", fromlist=["BrainTurnSource"]).BrainTurnSource.SYSTEM)
+    try:
+        result = await backend.run_turn(turn, STATE, sink)
+    finally:
+        await backend.close()
+    assert result.status is BrainRunStatus.FAILED
+    assert not [event for event in sink.events if event.kind is BrainEventKind.SPEECH]
+    assert len(journal.of("greeting_failed")) == 1
 
 
 # ---------------------------------------------------------------------- raison de disponibilité (Slice 10)
@@ -366,12 +383,6 @@ async def test_a_recap_already_covered_by_the_opening_context_is_still_dropped()
         await scheduler.stop()
     assert queued == [] and session.briefings == []
     assert [row["code"] for row in journal.of("voice.speech.briefing_dropped")] == ["recap_already_in_opening_context"]
-
-
-def test_the_opening_frame_asks_for_the_concrete_items_not_one_vague_sentence() -> None:
-    from jarvis.domain.speech_bridge import LIVE_OPENING_FRAME
-
-    assert "rendez-vous à venir avec leur date" in LIVE_OPENING_FRAME and "en les nommant" in LIVE_OPENING_FRAME
 
 
 async def test_the_session_opening_briefing_counts_as_the_opening_context() -> None:

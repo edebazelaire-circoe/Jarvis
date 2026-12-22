@@ -226,10 +226,11 @@ def test_no_second_path_carries_task_text_to_voice() -> None:
 
     source = (Path(__file__).resolve().parents[2] / "jarvis" / "adapters" / "symphonia_brain.py").read_text("utf-8")
     # Deux règlements de tour (réponse, échec), gardés par `_speech_owns`, et la parole d'ouverture d'un lancement
-    # (`_open_by_voice`, Slice 11) : une phrase fixe de Core, jamais un mot de Task (`OPENING_TEXT`).
+    # (`_open_by_voice`, Slice 11) : une phrase fixe de Core, jamais un mot de Task (le texte
+    # d'ouverture de l'identité détenue par Symphonia).
     assert len(re.findall(r"kind=BrainEventKind\.SPEECH", source)) == 3
     opening = source[source.index("async def _open_by_voice"):source.index("async def _greeting_unsent")]
-    assert "text=OPENING_TEXT" in opening and "answer" not in opening
+    assert "text=opening_text" in opening and "answer" not in opening
     settle_success = source[source.index("async def _settle_success"):source.index("async def _settle_failure")]
     settle_failure = source[source.index("async def _settle_failure"):source.index("    def _emit(self, kind: str, message: str, *, level: str = \"info\", data: dict[str, object] | None = None) -> None:\n        self._diagnostics.emit(JOURNAL_PREFIX", source.index("async def _settle_failure"))]
     assert "_speech_owns(" in settle_success and "_speech_owns(" in settle_failure

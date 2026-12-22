@@ -32,6 +32,7 @@ from typing import Any, Callable
 
 from aiohttp import web
 
+from tests.support_maestro_identity import payload as identity_wire
 from jarvis.domain.symphonia_assistant import (
     PROTOCOL_HEADER,
     UI_CAPABILITIES,
@@ -160,6 +161,8 @@ class FakeSymphonia:
         self.result_refusals: list[tuple[int, str]] = []
         #: Réponse de `GET /api/maestro/brains` (contrat `maestro-brains.md` § 3.1) ; `None` : route absente (404).
         self.brains_payload: dict[str, Any] | None = None
+        #: Réponse de `GET /api/maestro/identity` (contrat `maestro-identity.md`) ; `None` : route absente (404).
+        self.identity_payload: dict[str, Any] | None = identity_wire()
         #: Corps reçus par `POST …/observations` (contrat `maestro-brains.md` § 5.4, Slice 03), dans l'ordre.
         self.observation_batches: list[dict[str, Any]] = []
         #: Tours de parole reçus par `POST …/utterances` (README maestro-fluid-conversation § « Contrat Tour de parole »,
@@ -190,6 +193,7 @@ class FakeSymphonia:
             web.get("/api/assistant/threads/main/messages/{turn_id}", self.turn),
             web.post("/api/assistant/threads/main/stop", self.stop_turn),
             web.get("/api/maestro/brains", self.brains),
+            web.get("/api/maestro/identity", self.identity),
             web.post("/api/maestro/sessions/{session_id}/observations", self.observations),
             web.post("/api/maestro/sessions/{session_id}/utterances", self.utterance),
         ])
@@ -317,6 +321,14 @@ class FakeSymphonia:
         return session
 
     # -- routes --------------------------------------------------------------------------------------------
+
+    async def identity(self, request: web.Request) -> web.Response:
+        refused = self._authenticate(request) or self._protocol(request)
+        if refused is not None:
+            return refused
+        if self.identity_payload is None:
+            return web.Response(status=404)
+        return web.json_response(self.identity_payload)
 
     async def redeem(self, request: web.Request) -> web.Response:
         token = request.query.get("token") or ""

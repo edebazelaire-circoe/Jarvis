@@ -8,6 +8,8 @@ from jarvis.domain.maestro_identity import PERFORMANCE_NOTE_HEAD, MaestroIdentit
 
 RULES_ID = "maestro.live.assistant.v4.4"
 RULES = "RÈGLES DE MAESTRO servies par Symphonia."
+OPENING_FRAME = "CADRE D'OUVERTURE servi par Symphonia : "
+OPENING_TEXT = "Bonjour, ouverture servie par Symphonia ?"
 BUILTIN = ["cedar", "ash", "verse", "ballad", "echo", "sage", "alloy", "marin", "coral", "shimmer"]
 
 
@@ -15,7 +17,7 @@ def payload(*, held: bool = True, revision: int = 3, addition: str = "", live_vo
             previous_voice: str = "", custom_voices: list | None = None, rules: str = RULES) -> dict[str, Any]:
     voices = list(custom_voices or [])
     profile = next((item for item in voices if item["id"] == live_voice), None)
-    instructions = "\n".join([rules, addition] if addition else [rules])
+    plain = instructions = "\n".join([rules, addition] if addition else [rules])
     note = {"added": profile is not None}
     if profile is not None:
         instructions += PERFORMANCE_NOTE_HEAD + "\n" + profile["description"]
@@ -23,10 +25,11 @@ def payload(*, held: bool = True, revision: int = 3, addition: str = "", live_vo
     fallback = next((v for v in (previous_voice, "marin", "cedar") if v in BUILTIN and v != live_voice), None)
     return {"ok": True, "identity": {
         "held": held, "revision": revision if held else 0, "rules": {"id": RULES_ID, "text": rules},
-        "opening": {"frame": "Ouverture : ", "text": "Bonjour"}, "addition": addition, "live_voice": live_voice,
+        "opening": {"frame": OPENING_FRAME, "text": OPENING_TEXT}, "addition": addition, "live_voice": live_voice,
         "previous_voice": previous_voice, "custom_voices": voices, "builtin_voices": BUILTIN,
         "session": {"instructions": instructions, "voice": live_voice if usable else None,
-                    "fallback_voice": fallback, "performance_note": note}}}
+                    "fallback_voice": fallback,
+                    "fallback_instructions": plain if fallback else None, "performance_note": note}}}
 
 
 def identity(**values: Any) -> MaestroIdentity:

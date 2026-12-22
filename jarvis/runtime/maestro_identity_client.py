@@ -40,6 +40,10 @@ class MaestroIdentityClient:
         payload = await self._core(lambda core: core.maestro_identity())
         identity = self._parse(payload)
         self._last = identity
+        if not identity.fallback_instructions_served:
+            self._emit("voice.identity.fallback_instructions_absent",
+                       "Serveur Symphonia plus ancien : la note de jeu sera coupée à sa tête pour la voix de reprise",
+                       level="warning", data={"revision": identity.revision})
         problem = payload.get("migration_error")
         return identity, problem if isinstance(problem, Mapping) else None
 

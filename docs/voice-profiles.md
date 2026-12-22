@@ -81,8 +81,11 @@ Symphonia. Le PC n'en garde aucune copie et le dépôt n'en embarque aucune. Con
   avec le code (`maestro_identity_unreachable`, `…_forbidden`, `…_unsupported` pour un serveur trop ancien…). Sans
   identité, aucune séance vocale ne s'ouvre. Une identité déjà lue sert tant que le processus Voice vit, jamais
   au-delà ; aucun prompt de secours n'est embarqué.
-- **Note d'interprétation** (§ 6) : composée par le serveur dans `session.instructions`. Pour ouvrir avec la voix de
-  reprise, Jarvis retire la note (aucune `fallback_instructions` n'est servie).
+- **Note d'interprétation** (§ 6) : composée par le serveur dans `session.instructions`. La voix de reprise reçoit
+  `session.fallback_instructions` (sans note). Serveur plus ancien, sans ce champ : Jarvis coupe la note à sa tête et
+  journalise `voice.identity.fallback_instructions_absent`.
+- **Ouverture** : texte et cadre viennent de `identity.opening`. Core lit le texte à l'accueil dit par la voix (identité
+  illisible : rien n'est dit, `greeting_failed` au journal) ; Voice pose le cadre sur GPT-Live.
 
 **Reprise des valeurs du PC** (`runtime/maestro_identity_local.py`), à la connexion de Core, avant toute écriture :
 

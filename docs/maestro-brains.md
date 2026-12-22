@@ -131,7 +131,7 @@ miroir validé (fixture `voice_recap.json`, copie à l'octet) ; un contexte hors
 vide, puis les éléments permanents ; `selected_voice_context` le sert en premier dans les 3000 octets du briefing (les tours
 récents gardent le reste du budget de 8192). Speech lié et contexte reçu (`opens_by_voice`) : la garde d'accueil de Core ouvre un
 tour système `OPENING_BY_VOICE_TURN_TEXT` (issue `opened_by_voice`) ; le backend n'envoie RIEN au PA et émet la seule parole
-`speech_opening:<launch_id>` (`OPENING_TEXT`, cadre `LIVE_OPENING_FRAME` sur GPT-Live) : la voix accueille aussitôt, puis évoque le
+`speech_opening:<launch_id>` (texte `identity.opening.text`, cadre `identity.opening.frame` sur GPT-Live, détenus par Symphonia) : la voix accueille aussitôt, puis évoque le
 point « à évoquer » s'il y en a un (règle du prompt `maestro.live.assistant.v2.4`). Journal : `voice.launch_opening.greeted`
 (`bind_to_request_ms` ; le premier son se lit à `voice.latency.output_first_write` du même `work_id`). Speech non lié, séance
 non ouverte ou demande de la page : l'accueil du PA d'aujourd'hui (L7). Raison de disponibilité ajoutée :

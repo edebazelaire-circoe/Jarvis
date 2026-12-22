@@ -253,6 +253,8 @@ class LiveFrontendSession:
         self.start_summary: dict[str, object] | None = None
         #: S16d : le texte (borné) du contexte initial servi, journalisé par `attach_core` (`voice.initial_context.served`).
         self.initial_context_texts: list[dict[str, str]] | None = None
+        #: Cadre de la parole d'ouverture, lu dans l'identité (mode assistant).
+        self.opening_frame = ""
 
     @classmethod
     async def connect(cls, *, api_key: str, voice: str, context: dict[str, object],
@@ -294,6 +296,7 @@ class LiveFrontendSession:
                       lifecycle_owner=owner,
                       prompt_evidence=evidence,
                       brain_orchestration=mode.brain_orchestration, converse_only=bool(assistant_mode))
+        session.opening_frame = identity.opening_frame if assistant_mode else ""
         if owner is not None:
             owner.set_fenced_callback(session._on_fenced)
         # Voix originale (PM-D5) : sa description suit les règles, dans un bloc délimité qui ne règle que le jeu ;
@@ -845,7 +848,8 @@ class LiveFrontendSession:
         # reconnexion partent en contexte de session (`null`), comme avant.
         # Une publication de Speech (Slice 03 maestro-brains-v1) est encadrée : « avec tes mots », ou « mot pour mot »
         # pour le seul verbatim. Toute autre parole part telle quelle.
-        await self._append_chunked("commentary", live_commentary(request.work_id, request.text),
+        await self._append_chunked("commentary", live_commentary(request.work_id, request.text,
+                                                   opening_frame=self.opening_frame),
                                    correlation if delegation is None else
                                    replace(correlation, provider_delegation_id=ProviderDelegationId(delegation)))
         return output_id or str(uuid.uuid4())
