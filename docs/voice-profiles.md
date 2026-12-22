@@ -43,6 +43,8 @@ imitation d'une personne ou d'un personnage identifiable. »
 
 ## 3. Stockage : `control-center-settings.json`
 
+**Mode assistant Symphonia : ces clés ne sont plus sur le PC (§ 3.1). Ce qui suit vaut pour le mode local.**
+
 Fichier JSON des réglages (aucune base SQLite : pas de migration). Trois clés de premier niveau, toutes facultatives
 — un ancien fichier sans elles se lit exactement comme avant :
 
@@ -57,6 +59,43 @@ décrit pas un timbre ; plus pèserait dans la borne de 16 384 octets des instru
 règles de Maestro ; le fournisseur ne documente pas sa propre borne, un refus de sa part reste un 422 nommé) ;
 `script_hint` facultatif, ≤ 2 000 caractères (borne fournisseur), vide = absent. Espaces et retours à la ligne
 ramenés à un espace ; caractères de contrôle refusés.
+
+### 3.1 Mode assistant : l'identité de Maestro est détenue par Symphonia
+
+L'identité (règles, amorce, ajout de la personne, voix choisie, voix de reprise, voix originales) appartient à
+Symphonia. Le PC n'en garde aucune copie et le dépôt n'en embarque aucune. Contrat des routes : dépôt Symphonia,
+`docs/concepts/maestro-identity.md`.
+
+| Qui | Quoi | Code |
+| --- | --- | --- |
+| Core (seul à tenir le cookie) | reprise, `GET`/`PUT /api/maestro/identity`, relais local `GET`/`PUT /v1/maestro/identity` | `adapters/symphonia_identity.py`, `protocol/maestro_identity_routes.py` |
+| Voice | relit l'identité à chaque séance ; instructions, voix et voix de reprise viennent du serveur | `runtime/maestro_identity_client.py`, `runtime/live_frontend_session.py` |
+| Control Center | mêmes contrôles (voix, voix originales, instructions de la voix), lus et écrits dans Symphonia | `runtime/voice_profile_routes.py`, `runtime/brain_config.py` |
+
+- **Nouvelle séance.** Un changement de voix ou d'ajout s'applique à la prochaine séance vocale ; la Voix n'est pas
+  redémarrée pour cela.
+- **Création de voix.** Jarvis appelle toujours OpenAI avec sa clé, puis range le profil dans Symphonia
+  (`PUT custom_voices`). Identité illisible : refus avant tout appel. Écriture refusée après création : 502
+  `voice_profile_not_saved`, l'identifiant `voice_…` est donné.
+- **Symphonia injoignable ou refus.** « L'identité de Maestro dans Symphonia n'est pas disponible pour le moment. … »
+  avec le code (`maestro_identity_unreachable`, `…_forbidden`, `…_unsupported` pour un serveur trop ancien…). Sans
+  identité, aucune séance vocale ne s'ouvre. Une identité déjà lue sert tant que le processus Voice vit, jamais
+  au-delà ; aucun prompt de secours n'est embarqué.
+- **Note d'interprétation** (§ 6) : composée par le serveur dans `session.instructions`. Pour ouvrir avec la voix de
+  reprise, Jarvis retire la note (aucune `fallback_instructions` n'est servie).
+
+**Reprise des valeurs du PC** (`runtime/maestro_identity_local.py`), à la connexion de Core, avant toute écriture :
+
+1. `GET` : si Symphonia ne détient encore rien (`held: false`), `POST …/import` avec `live_voice` (à défaut, la voix
+   partagée réellement utilisée), `live_voice_previous`, `custom_voices` et l'ajout effectif `live.duplex.addition`.
+2. Après un 201, ou si Symphonia détient déjà (`held: true` ou 409 `maestro_identity_already_held`) : les valeurs
+   locales sont copiées dans `maestro-identity-backup-<horodatage>.json` (dossier d'exécution, à côté des réglages),
+   relues, puis retirées des réglages et des surcharges de prompts.
+3. Reprise refusée ou impossible : rien n'est retiré, l'erreur est affichée dans le bloc voix (`migration_error`),
+   aucune écriture ne part, et la reprise est retentée à la lecture suivante.
+
+Le **premier poste connecté** donne son identité ; les postes suivants gardent seulement leur sauvegarde. Revenir en
+mode local : les valeurs reprises sont dans la sauvegarde, pas dans les réglages.
 
 ## 4. Le champ de voix : une sélection Live séparée de la voix partagée
 

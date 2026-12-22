@@ -38,6 +38,14 @@ class LiveVoiceRuntime:
             return self.choice.fallback
         return self.choice.selected
 
+    def refresh(self, choice: LiveVoiceChoice) -> None:
+        """La sélection relue avant une séance (identité Symphonia) ; un refus ne vaut que pour la voix refusée."""
+
+        if self.refused is not None and self.refused["voice"] != choice.selected.voice_id:
+            self.refused = None
+        self.choice = choice
+        self.publish()
+
     def publish(self) -> None:
         """Démarrage du processus : la sélection lue et la voix qui sera ouverte, sans refus."""
 

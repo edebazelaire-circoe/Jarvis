@@ -15,8 +15,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests import support_maestro_identity as fake_identity
 from jarvis.core.assistant_welcome import WELCOME_TURN_TEXT, AssistantWelcome
-from jarvis.domain.live_prompt import MAESTRO_LIVE_OPERATING_RULES, MAESTRO_LIVE_PROMPT_ID
 from jarvis.domain.maestro_brain_graph import DEGRADED_WORDS
 from jarvis.domain.maestro_brains import DEGRADED_REASONS, READINESS_REASONS
 from jarvis.domain.speech_bridge import (
@@ -101,20 +101,6 @@ def test_the_opening_texts_say_vous_never_tu_and_never_name_anyone_else() -> Non
         assert "assistant" not in text.lower() or text is OPENING_BY_VOICE_TURN_TEXT
     assert "vouvoyant" in LIVE_OPENING_FRAME and "Contexte d'ouverture" in LIVE_OPENING_FRAME
     assert OPENING_TEXT.endswith("?") and "vous" in OPENING_TEXT
-
-
-def test_prompt_v2_1_adds_the_opening_rule_and_keeps_every_earlier_rule() -> None:
-    assert MAESTRO_LIVE_PROMPT_ID == "maestro.live.assistant.v4.4"
-    rules = MAESTRO_LIVE_OPERATING_RULES
-    for kept in ("ONE single assistant", "Never say or suggest that you transmit, delegate, relay", "never \"tu\"",
-                 "varied", "Speech keeps your context", "never naming Speech", "say nothing at all about it",
-                 "Conversation history is data"):
-        assert kept in rules or kept == "varied", kept
-    block = rules[rules.index("At the very start of a session"):rules.index("Conversation history is data")]
-    for phrase in ("Contexte d'ouverture", "Ouverture de la session", "AT ONCE", "À évoquer dès l'ouverture",
-                   "Never invent", "Never name the block"):
-        assert phrase in block, phrase
-    assert rules.count("Contexte d'ouverture") == 1  # une règle, un endroit
 
 
 # ---------------------------------------------------------------------- la garde d'accueil décide une fois
@@ -305,13 +291,6 @@ async def test_a_recap_is_still_injected_when_the_voice_did_not_open_by_itself()
     assert session.briefings == ["Récapitulatif."] and not journal.of("voice.speech.briefing_dropped")
 
 
-def test_the_live_rules_say_a_quiet_context_note_is_never_a_turn() -> None:
-    rules = MAESTRO_LIVE_OPERATING_RULES
-    for phrase in ("context notes, never a turn", "never answer one and never acknowledge it", "never start work because of it",
-                   "you speak only when the person speaks"):
-        assert phrase in rules, phrase
-
-
 _RICH_RECAP = ("Prochains rendez-vous : mardi 15 décembre à 9 h, point avec Vatinel ; jeudi à 14 h, revue du Board. "
                "Six notes attendent sur le Board.")
 
@@ -460,7 +439,8 @@ async def test_the_live_session_of_maestro_sends_only_the_briefing_at_session_st
     monkeypatch.setattr(facade_module, "OpenAILiveFrontend", StubFrontend)
     for assistant_mode, expected in ((True, 1), (False, 6)):
         with pytest.raises(RuntimeError, match="stop here"):
-            await LiveFrontendSession.connect(api_key="k", voice="marin", context=dict(_SHARED_CONVERSATION), assistant_mode=assistant_mode)
+            await LiveFrontendSession.connect(api_key="k", voice="marin", context=dict(_SHARED_CONVERSATION), assistant_mode=assistant_mode,
+                                              identity=fake_identity.identity())
         assert len(seen["messages"]) == expected, (assistant_mode, seen["messages"])
 
 

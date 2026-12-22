@@ -56,6 +56,7 @@ from jarvis.domain.maestro_brain_graph import (
     settings_inputs,
 )
 from jarvis.domain.maestro_brains import FALLBACKS, BrainsSnapshot
+from jarvis.domain.maestro_identity import MAX_ADDITION_UTF8, MaestroIdentityUnavailable
 from jarvis.domain.symphonia_assistant import WireError
 from jarvis.domain.prompt_registry import PromptError
 from jarvis.domain.voice_architecture import (
@@ -92,6 +93,7 @@ OUT_OF_SCOPE = {
     "subagent_models": "Le modèle de chaque rôle de sous-agent se règle dans l'onglet Sous-agents.",
     "cli_technical": "Commande, chemin et autorisations du CLI : Avancé › CLI.",
 }
+_IDENTITY_OWNER = "symphonia.maestro_identity.addition"
 _PROMPT_APPLIES = {"core": Applies.CORE_RESTART, "voice": Applies.VOICE_RESTART, "luna": Applies.VOICE_RESTART}
 #: Ce que chaque cerveau accepte dans un PATCH ; `provider` et `model` de Core peuvent aller ensemble (même fichier,
 #: une seule écriture atomique), tout autre couple est refusé : deux propriétaires différents ne s'écrivent pas
@@ -124,10 +126,12 @@ class BrainConfigService:
                  prompts: PromptOverrideStore | None = None, catalog: CatalogProvider | None = None,
                  environ: Mapping[str, str] | None = None, journal: Any = None,
                  after_settings_write: Callable[[dict[str, Any]], None] | None = None,
-                 main_brain_lock: str | None = None, brains: Any = None) -> None:
+                 main_brain_lock: str | None = None, brains: Any = None, identity: Any = None) -> None:
         self.graph = graph
         #: `MaestroBrainsClient` (mode assistant, Slice 06) : les rôles de Symphonia, lus et écrits par Core.
         self.brains = brains
+        #: `MaestroIdentityClient` (mode assistant) : les consignes ajoutées à la voix sont détenues par Symphonia.
+        self.identity = identity
         #: Mode assistant Symphonia (`docs/symphonia-assistant-mode.md` § 3) : la raison dite à la personne quand le
         #: choix du cerveau principal (`provider`, `model` de Core) est verrouillé ; `None` en mode local.
         self.main_brain_lock = main_brain_lock
@@ -399,6 +403,16 @@ class BrainConfigService:
                       effective_revision=layer["effective_revision"], default_revision=layer["default_revision"],
                       max_length=_max_override())
 
+    async def _identity_instructions(self, prompt_id: str) -> dict:
+        try:
+            identity, problem = await self.identity.read()
+        except MaestroIdentityUnavailable as exc:
+            return _field(None, editable=False, owner=_IDENTITY_OWNER, reason=exc.message)
+        return _field(identity.addition, editable=problem is None, applies=_PROMPT_APPLIES["voice"],
+                      owner=_IDENTITY_OWNER, prompt_id=prompt_id,
+                      reason="" if problem is None else str(problem["message"]),
+                      effective_revision=str(identity.revision), default_revision="", max_length=MAX_ADDITION_UTF8)
+
     async def _core_fields(self, fields: dict, settings: Mapping[str, Any], loaded: LoadedBrainConfig,
                            catalog: "_CatalogReader", snapshot: ArchitectureSnapshot) -> None:
         agent_cli = effective_agent_cli(settings.get("agent_cli"), environ=self.environ)
@@ -462,7 +476,10 @@ class BrainConfigService:
                 reason="Le fournisseur suit l'architecture vocale ; changer de modèle relance la voix.",
                 choices=_model_choices(items, ref.model_id, catalog, provider_id=ref.provider_id))
         prompt_id = "live.duplex.addition" if arch == "duplex" else "voice.conversation.addition"
-        fields["instructions"] = self._instructions(prompt_id, _PROMPT_APPLIES["voice"])
+        if arch == "duplex" and self.identity is not None:
+            fields["instructions"] = await self._identity_instructions(prompt_id)
+        else:
+            fields["instructions"] = self._instructions(prompt_id, _PROMPT_APPLIES["voice"])
 
     async def _luna_fields(self, fields: dict, settings: Mapping[str, Any], loaded: LoadedBrainConfig,
                            catalog: "_CatalogReader", snapshot: ArchitectureSnapshot) -> None:
@@ -575,6 +592,16 @@ class BrainConfigService:
             # `effective_revision` est obligatoire : sans elle, une modification faite ailleurs serait écrasée.
             raise BrainConfigError(REQUEST_INVALID, "« instructions » attend {text, effective_revision} (la révision "
                                    "lue dans le descripteur).", field="instructions")
+        if field.get("owner") == _IDENTITY_OWNER:
+            if raw["effective_revision"] != field["effective_revision"]:
+                raise BrainConfigError(REVISION_STALE, "Ces consignes ont changé dans Symphonia depuis votre lecture ; "
+                                       "relisez-les.", field="instructions")
+            try:
+                await self.identity.update({"addition": raw["text"],
+                                            "expected_revision": int(raw["effective_revision"])})
+            except MaestroIdentityUnavailable as exc:
+                raise BrainConfigError(exc.code, exc.message, field="instructions") from exc
+            return raw["text"] != field["value"], field["applies"]
         descriptor = self.prompts.registry.require(field["prompt_id"])
         with self.graph.write_lock:
             try:

@@ -3,7 +3,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from jarvis.domain.live_prompt import MAESTRO_LIVE_OPERATING_RULES, MAESTRO_LIVE_PROMPT_ID
 from jarvis.domain.voice_events import (
     AssistantGenerationFinished, AssistantTranscriptDelta, UserTranscriptDelta, VoiceDelegationRequested,
     VoiceGenerationStatus,

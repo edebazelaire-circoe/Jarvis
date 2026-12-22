@@ -177,7 +177,7 @@ backend (`next_notices`, rendues aussitôt, même pendant le tour) :
    (`fallback: speech_deadline`) est faite par l'hôte Symphonia (Q4 = C), arrive comme n'importe quelle publication :
    Jarvis n'invente jamais un contenu.
 
-**Règles de Live** (`live_prompt.py`, `maestro.live.assistant.v3`, un seul endroit) : voir § *Voix conversationnelle (S4)*
+**Règles de Live** (détenues par Symphonia, voir [voice-profiles.md](voice-profiles.md) § 3.1) : voir § *Voix conversationnelle (S4)*
 ci-dessous ; la règle « le contenu d'une réponse n'arrive que par un briefing de Speech » (v2) est remplacée par F2/F3
 (task `maestro-fluid-conversation`). Un commentary « Point d'étape » = UNE phrase très courte, celle de Symphonia, sans rien ajouter.
 

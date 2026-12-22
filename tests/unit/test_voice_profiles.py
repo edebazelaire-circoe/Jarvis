@@ -14,6 +14,7 @@ import time
 import httpx
 import pytest
 
+from tests import support_maestro_identity as fake_identity
 from jarvis.adapters.openai_live_frontend import OpenAILiveFrontend, wire_voice
 from jarvis.adapters.openai_voices import OpenAIVoiceCreator, VoiceCreationError
 from jarvis.domain.conversation_prompt import CONVERSATION_PROMPT_ID
@@ -231,13 +232,15 @@ async def test_connect_sends_the_custom_voice_object_and_the_note_after_the_rule
     wire = LiveWire()
     session = await LiveFrontendSession.connect(
         api_key="unused", voice=CUSTOM, context={}, connector=lambda: asyncio.sleep(0, result=wire),
-        voice_description=vp.DEMO_VOICE_DESCRIPTION, assistant_mode=True)
+        assistant_mode=True,
+        identity=fake_identity.identity(live_voice=CUSTOM, previous_voice="cedar", custom_voices=[
+            vp.VoiceProfile(CUSTOM, "Comédie", vp.DEMO_VOICE_DESCRIPTION, 0).to_payload()]))
     try:
         start = wire.sent[0]["session"]
         assert start["audio"]["output"]["voice"] == {"id": CUSTOM}
         instructions = start["instructions"]
         note_at = instructions.index("--- Interprétation vocale")
-        assert note_at > 0 and vp.DEMO_VOICE_DESCRIPTION in instructions[note_at:]
+        assert instructions.startswith(fake_identity.RULES) and note_at > 0 and vp.DEMO_VOICE_DESCRIPTION in instructions[note_at:]
         assert session.performance_note["added"] is True
     finally:
         await session.close()
