@@ -243,3 +243,14 @@ async def test_an_older_server_without_fallback_instructions_is_logged():
     del wire["identity"]["session"]["fallback_instructions"]
     await client.read()
     assert rows == ["voice.identity.fallback_instructions_absent"]
+
+
+def test_the_recap_frame_is_read_from_the_identity_and_empty_from_an_older_server():
+    from jarvis.domain import speech_bridge
+    from jarvis.domain.maestro_identity import MaestroIdentity
+
+    wire = fake.payload()
+    assert MaestroIdentity.from_payload(wire).opening_recap_frame == fake.RECAP_FRAME
+    del wire["identity"]["opening"]["recap_frame"]
+    assert MaestroIdentity.from_payload(wire).opening_recap_frame == ""
+    assert not hasattr(speech_bridge, "LIVE_OPENING_RECAP_FRAME")

@@ -85,7 +85,9 @@ Symphonia. Le PC n'en garde aucune copie et le dépôt n'en embarque aucune. Con
   `session.fallback_instructions` (sans note). Serveur plus ancien, sans ce champ : Jarvis coupe la note à sa tête et
   journalise `voice.identity.fallback_instructions_absent`.
 - **Ouverture** : texte et cadre viennent de `identity.opening`. Core lit le texte à l'accueil dit par la voix (identité
-  illisible : rien n'est dit, `greeting_failed` au journal) ; Voice pose le cadre sur GPT-Live.
+  illisible : rien n'est dit, `greeting_failed` au journal) ; Voice pose le cadre sur GPT-Live. Le complément
+  d'accueil est cadré par `identity.opening.recap_frame` ; absent (serveur plus ancien), rien n'est dit après
+  l'accueil (`recap_frame_absent_from_identity`).
 
 **Reprise des valeurs du PC** (`runtime/maestro_identity_local.py`), à la connexion de Core, avant toute écriture :
 

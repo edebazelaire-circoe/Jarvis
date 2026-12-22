@@ -72,6 +72,8 @@ class MaestroIdentity:
     #: L'ouverture : le cadre posé devant la première parole sur GPT-Live, et cette parole.
     opening_frame: str = field(default="", repr=False)
     opening_text: str = field(default="", repr=False)
+    #: Cadre du complément d'accueil ; `""` : serveur plus ancien, rien n'est dit après l'accueil.
+    opening_recap_frame: str = field(default="", repr=False)
 
     @classmethod
     def from_payload(cls, payload: object) -> "MaestroIdentity":
@@ -104,7 +106,8 @@ class MaestroIdentity:
             note_added=bool(isinstance(note, Mapping) and note.get("added")),
             fallback_instructions=str(session.get("fallback_instructions") or "") or None,
             fallback_instructions_served="fallback_instructions" in session,
-            opening_frame=require(opening, "frame", str), opening_text=require(opening, "text", str))
+            opening_frame=require(opening, "frame", str), opening_text=require(opening, "text", str),
+            opening_recap_frame=str(opening.get("recap_frame") or ""))
 
     def instructions_for(self, voice: str) -> str:
         """Les instructions de la séance ouverte avec `voice` : la note d'interprétation ne suit que sa propre voix

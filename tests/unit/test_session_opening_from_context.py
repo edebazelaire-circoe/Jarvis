@@ -16,7 +16,7 @@ from types import SimpleNamespace
 import pytest
 
 from tests import support_maestro_identity as fake_identity
-from tests.support_maestro_identity import OPENING_FRAME, OPENING_TEXT
+from tests.support_maestro_identity import OPENING_FRAME, OPENING_TEXT, RECAP_FRAME
 from jarvis.core.assistant_welcome import WELCOME_TURN_TEXT, AssistantWelcome
 from jarvis.domain.maestro_brain_graph import DEGRADED_WORDS
 from jarvis.domain.maestro_brains import DEGRADED_REASONS, READINESS_REASONS
@@ -352,10 +352,20 @@ async def test_a_richer_recap_is_spoken_as_a_framed_follow_up_when_the_person_ha
         await scheduler.stop()
     assert len(queued) == 1 and is_opening_recap_work_id(queued[0].work_id)
     assert queued[0].text == _RICH_RECAP and queued[0].expires_at is not None
-    framed = live_commentary(queued[0].work_id, queued[0].text)
-    assert "sans rien omettre d'important" in framed and "sans « je prends note »" in framed and _RICH_RECAP in framed
+    assert live_commentary(queued[0].work_id, queued[0].text, recap_frame=RECAP_FRAME) == RECAP_FRAME + _RICH_RECAP
     assert [row["code"] for row in journal.of("voice.speech.briefing_appended")] == ["recap_spoken_after_opening"]
     assert session.briefings == [] and journal.of("voice.speech.briefing_dropped") == []
+
+
+async def test_without_a_recap_frame_in_the_identity_nothing_is_said_after_the_greeting() -> None:
+    scheduler, session, journal, queued = await _opened_scheduler(opening_context="Six notes attendent sur le Board.")
+    session.opening_recap_missing = True  # serveur sans `identity.opening.recap_frame`
+    try:
+        await _publish_recap(scheduler, _RICH_RECAP)
+    finally:
+        await scheduler.stop()
+    assert queued == [] and session.briefings == []
+    assert [row["code"] for row in journal.of("voice.speech.briefing_dropped")] == ["recap_frame_absent_from_identity"]
 
 
 async def test_a_richer_recap_after_the_person_spoke_is_quiet_context_never_said() -> None:
