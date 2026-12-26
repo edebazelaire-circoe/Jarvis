@@ -257,24 +257,11 @@ def is_progress_work_id(work_id: object) -> bool:
 #: (la décision est prise une fois, par la garde d'accueil de Core). Jamais montré au Chat ni transmis.
 OPENING_BY_VOICE_TURN_TEXT = "[Maestro ouvert : accueil de lancement dit par la voix, à partir du contexte d'ouverture]"
 OPENING_WORK_PREFIX = "speech_opening:"
-#: Le texte de la parole d'ouverture : sur GPT-Live il est l'idée de départ (cadre ci-dessous), sur Realtime il est dit tel
-#: quel : une phrase d'accueil complète, à la première personne, en vouvoyant.
-OPENING_TEXT = "Bonjour, comment allez-vous ?"
-#: Cadre d'une parole d'ouverture sur GPT-Live : accueillir tout de suite, court, depuis le « Contexte d'ouverture » reçu
-#: au début de la séance ; rien d'inventé. Consigne à l'infinitif : elle ne s'adresse à personne en « tu ».
-LIVE_OPENING_FRAME = ("Ouverture de la session : accueillir la personne MAINTENANT, à la première personne et en la "
-                      "vouvoyant : une salutation, puis, parlé et bref mais complet, les éléments concrets du « Contexte "
-                      "d'ouverture » reçu au début de la séance qui comptent (rendez-vous à venir avec leur date, décisions "
-                      "ou notes qui attendent, projet à créer) en les nommant au lieu de les résumer d'un mot vague. Si "
-                      "le contexte contient un point « à évoquer », le dire. N'inventer aucun fait ni aucun résultat, ne "
-                      "nommer personne d'autre. Idée de départ : ")
+#: La parole d'ouverture et son cadre GPT-Live font partie de l'identité de Maestro, détenue par Symphonia
+#: (`identity.opening`) : Jarvis n'en a aucune copie.
 #: Le récapitulatif de la séance de Speech, arrivé APRÈS l'accueil dit par la voix et plus riche que le contexte d'ouverture :
 #: dit en complément, une fois, tant que la personne n'a pas pris la parole.
 OPENING_RECAP_WORK_PREFIX = "speech_opening_recap:"
-LIVE_OPENING_RECAP_FRAME = ("Compléter l'accueil : dire maintenant, brièvement mais sans rien omettre d'important, ce qui "
-                            "suit (rendez-vous à venir avec leur date, ce qui attend la personne, notes), à la première "
-                            "personne et en la vouvoyant, comme la suite naturelle de ton accueil, sans redire la salutation, "
-                            "sans « je prends note » ni « je regarde ». N'inventer aucun fait. Contenu : ")
 
 
 def opening_recap_work_id(candidate_id: str) -> str:
@@ -368,16 +355,16 @@ def spoken_text(publication: SpeechPublication, content: str) -> str:
     return " ".join(_sentence(fact) for fact in publication.facts)
 
 
-def live_commentary(work_id: object, text: str) -> str:
+def live_commentary(work_id: object, text: str, *, opening_frame: str = "", recap_frame: str = "") -> str:
     """Le commentary GPT-Live d'une parole : encadré si c'est une publication de Speech, la prise d'acte d'un
     évènement de l'écran ou une question du grill à poser, inchangé sinon."""
 
     if is_progress_work_id(work_id):
         return LIVE_PROGRESS_FRAME + text
     if is_opening_work_id(work_id):
-        return LIVE_OPENING_FRAME + text
+        return opening_frame + text
     if is_opening_recap_work_id(work_id):
-        return LIVE_OPENING_RECAP_FRAME + text
+        return recap_frame + text
     if parse_event_interrupt_work_id(work_id) is not None:
         return LIVE_EVENT_FRAME + text
     if parse_question_opened_work_id(work_id) is not None:
@@ -602,10 +589,10 @@ class PublicationInbox:
 
 __all__ = [
     "BRAIN_CONTEXT_REQUESTED", "BridgeItem", "CONTEXT_BRIEFING_KEY", "Delivery", "EVENT_INTERRUPT_REASON",
-    "EVENT_INTERRUPT_WORK_PREFIX", "LIVE_EVENT_FRAME", "LIVE_OPENING_FRAME", "LIVE_OPENING_RECAP_FRAME", "OPENING_RECAP_WORK_PREFIX", "is_opening_recap_work_id", "opening_recap_work_id", "LIVE_QUESTION_FRAME",
+    "EVENT_INTERRUPT_WORK_PREFIX", "LIVE_EVENT_FRAME", "OPENING_RECAP_WORK_PREFIX", "is_opening_recap_work_id", "opening_recap_work_id", "LIVE_QUESTION_FRAME",
     "LIVE_PROGRESS_FRAME", "PROGRESS_CANDIDATE_PREFIX", "PROGRESS_PUBLICATION_WORK_PREFIX", "parse_progress_candidate",
     "parse_progress_publication_work_id", "progress_publication_work_id", "LIVE_SPEAK_FRAME", "LIVE_VERBATIM_FRAME", "MAX_BRIEFING_CHARS",
-    "NOTICE_CHANNEL_KEY", "NOTICE_CHANNEL_QUIET", "OPENING_BY_VOICE_TURN_TEXT", "OPENING_TEXT", "OPENING_WORK_PREFIX",
+    "NOTICE_CHANNEL_KEY", "NOTICE_CHANNEL_QUIET", "OPENING_BY_VOICE_TURN_TEXT", "OPENING_WORK_PREFIX",
     "PublicationInbox", "QUESTION_OPENED_WORK_PREFIX", "QUESTION_SLOT_PREFIX", "QUIET_HEADER", "PROGRESS_WORK_PREFIX",
     "Receipt", "STANDING_HEADER", "briefing_line", "event_interrupt_work_id",
     "is_opening_work_id", "is_progress_work_id", "live_commentary", "opening_work_id", "parse_event_interrupt_work_id",

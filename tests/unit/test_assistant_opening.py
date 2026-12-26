@@ -194,7 +194,7 @@ async def test_speech_bound_with_a_recap_the_voice_greets_by_itself_and_no_greet
     lié : la séance reçoit le contexte d'ouverture en briefing, la Voix accueille d'elle-même (parole
     `speech_opening:<launch_id>`), AUCUN tour `greeting` ne part au PA, et la garde reste « un accueil par lancement »."""
 
-    from jarvis.domain.speech_bridge import OPENING_TEXT
+    from tests.support_maestro_identity import OPENING_TEXT
 
     symphonia.voice_context = {
         "schema": "maestro.voice_context.v1", "generated_at": "2026-12-12T14:00:00Z",

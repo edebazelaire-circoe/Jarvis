@@ -24,6 +24,7 @@ from jarvis.runtime.control_center import SETTINGS_ERROR_CODE_HEADER, ControlCen
 from jarvis.runtime.voice_architecture_config import VoiceArchitectureSettings
 from jarvis.runtime.voice_preview import PREVIEW_SAMPLE_TEXT, VoicePreviewError, render_preview
 from jarvis.runtime.voice_switch import VoiceSwitchBus
+from tests import support_maestro_identity as fake_identity
 from tests.integration.test_live_duplex_session import LiveWire
 
 KEY = "sk-test-SECRET0123456789"
@@ -388,3 +389,65 @@ async def test_preview_refuses_an_unknown_voice_and_a_missing_key(control, monke
     monkeypatch.delenv("OPENAI_API_KEY")
     missing = await routes.preview_voice(Request(voice="marin"))
     assert missing.status == 503 and body(missing)["error"]["code"] == "voice_provider_key_missing"
+
+
+# ====================================================================== mode assistant : Symphonia détient la voix
+
+
+def assistant_control(tmp_path, monkeypatch, connection):
+    from jarvis.domain.symphonia_assistant import resolve_assistant_mode
+
+    for name in ("JARVIS_VOICE_ARCH", "JARVIS_ASSISTANT_MODE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", KEY)
+    mode = resolve_assistant_mode(environ={"JARVIS_ASSISTANT_MODE": "symphonia",
+                                           "JARVIS_SYMPHONIA_URL": "http://127.0.0.1:9"})
+    center = ControlCenter(runtime_root=tmp_path, project_root=tmp_path, assistant=mode)
+    fake_identity.plug_core(center, tmp_path, connection)
+    return center
+
+
+def stored_locally(root: Path) -> dict:
+    path = root / "control-center-settings.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+
+
+async def test_assistant_mode_reads_and_writes_voices_in_symphonia_never_on_the_pc(tmp_path, monkeypatch):
+    connection = fake_identity.FakeSymphoniaConnection(held=True)
+    center = assistant_control(tmp_path, monkeypatch, connection)
+    center.voice_profile_routes.creator_factory = FakeCreator()
+
+    created = await center.voice_profile_routes.create_voice(Request(dict(BODY)))
+    assert created.status == 201
+    voice_id = body(created)["profile"]["id"]
+    assert [item["id"] for item in connection.state["custom_voices"]] == [voice_id]
+
+    saved = await center.save_settings(Request({"live_voice": voice_id}))
+    assert saved.status == 200 and connection.state["live_voice"] == voice_id
+    listed = body(await center.voice_profile_routes.list_voices(Request()))
+    assert listed["identity_source"] == "symphonia" and listed["selection"]["live_voice"] == voice_id
+    assert [item["id"] for item in listed["custom"]] == [voice_id]
+    assert not {"live_voice", "custom_voices"} & set(stored_locally(tmp_path))
+
+    connection.state["live_voice"] = ""
+    removed = await center.voice_profile_routes.remove_voice(Request(voice_id=voice_id))
+    assert removed.status == 200 and connection.state["custom_voices"] == []
+
+
+async def test_assistant_mode_shows_symphonia_refusals_and_invents_no_list(tmp_path, monkeypatch):
+    from jarvis.adapters.symphonia_brain import SymphoniaCallError
+
+    connection = fake_identity.FakeSymphoniaConnection(held=True)
+    connection.failures[("GET", "/api/maestro/identity")] = SymphoniaCallError(
+        "identity_read", "symphonia_transport_failed", reaction=None, reason=None, transport=True)
+    center = assistant_control(tmp_path, monkeypatch, connection)
+    creator = center.voice_profile_routes.creator_factory = FakeCreator()
+
+    listed = await center.voice_profile_routes.list_voices(Request())
+    assert listed.status == 503 and body(listed)["error"]["code"] == "maestro_identity_unreachable"
+    assert "custom" not in body(listed)
+    created = await center.voice_profile_routes.create_voice(Request(dict(BODY)))
+    assert created.status == 503 and creator.calls == [], "no provider call when the voice could not be saved"
+    saved = await center.save_settings(Request({"live_voice": "sage"}))
+    assert saved.status == 503 and saved.headers[SETTINGS_ERROR_CODE_HEADER] == "maestro_identity_unreachable"
+    assert "live_voice" not in stored_locally(tmp_path)

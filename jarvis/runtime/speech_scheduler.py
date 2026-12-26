@@ -1979,6 +1979,11 @@ class SpeechScheduler:
                 self._trace(SPEECH_BRIEFING_DROPPED, "Récapitulatif déjà porté par le contexte d'ouverture : non réinjecté",
                             data={**data, "code": "recap_already_in_opening_context"})
                 return
+            if not self._user_spoke_since_opening and getattr(self.session, "opening_recap_missing", False):
+                # Le cadre du complément fait partie de l'identité : sans lui, rien n'est dit après l'accueil.
+                self._trace(SPEECH_BRIEFING_DROPPED, "Identité sans cadre de complément d'accueil : rien de plus n'est dit",
+                            level="warning", data={**data, "code": "recap_frame_absent_from_identity"})
+                return
             if not self._user_spoke_since_opening and self._speak_recap_followup(text, candidate_ids[0], data):
                 return
         append = getattr(self.session, "append_briefing", None)

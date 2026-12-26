@@ -321,7 +321,7 @@ Détails fixés par l'implémentation :
 > confirmé contre le vrai fournisseur tant qu'elle n'est pas passée. Le retour arrière « Continu » reste à un clic.
 
 ```
- micro ⇄ GPT-Live 1.1 (session Live, règles maestro.live.assistant.v2.4)
+ micro ⇄ GPT-Live 1.1 (session Live, identité détenue par Symphonia)
             │  réflexe (salut, accusé, clarification…) ─► parlé tout de suite ─► trace locale `voice.live.exchange` (Q3)
             │  session.delegation.created {id}
             ▼
@@ -392,18 +392,14 @@ pas le tour délégué sur une reprise de parole. Une correction (« non, plutô
 (règles ci-dessous) et devient un tour du PA dans le même fil. Une réponse dont la corrélation a été abandonnée par
 l'ordonnanceur n'est jamais dite (`turn_abandoned`, même règle qu'en `continuous_brain`).
 
-**Politique des règles (prompt).** `jarvis/domain/live_prompt.py` : `MAESTRO_LIVE_OPERATING_RULES`
-(`maestro.live.assistant.v2.4`, programme `voice.duplex.openai.assistant.session` de `prompt_catalog`, cible
-`compatibility = "symphonia_assistant"`) ; le mode local garde `jarvis.live.duplex.v4`. Maestro, en français ;
-**réflexes permis** : saluer, accuser réception, poser **une** question de clarification, reformuler ce qui a déjà été
-dit ou reçu en commentary sans rien ajouter, dire qu'une demande déléguée attend la réponse ; **délégation
-obligatoire** : données privées, état du monde, toute action, outils, calcul ou raisonnement, demande incertaine,
-correction ou annulation d'une demande ; jamais un fait, un résultat ou une confirmation qui n'est pas arrivé par un
-`commentary.append`, jamais « c'est fait » sans lui ; indisponibilité dite telle quelle ; demande non entendue :
-la faire répéter, puis déléguer la demande répétée. L'ajout de la personne
-(`live.duplex.addition`) reste appliqué après. **Un prompt est probabiliste** : il réduit les réponses de fond
+**Politique des règles (prompt).** En mode assistant, Jarvis n'a pas de règles de Maestro à lui : les instructions de la
+séance GPT-Live sont `session.instructions`, composées par Symphonia et relues à chaque séance (journal : source
+`symphonia.maestro_identity`, révision). Le texte, l'ajout de la personne et la voix vivent dans Symphonia
+([voice-profiles.md](voice-profiles.md) § 3.1). Identité indisponible : aucune séance vocale, message et code affichés.
+Le mode local garde `jarvis.live.duplex.v4`. **Un prompt est probabiliste** : il réduit les réponses de fond
 autonomes, il ne les empêche pas. Les gardes sont la voie de délégation, le refus par Core de toute voie locale
-(§ 3) et les traces qui rendent une réponse non déléguée visible.
+(§ 3) et les traces qui rendent une réponse non déléguée visible. Les mentions `maestro.live.assistant.vN` ailleurs
+dans ces documents désignent les anciennes règles embarquées, parties dans Symphonia.
 
 **Speech possède la voix (tâche `maestro-speech-owns-voice`, Slice 05).** Quand Speech est liée et que le tour est rendu
 `speech_owned`, le PA ne parle plus : la délégation reçoit un acquittement neutre (contexte discret), au plus deux accusés
@@ -505,10 +501,10 @@ ouverte est facturée en actif (≤ 5 min après le dernier mot) ; les voix orig
 liste ni suppression de voix chez le fournisseur (l'inventaire est local) ; les timings réels ne sont connus qu'après la
 recette Windows.
 
-**Voix de Maestro en Duplex.** La session GPT-Live prend la sélection Live (`live_voice` : voix intégrée ou voix
-originale créée par Prompt-to-Voice) ; sa description entre dans les instructions comme note d'interprétation, après
-les règles de Maestro et sans autorité sur elles. Changer de voix rouvre la session (bascule de Voice, même Core,
-même fil PA) ; une voix refusée par le fournisseur rend la main à la précédente. Le retour arrière `continuous_brain`
+**Voix de Maestro en Duplex.** La session GPT-Live prend la voix servie par Symphonia (`live_voice` : voix intégrée ou voix
+originale créée par Prompt-to-Voice) ; sa description entre dans les instructions composées par le serveur comme note d'interprétation, après
+les règles de Maestro et sans autorité sur elles. Un changement de voix s'applique à la prochaine séance vocale
+(même Core, même fil PA) ; une voix refusée par le fournisseur rend la main à la précédente. Le retour arrière `continuous_brain`
 garde la voix partagée intégrée : une voix originale ne lui parvient jamais. Contrat complet, API et recette :
 [voice-profiles.md](voice-profiles.md).
 

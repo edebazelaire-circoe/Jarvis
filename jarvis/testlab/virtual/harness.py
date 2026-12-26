@@ -195,6 +195,14 @@ class RecordingSignals:
     def __init__(self) -> None:
         self.states: list[str] = []
         self.alerts: list[str | None] = []
+        #: Annonces retenues publiées par la Voix (`VisualSignalBus.voice_hold`), dans l'ordre ; `None` : plus rien.
+        self.holds: list[dict[str, object] | None] = []
+
+    def voice_hold(self, view: dict[str, object] | None) -> None:
+        self.holds.append(view)
+
+    def read_voice_hold_request(self) -> dict[str, object] | None:
+        return None  # personne ne clique « écouter » dans un scénario virtuel
 
     def state(self, value: str) -> None:
         self.states.append(value)

@@ -142,12 +142,12 @@ revised): Duplex is **the default composition** of assistant mode, no longer clo
 contained_voice_settings` builds the selection itself (`gpt-live-1.1`, `brain_orchestration=true`, client
 delegation, no Back Brain delegation) whatever is stored; `continuous_brain` stays selectable as the rollback
 (`assistant_voice_composition`); Simple, Front Brain and the speculative path stay closed. The session gets the
-Maestro rules (`maestro.live.assistant.v2.4`, `domain/live_prompt.py`) and every delegation becomes one brain turn for
+identity Symphonia holds (composed instructions and voice, [voice-profiles.md](../voice-profiles.md) § 3.1) and every delegation becomes one brain turn for
 the Symphonia PA; reflex exchanges are traced locally (`runtime/live_exchange_trace.py`). Contract:
 [symphonia-assistant-mode.md](../symphonia-assistant-mode.md) §§ 3 and 5 bis.
 
 Maestro Duplex only converses (task `maestro-fluid-conversation`, Slice 12). In Symphonia assistant mode GPT-Live declares no
-delegation and never acts: it converses and says what Speech publishes (`maestro.live.assistant.v4.4`). Each finished speaking turn
+delegation and never acts: it converses and says what Speech publishes. Each finished speaking turn
 (1.2 s of quiet after the last word, or the voice starting to answer, or the session closing) is sent verbatim, once, Voice -> Core
 (`POST /v1/conversations/<id>/utterances`) -> Symphonia (`POST /api/maestro/sessions/<id>/utterances`, same `utterance_id` replayed
 until acknowledged, 15 min bounded Core outbox), where the PA (acts in Symphonia or ignores) and the Speech Brain (alone feeds the
@@ -158,7 +158,8 @@ keep the client delegation described above.
 Original voices (Prompt-to-Voice, 2026-12-08, same task, Slice 03). Duplex reads its own voice selection
 (`live_voice`: a built-in name or a `voice_…` id of the local inventory `custom_voices`), separate from the shared
 Realtime voice that every other composition keeps; `VoiceComposition.configuration_id` carries it only when it is
-set, so a voice change requests one switch and unchanged settings keep their identity. The adapter sends
+set, so a voice change requests one switch and unchanged settings keep their identity. In Symphonia assistant mode
+none of this is stored on the PC: voice, inventory and instructions are read from Symphonia at each session. The adapter sends
 `audio.output.voice` as `{"id"}` for a custom voice; the voice description follows the session rules as a delimited
 performance note. Modules: `runtime/voice_profiles.py`, `adapters/openai_voices.py`, `runtime/live_voice_runtime.py`,
 `runtime/voice_preview.py`, `runtime/voice_profile_routes.py`. Contract: [voice-profiles.md](../voice-profiles.md).

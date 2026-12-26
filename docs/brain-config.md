@@ -38,7 +38,7 @@ porte la valeur). Aucune valeur n'est copiée : on lit et on écrit chez le prop
 | `core` | `activation` | - | non (« Core porte la conversation… ») | - |
 | `voice` | `model` | `voice_architecture.config.conversation_model` (`reflex_model` en Front Brain) | oui, hors compatibilité | `voice_restart` |
 | `voice` | `model` (legacy, cerveau continu) | `voice_stack` | non, Avancé › Architecture & compatibilité | - |
-| `voice` | `instructions` | `live.duplex.addition` (Duplex), sinon `voice.conversation.addition` | oui | `voice_restart` |
+| `voice` | `instructions` | `live.duplex.addition` (Duplex), sinon `voice.conversation.addition` ; mode assistant en Duplex : l'ajout détenu par Symphonia ([voice-profiles.md](voice-profiles.md) § 3.1) | oui | `voice_restart` (Symphonia : prochaine séance) |
 | `luna` | `model` | `voice_architecture.config.analysis_model` | oui | `voice_restart` |
 | `luna` | `instructions` | `front_brain.analysis.addition` | oui | `voice_restart` |
 | `tool_brain` | `model` | `tool_brain.model` ; `JARVIS_TOOL_BRAIN_MODEL` posée : prioritaire, champ verrouillé | oui sauf env | `next_turn` (relu à chaque décision) |

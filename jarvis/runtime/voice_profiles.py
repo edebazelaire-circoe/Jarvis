@@ -318,7 +318,8 @@ def _live_voice(settings: Mapping[str, Any], value: str, source: str) -> LiveVoi
     return None
 
 
-def resolve_live_voice(settings: Mapping[str, Any], shared_voice: str) -> LiveVoiceChoice:
+def resolve_live_voice(settings: Mapping[str, Any], shared_voice: str, *,
+                       fallback_voice: str | None = None) -> LiveVoiceChoice:
     """La voix de la session GPT-Live, et sa reprise.
 
     `shared_voice` est la voix partagée effective (nom intégré, jamais vide : `app.py` retombe déjà sur le défaut de
@@ -342,7 +343,9 @@ def resolve_live_voice(settings: Mapping[str, Any], shared_voice: str) -> LiveVo
         previous_value = ""
     if previous_value:
         previous = _live_voice(settings, previous_value, "previous")
-    fallback = next((voice for voice in (previous, shared)
+    # `fallback_voice` : la reprise intégrée que Symphonia a composée, avant celles déduites ici.
+    served = LiveVoice(fallback_voice, "builtin", "previous") if is_builtin_voice(fallback_voice) else None
+    fallback = next((voice for voice in (served, previous, shared)
                      if voice is not None and voice.voice_id != selected.voice_id), None)
     return LiveVoiceChoice(selected, fallback, problem)
 

@@ -10,6 +10,10 @@
 La sélection passe par `POST /api/settings` (`{"live_voice": "<nom ou voice_…>"}`, `""` pour revenir à la voix
 partagée) : c'est là que vivent la validation atomique des réglages et la règle unique de bascule de Voice.
 
+En mode assistant Symphonia, l'inventaire et la sélection appartiennent à l'identité de Maestro détenue par
+Symphonia (`identity`) : lus et écrits là-bas (par Core), jamais rangés sur ce PC ; la création et l'écoute restent
+locales (clé OpenAI de ce poste). Un refus ou un serveur injoignable répond l'erreur, sans liste inventée.
+
 Erreurs : `{"ok": false, "error": {code, message, detail, provider_status, provider_message}}`, code aussi dans
 l'en-tête `X-Jarvis-Error-Code` ; chaque échec va au journal (`voice.profile.*`, `voice.preview.*`), le chemin
 normal aussi. Jamais une clé : la clé OpenAI est lue côté serveur et ne sort que vers OpenAI.
@@ -26,6 +30,7 @@ from typing import Any
 from aiohttp import web
 
 from jarvis.adapters.openai_voices import OpenAIVoiceCreator, VoiceCreationError
+from jarvis.domain.maestro_identity import MaestroIdentity, MaestroIdentityUnavailable
 from jarvis.domain.voice_architecture import DuplexVoiceConfig
 from jarvis.runtime import credentials as creds
 from jarvis.runtime import voice_profiles as vp
@@ -63,7 +68,9 @@ class VoiceProfileRoutes:
                  preview_busy: Callable[[dict[str, Any]], Awaitable[str | None]],
                  creator_factory: Callable[[str], Any] = _default_creator,
                  connector_factory: Callable[[str], Any] = _default_connector,
-                 preview_options: Mapping[str, Any] | None = None) -> None:
+                 preview_options: Mapping[str, Any] | None = None, identity: Any = None) -> None:
+        #: `MaestroIdentityClient` en mode assistant ; `None` en mode local (inventaire dans les réglages du PC).
+        self.identity = identity
         self.runtime_root = Path(runtime_root)
         self._settings, self._write_settings, self.journal = settings, write_settings, journal
         self._composition, self._preview_busy = composition, preview_busy
@@ -81,6 +88,38 @@ class VoiceProfileRoutes:
             web.delete("/api/voices/{voice_id}", self.remove_voice),
             web.post("/api/voices/{voice}/preview", self.preview_voice),
         ]
+
+    # ------------------------------------------------------------------ stockage de l'identité
+
+    async def _voice_settings(self) -> tuple[dict[str, Any], MaestroIdentity | None, Mapping[str, Any] | None]:
+        """Les réglages du PC avec, en mode assistant, la partie « voix » de Symphonia à la place de la locale."""
+
+        if self.identity is None:
+            return self._settings(), None, None
+        identity, problem = await self.identity.read()
+        settings = self._settings()  # après la lecture : la migration a pu retirer les valeurs locales
+        for key in (vp.CUSTOM_VOICES_SETTING, vp.LIVE_VOICE_SETTING, vp.LIVE_VOICE_PREVIOUS_SETTING):
+            settings.pop(key, None)
+        settings.update(identity.voice_settings())
+        return settings, identity, problem
+
+    async def _write_inventory(self, change: Callable[[list[dict[str, Any]]], list[dict[str, Any]]]) -> None:
+        """Remplacer l'inventaire détenu par Symphonia ; une écriture concurrente fait relire et rejouer une fois."""
+
+        for attempt in (1, 2):
+            identity, _ = await self.identity.read()
+            try:
+                await self.identity.update({"custom_voices": change([dict(item) for item in identity.custom_voices]),
+                                            "expected_revision": identity.revision})
+                return
+            except MaestroIdentityUnavailable as exc:
+                if exc.code != "maestro_identity_changed" or attempt == 2:
+                    raise
+
+    def _identity_refusal(self, exc: MaestroIdentityUnavailable) -> web.Response:
+        self.journal.emit("voice.profile.failed", "Identité de Maestro dans Symphonia indisponible ou refusée",
+                          level="error", data={"code": exc.code})
+        return _error(exc.status, exc.code, exc.message)
 
     # ------------------------------------------------------------------ lecture
 
@@ -146,7 +185,15 @@ class VoiceProfileRoutes:
 
     async def list_voices(self, request: web.Request) -> web.Response:
         del request
-        return web.json_response(self.payload(self._settings()))
+        try:
+            settings, identity, problem = await self._voice_settings()
+        except MaestroIdentityUnavailable as exc:
+            return self._identity_refusal(exc)
+        body = self.payload(settings)
+        if identity is not None:
+            body["identity_source"] = "symphonia"
+            body["migration_error"] = dict(problem) if problem else None
+        return web.json_response(body)
 
     # ------------------------------------------------------------------ création
 
@@ -161,7 +208,10 @@ class VoiceProfileRoutes:
             self.journal.emit("voice.profile.rejected", "Demande de voix refusée", level="warning",
                               data={"code": exc.code})
             return _error(exc.status, exc.code, str(exc))
-        settings = self._settings()
+        try:
+            settings, _, _ = await self._voice_settings()
+        except MaestroIdentityUnavailable as exc:
+            return self._identity_refusal(exc)  # avant tout appel à OpenAI : la voix créée ne serait enregistrée nulle part
         if not wanted.force and (existing := vp.find_duplicate(settings, wanted)) is not None:
             self.journal.emit("voice.profile.reused", "Voix déjà créée : aucun nouvel appel à OpenAI",
                               data={"voice_id": existing.id})
@@ -231,6 +281,17 @@ class VoiceProfileRoutes:
         profile = vp.VoiceProfile(created.id, wanted.name, wanted.description,
                                   created.created_at if created.created_at is not None else int(time.time()),
                                   "openai", created.model, wanted.script_hint)
+        if self.identity is not None:
+            try:
+                await self._write_inventory(lambda voices: [item for item in voices if item.get("id") != profile.id]
+                                            + [profile.to_payload()])
+            except MaestroIdentityUnavailable as exc:
+                self.journal.emit("voice.profile.not_saved", "Voix créée chez OpenAI mais non enregistrée", level="error",
+                                  data={"code": "voice_profile_not_saved", "voice_id": profile.id, "cause": exc.code})
+                return self._failure(502, "voice_profile_not_saved",
+                                     f"La voix a été créée chez OpenAI ({profile.id}) mais Symphonia ne l'a pas "
+                                     f"enregistrée : {exc.message} Notez cet identifiant.", detail=profile.id)
+            return self._created(profile, started)
         # Relu après l'appel : une autre écriture a pu passer pendant qu'OpenAI répondait ; rien n'attend entre la
         # lecture et l'écriture ci-dessous.
         settings = self._settings()
@@ -246,6 +307,9 @@ class VoiceProfileRoutes:
             return self._failure(500, "voice_profile_not_saved",
                                  f"La voix a été créée chez OpenAI ({profile.id}) mais les réglages n'ont pas pu être "
                                  "écrits : notez cet identifiant et réessayez.", detail=profile.id)
+        return self._created(profile, started)
+
+    def _created(self, profile: vp.VoiceProfile, started: float) -> tuple[int, dict[str, Any]]:
         self.journal.emit("voice.profile.created", "Voix originale créée et enregistrée",
                           data={"voice_id": profile.id, "name": profile.name,
                                 "elapsed_ms": int((time.monotonic() - started) * 1000)})
@@ -255,14 +319,22 @@ class VoiceProfileRoutes:
 
     async def remove_voice(self, request: web.Request) -> web.Response:
         voice_id = request.match_info.get("voice_id", "")
-        settings = self._settings()
         try:
+            settings, _, _ = await self._voice_settings()
             profile = vp.remove_profile(settings, voice_id)
         except vp.VoiceProfileError as exc:
             self.journal.emit("voice.profile.rejected", "Retrait de voix refusé", level="warning",
                               data={"code": exc.code})
             return _error(exc.status, exc.code, str(exc))
-        self._write_settings(settings)
+        except MaestroIdentityUnavailable as exc:
+            return self._identity_refusal(exc)
+        if self.identity is None:
+            self._write_settings(settings)
+        else:
+            try:
+                await self._write_inventory(lambda voices: [item for item in voices if item.get("id") != voice_id])
+            except MaestroIdentityUnavailable as exc:
+                return self._identity_refusal(exc)
         self.journal.emit("voice.profile.removed", "Voix retirée de l'inventaire local (gardée chez OpenAI)",
                           data={"voice_id": profile.id})
         return web.json_response({
@@ -274,11 +346,14 @@ class VoiceProfileRoutes:
 
     async def preview_voice(self, request: web.Request) -> web.Response:
         raw = request.match_info.get("voice", "")
-        settings = self._settings()
         try:
             reference = vp.normalize_voice_reference(raw)
         except vp.VoiceProfileError as exc:
             return _error(400, exc.code, str(exc))
+        try:
+            settings, _, _ = await self._voice_settings()
+        except MaestroIdentityUnavailable as exc:
+            return self._identity_refusal(exc)
         voice = None
         if vp.is_builtin_voice(reference):
             voice = vp.LiveVoice(reference, "builtin", "preview")

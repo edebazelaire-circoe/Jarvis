@@ -34,6 +34,7 @@ from pathlib import Path
 from aiohttp import web
 import pytest
 
+from tests import support_maestro_identity as fake_identity
 from jarvis.adapters.openai_voices import CreatedVoice, VoiceCreationError
 from jarvis.domain.symphonia_assistant import AssistantMode, AssistantModeConfig
 from jarvis.domain.voice_architecture import DuplexVoiceConfig, VoiceModelRef
@@ -135,6 +136,9 @@ async def assistant(tmp_path, monkeypatch):
     runner, served = await _serve(tmp_path, {vp.CUSTOM_VOICES_SETTING: _inventory(), vp.LIVE_VOICE_SETTING: CUSTOM,
                                              "assistant_voice_composition": "turbo"},
                                   AssistantModeConfig(AssistantMode.SYMPHONIA, SYMPHONIA, "env"))
+    # Symphonia (faux) détient l'identité ; les valeurs locales ci-dessus sont reprises à la première lecture.
+    served.symphonia = fake_identity.FakeSymphoniaConnection()
+    fake_identity.plug_core(served.control, served.control.runtime_root, served.symphonia)
     try:
         yield served
     finally:
@@ -334,3 +338,36 @@ async def test_assistant_mode_composition_in_the_voice_block_and_in_advanced_sav
     assert got(step, "leak") is False
     assert got(out["steps"][1], "narrow") == {"wide": 0}
     assert out["console"] == [], out["console"]
+
+
+async def test_assistant_mode_selection_is_kept_by_symphonia_and_an_unreachable_one_is_shown(assistant, tmp_path):
+    from jarvis.adapters.symphonia_brain import SymphoniaCallError
+
+    shots = _shots(tmp_path)
+    settings = assistant.control._settings()
+    settings["assistant_voice_composition"] = "duplex"
+    assistant.control._write_settings(settings)
+    out = await drive(assistant.url, [{"width": 1440, "height": 900, "actions": [
+        *OPEN_VOICES,
+        click(f"[data-vp-use='{OTHER}']"), wait("/séance vocale/.test(" + STATUS + ")", 10000), eval_(STATE, "selected"),
+        {"a": "shot", "path": str(shots / "assistant-voices-desktop.png")},
+    ]}, {"width": 390, "height": 844, "actions": [
+        *OPEN_VOICES, {"a": "shot", "path": str(shots / "assistant-voices-mobile.png")},
+    ]}])
+    assert "séance vocale" in got(out["steps"][0], "selected")["status"]
+    assert assistant.symphonia.state["live_voice"] == OTHER
+    assert [item["id"] for item in assistant.symphonia.state["custom_voices"]] == [CUSTOM, OTHER]
+    assert not {vp.LIVE_VOICE_SETTING, vp.CUSTOM_VOICES_SETTING} & set(assistant.stored())
+    assert out["console"] == [], out["console"]
+
+    assistant.symphonia.failures[("GET", "/api/maestro/identity")] = SymphoniaCallError(
+        "identity_read", "symphonia_transport_failed", reaction=None, reason=None, transport=True)
+    failed = await drive(assistant.url, [{"width": width, "height": height, "actions": [
+        wait("!!document.getElementById('openSettings')"), eval_("(openSettingsTab('voice_output'),0)"),
+        wait("/injoignable/.test((document.getElementById('voiceProfilesError')||{}).textContent||'')", 10000),
+        eval_("document.getElementById('voiceProfiles').innerText", "text"),
+        {"a": "shot", "path": str(shots / f"assistant-voices-unreachable-{width}.png")},
+    ]} for width, height in ((1440, 900), (390, 844))])
+    for step in failed["steps"]:
+        text = got(step, "text")
+        assert "Symphonia est injoignable" in text and "Relire l’état" in text and "Comédie animée" not in text

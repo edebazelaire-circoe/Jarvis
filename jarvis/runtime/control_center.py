@@ -1662,7 +1662,7 @@ class ControlCenter:
         self.voice_profile_routes = VoiceProfileRoutes(
             runtime_root=self.runtime_root, settings=self._settings, write_settings=self._write_settings,
             journal=self.journal, composition=self._effective_voice_composition,
-            preview_busy=self._voice_preview_busy)
+            preview_busy=self._voice_preview_busy, identity=self.maestro_identity)
 
         self._app = web.Application(middlewares=[self._origin_guard, self._mcp_json_errors])
         self._app.add_routes([
@@ -1875,15 +1875,30 @@ class ControlCenter:
         self.architecture_routes = ArchitectureGraphRoutes(
             self.architecture_graph, ArchitectureLayoutStore(runtime_root, journal=self.journal), journal=self.journal,
             brains=self.maestro_brains)
+        #: Identité de Maestro détenue par Symphonia (mode assistant) : lue et écrite par Core ; `None` en mode local.
+        self.maestro_identity = self._maestro_identity_client()
         self.brain_config = BrainConfigService(
             self.architecture_graph, catalog=self._catalog_view_dict, journal=self.journal,
             after_settings_write=self._after_brain_settings_write,
             main_brain_lock=assistant_containment.lock_reason(self.assistant) if self.assistant.is_symphonia else None,
-            brains=self.maestro_brains)
+            brains=self.maestro_brains, identity=self.maestro_identity)
         self.brain_config_routes = BrainConfigRoutes(self.brain_config, journal=self.journal)
         self.role_routing_routes = SubagentRoleRoutingApi(
             RoleRoutingStore(runtime_root), settings=self._settings, candidates=self._role_routing_candidates,
             journal=self.journal)
+
+    def _maestro_identity_client(self):
+        if not self.assistant.is_symphonia:
+            return None
+        from jarvis.runtime.maestro_identity_client import MaestroIdentityClient
+
+        transport = getattr(self.assistant_status, "transport", None)
+        if transport is None:
+            async def call(_operation):
+                raise ConnectionError("no Core transport")
+        else:
+            call = transport.replay_on_401
+        return MaestroIdentityClient(call, journal=self.journal)
 
     def _architecture_connection_ids(self) -> set[str]:
         """Liaisons du graphe courant, pour nommer ce qu'une étape d'activité a traversé (`targets`)."""
@@ -5852,11 +5867,11 @@ class ControlCenter:
                      {"text": ""}),
                 ))
         elif isinstance(config, DuplexVoiceConfig):
-            from jarvis.domain.live_prompt import ASSISTANT_PROMPT_COMPATIBILITY
-            targets.append(("Conversation Duplex / GPT-Live", PromptTarget(
-                "conversation", "duplex", "openai", config.conversation_model.model_id,
-                ASSISTANT_PROMPT_COMPATIBILITY if composition.assistant_mode else "explicit", "session",
-            ), {"context": {}}))
+            # Mode assistant : les règles et les consignes de Maestro sont détenues par Symphonia, pas par ce catalogue.
+            if not composition.assistant_mode:
+                targets.append(("Conversation Duplex / GPT-Live", PromptTarget(
+                    "conversation", "duplex", "openai", config.conversation_model.model_id, "explicit", "session",
+                ), {"context": {}}))
         else:
             conversation_model = config.reflex_model if isinstance(config, FrontBrainVoiceConfig) else config.conversation_model
             targets.extend((
@@ -5968,6 +5983,10 @@ class ControlCenter:
                 write_settings=self._write_settings, diagnostics=self.journal,
             )
             action = payload.get("action")
+            if identifier == "live.duplex.addition" and self.assistant.is_symphonia:
+                raise PromptError("prompt_identity_in_symphonia",
+                                  "En mode assistant, ces consignes sont détenues par Symphonia : modifiez-les dans la "
+                                  "fenêtre du cerveau « voix ».")
             if action == "reset":
                 mutation = store.reset(identifier)
             elif action == "edit" and set(payload) <= {"action", "text", "base_revision", "expected_effective_revision"}:
@@ -6088,10 +6107,27 @@ class ControlCenter:
             # Document de surcharges illisible : même réponse codée que `/api/prompts`.
             raise web.HTTPBadRequest(text=str(exc), headers={SETTINGS_ERROR_CODE_HEADER: exc.code}) from exc
 
+    async def _save_live_voice(self, raw: object) -> web.Response | None:
+        from jarvis.domain.maestro_identity import MaestroIdentityUnavailable
+
+        try:
+            await self.maestro_identity.update({"live_voice": voice_profiles.normalize_voice_reference(raw)})
+        except (voice_profiles.VoiceProfileError, MaestroIdentityUnavailable) as exc:
+            self.journal.emit("voice.settings.rejected", "Settings validation rejected", level="warning",
+                              data={"code": exc.code})
+            return web.Response(status=exc.status, text=str(exc), headers={SETTINGS_ERROR_CODE_HEADER: exc.code})
+        return None
+
     async def save_settings(self, request: web.Request) -> web.Response:
         payload = await request.json()
         if not isinstance(payload, dict):
             raise web.HTTPBadRequest(text="settings must be an object")
+        if self.maestro_identity is not None and voice_profiles.LIVE_VOICE_SETTING in payload:
+            # Mode assistant : la voix Live appartient à l'identité détenue par Symphonia. Écrite d'abord (un refus
+            # n'écrit rien d'autre), avant la lecture des réglages que la migration a pu modifier.
+            refused = await self._save_live_voice(payload.pop(voice_profiles.LIVE_VOICE_SETTING))
+            if refused is not None:
+                return refused
         current = self._settings()
         # Réglages d'avant ce corps : la bascule de Voice se décide sur le couple (avant, après).
         previous_settings = deepcopy(current)

@@ -26,7 +26,8 @@ from aiohttp.test_utils import TestServer
 import pytest
 
 from jarvis.core.v2_app import JarvisCoreApplication
-from jarvis.domain.live_prompt import LIVE_OPERATING_RULES, MAESTRO_LIVE_OPERATING_RULES
+from jarvis.domain.live_prompt import LIVE_OPERATING_RULES
+from tests import support_maestro_identity as fake_identity
 from jarvis.domain.speech_presentation import SpeechCandidateStatus
 from jarvis.domain.symphonia_assistant import (
     ASSISTANT_MODE_ENV, LOCAL_BRAIN_REFUSED, SYMPHONIA_URL_ENV, ConnectionState, resolve_assistant_mode,
@@ -161,7 +162,8 @@ async def open_live(maestro: Maestro, client=None) -> Live:  # noqa: ANN001
     session = await LiveFrontendSession.connect(
         api_key="unused", voice="marin", context={}, connector=lambda: asyncio.sleep(0, result=wire),
         poll_interval_s=.005, architecture_config=composition.selection.config,
-        assistant_mode=composition.assistant_mode)
+        assistant_mode=composition.assistant_mode,
+        identity=fake_identity.identity())
     journal = Journal()
     await session.attach_core(client or maestro.client, maestro.conversation_id, journal=journal)
     session._utterances.quiet_s = QUIET_S  # le vrai silence (1,2 s) ralentirait chaque scénario
@@ -188,11 +190,11 @@ async def test_the_assistant_live_session_starts_without_delegation_on_the_v4_ru
     try:
         start = live.wire.sent[0]
         assert start["type"] == "session.start" and start["session"]["model"] == DEFAULT_LIVE_MODEL
-        assert start["session"]["instructions"].startswith(MAESTRO_LIVE_OPERATING_RULES)
+        assert start["session"]["instructions"].startswith(fake_identity.RULES)
         assert LIVE_OPERATING_RULES not in start["session"]["instructions"]
         assert "delegation" not in start["session"], "G1 : la voix converse, aucune délégation n'est déclarée"
         evidence = live.journal.of("voice.prompt")[0]
-        assert evidence["program_id"] == "voice.duplex.openai.assistant.session"
+        assert evidence["program_id"] == "symphonia.maestro_identity"
         assert live.session._delegations is None and live.session._utterances is not None
         (config,) = live.journal.of("voice.live.session_config")
         assert config["model"] == DEFAULT_LIVE_MODEL and config["turn_detection"] == "provider_managed"

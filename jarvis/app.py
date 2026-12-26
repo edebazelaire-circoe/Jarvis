@@ -14,6 +14,7 @@ import webbrowser
 
 from jarvis.adapters.barehands_board import BarehandsBoardClient
 from jarvis.adapters.file_change_notifier import FileChangeNotifier
+from jarvis.adapters.process_tree import ref_alive
 from jarvis.audio.capture import SoundDeviceRecorder
 from jarvis.audio.ptt import PTTKeyListener
 from jarvis.config import AppConfig
@@ -1088,7 +1089,7 @@ async def _run_core_v2() -> int:
         )
     # Plugins MCP (Slice 03) : connecteur injecté, import gardé (extra `mcp` absent ⇒ None).
     mcp_loopback = _mcp_allow_loopback_http()
-    core = JarvisCoreApplication(data_root=settings.data_root, timezone=settings.timezone, calendar_backend=_calendar_backend_from_env(), drive_backend=_drive_backend_from_env(), brain_backend=brain_backend, notification_delivery=delivery, workers=workers, diagnostics=RuntimeJournal(settings.runtime_root), live_sideband_closer=live_closer, live_provider_max_session_s=PROVIDER_MAX_SESSION_SECONDS, scene_restart_grace_s=scene_grace_s, file_change_notifier_factory=FileChangeNotifier, scene_capture_store=FileSceneCaptureStore(settings.runtime_root / SCENE_CAPTURE_DIR), sealer=default_sealer(), connector=_mcp_connector(mcp_loopback, RuntimeJournal(settings.runtime_root)), mcp_allow_loopback_http=mcp_loopback, memory=memory, local_capability_runner=_local_capability_runner(), local_capability_store=_local_capability_store(settings.data_root), remotion=_remotion_factory(), remotion_studio_runner=_remotion_studio_runner(settings.data_root), remotion_studio_idle_s=_remotion_studio_idle_s(), remotion_render_runner=_remotion_render_runner(settings.data_root), upstream_fetcher=_upstream_fetcher(), upstream_engine=_upstream_engine(), remotion_import_owners=lambda: _remotion_import_owners(settings.runtime_root), agenda_settings=lambda: load_agenda_settings(_control_settings(settings.runtime_root)), **_audio_recording_from_env(settings.runtime_root), **_brain_availability_from_env(), product_edition=product_edition, connectors_needing_authorization=frozenset(_GOOGLE_AUTHORIZATION_REQUIRED))
+    core = JarvisCoreApplication(live_owner_process_alive=ref_alive, data_root=settings.data_root, timezone=settings.timezone, calendar_backend=_calendar_backend_from_env(), drive_backend=_drive_backend_from_env(), brain_backend=brain_backend, notification_delivery=delivery, workers=workers, diagnostics=RuntimeJournal(settings.runtime_root), live_sideband_closer=live_closer, live_provider_max_session_s=PROVIDER_MAX_SESSION_SECONDS, scene_restart_grace_s=scene_grace_s, file_change_notifier_factory=FileChangeNotifier, scene_capture_store=FileSceneCaptureStore(settings.runtime_root / SCENE_CAPTURE_DIR), sealer=default_sealer(), connector=_mcp_connector(mcp_loopback, RuntimeJournal(settings.runtime_root)), mcp_allow_loopback_http=mcp_loopback, memory=memory, local_capability_runner=_local_capability_runner(), local_capability_store=_local_capability_store(settings.data_root), remotion=_remotion_factory(), remotion_studio_runner=_remotion_studio_runner(settings.data_root), remotion_studio_idle_s=_remotion_studio_idle_s(), remotion_render_runner=_remotion_render_runner(settings.data_root), upstream_fetcher=_upstream_fetcher(), upstream_engine=_upstream_engine(), remotion_import_owners=lambda: _remotion_import_owners(settings.runtime_root), agenda_settings=lambda: load_agenda_settings(_control_settings(settings.runtime_root)), **_audio_recording_from_env(settings.runtime_root), **_brain_availability_from_env(), product_edition=product_edition, connectors_needing_authorization=frozenset(_GOOGLE_AUTHORIZATION_REQUIRED))
     # Mode assistant Symphonia (docs/symphonia-assistant-mode.md §§ 4, 8) : deux capacités optionnelles du backend,
     # sondées comme `next_notices`. La connexion s'établit au démarrage de Core ; son état est le bloc `assistant`
     # de `/v1/health`. Le backend du Control Center n'en a aucune : `/v1/health` y dit `{"mode": "local"}`.
@@ -1105,11 +1106,19 @@ async def _run_core_v2() -> int:
     if assistant_mode.is_symphonia and brain_connection is not None and callable(getattr(brain_connection, "call", None)):
         from jarvis.adapters.symphonia_brain_roles import SymphoniaBrainRoles
         maestro_brains = SymphoniaBrainRoles(brain_connection, journal=RuntimeJournal(settings.runtime_root))
+    # Identité de Maestro : possédée par Symphonia, relayée par Core à Voice et au Control Center ; les anciennes valeurs
+    # locales sont reprises ici à la connexion (`docs/voice-profiles.md` § 3.1).
+    maestro_identity = None
+    if maestro_brains is not None:
+        from jarvis.adapters.symphonia_identity import SymphoniaIdentity
+        from jarvis.runtime.maestro_identity_local import LocalIdentityStore
+        maestro_identity = SymphoniaIdentity(brain_connection, LocalIdentityStore(settings.runtime_root),
+                                             journal=RuntimeJournal(settings.runtime_root))
     boot_step("core_built")
     server = LocalProtocolServer(core, host=settings.core_host, port=settings.core_port, token=token,
                                  installation=installation, assistant_status=assistant_status,
                                  assistant_mode=assistant_mode, assistant_welcome=assistant_welcome,
-                                 maestro_brains=maestro_brains)
+                                 maestro_brains=maestro_brains, maestro_identity=maestro_identity)
     # Tool Brain (handoff jarvis-tool-brain-ui-orchestrator, Slice 5) : `JARVIS_TOOL_BRAIN=shadow` l'observe et
     # l'enregistre sans rien exécuter ; `off` (défaut) ne construit rien. Le cerveau principal n'est pas touché.
     from jarvis.runtime.tool_brain_wiring import build_tool_brain
@@ -1119,10 +1128,14 @@ async def _run_core_v2() -> int:
     RuntimeJournal(settings.runtime_root).emit(
         "brain.backend", "Cerveau relié à l'agent du Control Center" if assistant_status is None
         else "Cerveau relié à l'Assistant personnel de Symphonia", data={"url": brain_backend.base_url})
+    identity_migration: asyncio.Task | None = None
     try:
         await core.start()
         if callable(start_brain_connection):
             await start_brain_connection()
+        if maestro_identity is not None:
+            identity_migration = asyncio.create_task(maestro_identity.migrate_when_connected(),
+                                                     name="jarvis-maestro-identity-migration")
         boot_step("core_started")
         await server.start()
         boot_step("port_open")
@@ -1142,6 +1155,9 @@ async def _run_core_v2() -> int:
         # tâches cerveau, qui tiennent encore la session HTTP à cet instant.
         if tool_brain is not None:
             await tool_brain[1].close(); await tool_brain[0].close()
+        if identity_migration is not None:
+            identity_migration.cancel()
+            await asyncio.gather(identity_migration, return_exceptions=True)
         await server.stop(); await core.stop(); await brain_backend.close(); settings.token_file.unlink(missing_ok=True)
     return 0
 
@@ -1586,24 +1602,35 @@ async def _run_voice_v2() -> int:
         # Voix de GPT-Live (Duplex seulement, `docs/voice-profiles.md`) : la sélection `live_voice` (intégrée ou
         # originale), sinon la voix partagée ; reprise de la précédente si le fournisseur la refuse (PM-D4). Les autres
         # compositions (Realtime) ne lisent que `realtime_voice` : une voix `voice_…` ne leur parvient jamais.
+        identities = None  # Duplex en mode assistant : l'identité de Maestro, lue chez Symphonia à chaque séance
         if isinstance(composition.selection.config, DuplexVoiceConfig):
             from jarvis.runtime.live_voice_runtime import LiveVoiceRuntime
             from jarvis.runtime.voice_profiles import resolve_live_voice
-            live_voices = LiveVoiceRuntime(resolve_live_voice(overrides, realtime_voice),
+            if composition.assistant_mode:
+                from jarvis.runtime.maestro_identity_client import MaestroIdentityClient
+                identities = MaestroIdentityClient.for_core(core, journal=RuntimeJournal(settings.runtime_root))
+            live_voices = LiveVoiceRuntime(resolve_live_voice({} if identities is not None else overrides, realtime_voice),
                                            runtime_root=settings.runtime_root,
                                            journal=RuntimeJournal(settings.runtime_root))
-            live_voices.publish()
+            if identities is None:
+                live_voices.publish()
 
         async def realtime_factory(context: dict[str, object]):
             if live_voices is not None:
+                identity = None
+                if identities is not None:
+                    identity = await identities.current()
+                    live_voices.refresh(resolve_live_voice(identity.voice_settings(), realtime_voice,
+                                                           fallback_voice=identity.fallback_voice))
                 return await live_voices.open(lambda live_voice: LiveFrontendSession.connect(
                     api_key=api_key, voice=live_voice.voice_id, context=context,
                     architecture_config=composition.selection.config,
                     core=core,
                     prompt_overrides=prompt_overrides,
-                    # Mode assistant : règles de Maestro (réflexes, le PA seul Core), `domain/live_prompt.py`.
+                    # Mode assistant : règles, consignes et note de jeu viennent de l'identité détenue par Symphonia.
                     assistant_mode=composition.assistant_mode,
-                    # Voix originale : sa description devient la note d'interprétation, après les règles (PM-D5).
+                    identity=identity,
+                    # Mode local : la description d'une voix originale devient la note d'interprétation (PM-D5).
                     voice_description=live_voice.description,
                 ))
             session = await RealtimeFrontendSession.connect(
