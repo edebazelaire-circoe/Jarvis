@@ -113,6 +113,8 @@
     if(custom)return custom.name;
     return fallbackName||titleCase(voice);
   }
+  /* En mode assistant la voix est relue chez Symphonia à chaque séance ; en mode local elle est lue au démarrage. */
+  const applyMoment=state=>state&&state.identity_source==='symphonia'?'à la prochaine séance vocale':'au prochain démarrage de la voix';
   const isCustom=(state,voice)=>((state&&state.custom)||[]).some(item=>item.id===voice);
   /* La voix explicitement choisie pour GPT-Live (`live_voice`), seule marquée « Voix choisie ». Sans choix (anciens
      réglages), la voix partagée est dite telle quelle et reste choisissable : la choisir écrit une valeur explicite. */
@@ -141,8 +143,10 @@
         +`Maestro parle avec la voix précédente, « ${esc(voiceName(state,r.voice,r.name))} ».`
         +(refused.code?`<div class="hint">Code : ${esc(refused.code)}</div>`:'')+'</div>');
     }else if(runtime&&runtime.matches_settings===false){
-      notes.push('<div class="notice" data-vp-pending-apply>Votre choix s’appliquera au prochain démarrage de la voix.</div>');
+      notes.push(`<div class="notice" data-vp-pending-apply>Votre choix s’appliquera ${applyMoment(state)}.</div>`);
     }
+    if(state.migration_error)
+      notes.push(`<div class="notice bad" data-vp-migration>${esc(state.migration_error.message)}<div class="hint">Code : ${esc(state.migration_error.code)}</div></div>`);
     if(sel.problem==='live_voice_unknown')
       notes.push(`<div class="notice bad" data-vp-problem>La voix enregistrée n’est plus dans la liste : Maestro prend la voix partagée « ${esc(titleCase(sel.shared_voice))} ». Choisissez une voix ci-dessous.</div>`);
     if(comp.custom_voices_usable===false)
@@ -219,7 +223,9 @@
   /* Le corps (redessiné à chaque changement), hors régions vivantes. Pur : testé par node. */
   function bodyHtml(state,view){
     const v=view||{};
-    if(!state)return '<p class="hint">Chargement des voix</p>';
+    if(!state)return v.error
+      ?'<div class="vp-bar"><button type="button" class="linkish" data-vp-refresh>Relire l’état</button></div>'
+      :'<p class="hint">Chargement des voix</p>';
     const custom=(state.custom||[]).map(p=>({id:p.id,name:p.name,description:p.description,kind:'custom'}));
     const builtin=(state.builtin||[]).map(id=>({id,name:titleCase(id),kind:'builtin'}));
     const builtinOpen=v.builtinOpen===undefined?!custom.length:v.builtinOpen;
@@ -501,7 +507,7 @@
       if(!alive())return;
       const usable=!(state&&state.composition&&state.composition.custom_voices_usable===false);
       view.status=switching?`Voix « ${name} » choisie : la voix de Maestro redémarre pour la prendre.`
-        :usable?`Voix « ${name} » choisie : elle s’appliquera au prochain démarrage de la voix.`
+        :usable?`Voix « ${name} » choisie : elle s’appliquera ${applyMoment(state)}.`
         :`Voix « ${name} » enregistrée : elle s’appliquera quand la voix repassera en Duplex GPT-Live.`;
       render(`[data-vp-listen="${cssEscape(voice)}"]`);
     }

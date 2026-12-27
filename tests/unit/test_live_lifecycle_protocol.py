@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from aiohttp.test_utils import TestServer
 
+from jarvis.adapters.process_tree import ref_alive
 from jarvis.core.v2_app import JarvisCoreApplication
 from jarvis.domain.live_lifecycle import LiveCloseEvidence, LiveLifecycleState
 from jarvis.protocol.client import CoreProtocolError, LocalCoreClient
@@ -19,7 +20,8 @@ NOW = datetime(2026, 9, 12, 15, tzinfo=timezone.utc)
 
 @pytest.fixture
 async def protocol(tmp_path):
-    core = JarvisCoreApplication(data_root=tmp_path / "data")
+    # Comme `jarvis.app` : la preuve « le processus propriétaire est mort » est injectée à la composition.
+    core = JarvisCoreApplication(data_root=tmp_path / "data", live_owner_process_alive=ref_alive)
     await core.start()
     core.live_lifecycle.clock = TestClock()
     server = TestServer(LocalProtocolServer(core, host="127.0.0.1", port=0, token=TOKEN)._app())

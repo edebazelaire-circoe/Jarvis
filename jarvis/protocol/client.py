@@ -165,6 +165,15 @@ class LocalCoreClient:
                                json=dict(body)) as response:
             return await self._json(response)
 
+    async def maestro_identity(self) -> dict[str, Any]:
+        """L'identité de Maestro détenue par Symphonia, relayée par Core."""
+        return await self._get_json("/v1/maestro/identity", {})
+
+    async def update_maestro_identity(self, body: Mapping[str, Any]) -> dict[str, Any]:
+        session = await self._http()
+        async with session.put(self.base_url + "/v1/maestro/identity", headers=self.headers, json=dict(body)) as response:
+            return await self._json(response)
+
     async def maestro_brain_activity(self, after: str | None = None) -> dict[str, Any]:
         return await self._get_json("/v1/maestro/brains/activity", {"after": after})
 

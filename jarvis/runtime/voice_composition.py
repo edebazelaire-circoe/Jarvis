@@ -13,7 +13,8 @@ from jarvis.runtime.voice_capabilities import default_voice_registry
 from jarvis.v2_config import LIVE_MODELS
 from jarvis.domain.conversation_prompt import CONVERSATION_PROMPT_ID
 from jarvis.domain.front_brain_prompt import FRONT_BRAIN_PROMPT_ID
-from jarvis.domain.live_prompt import LIVE_PROMPT_ID, MAESTRO_LIVE_PROMPT_ID
+from jarvis.domain.live_prompt import LIVE_PROMPT_ID
+from jarvis.domain.maestro_identity import IDENTITY_PROMPT_SOURCE
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,7 +25,7 @@ class VoiceComposition:
     #: `docs/architecture-graph.md`) ? Sans effet en Duplex (`brain_orchestration`) ni en compatibilité.
     back_brain_delegation: bool = True
     #: Composée en mode assistant Symphonia (`assistant_containment.contained_voice_settings`) : en Duplex, la session
-    #: GPT-Live reçoit les règles de Maestro (`MAESTRO_LIVE_PROMPT_ID`) au lieu de celles de JARVIS.
+    #: GPT-Live reçoit l’identité de Maestro détenue par Symphonia au lieu des règles de JARVIS.
     assistant_mode: bool = False
     #: Duplex seulement : la sélection Live explicite (`live_voice`, nom intégré ou `voice_…`), `None` quand Duplex
     #: garde la voix partagée. La voix est fixée au démarrage d'une session GPT-Live : en changer, c'est rouvrir la
@@ -48,7 +49,7 @@ class VoiceComposition:
                     "analysis_prompt": FRONT_BRAIN_PROMPT_ID}
         if isinstance(self.selection.config, DuplexVoiceConfig):
             # Seule la règle change d'un mode à l'autre ; les identités locales déjà publiées restent stables.
-            identity["live_prompt"] = MAESTRO_LIVE_PROMPT_ID if self.assistant_mode else LIVE_PROMPT_ID
+            identity["live_prompt"] = IDENTITY_PROMPT_SOURCE if self.assistant_mode else LIVE_PROMPT_ID
             if self.live_voice:
                 # Seulement une sélection explicite : sans elle l'identité publiée reste celle d'avant cette clé.
                 identity["live_voice"] = self.live_voice
@@ -92,7 +93,9 @@ def resolve_voice_composition(settings, *, environ=None) -> VoiceComposition:
             raise VoiceConfigError("assistant_mode_duplex_without_core",
                                    "Assistant mode requires Duplex with brain orchestration and client delegation")
         return VoiceComposition(selection, OPENAI_REALTIME.id, back_brain_delegation=not contained,
-                                assistant_mode=contained, live_voice=explicit_live_voice(settings) or None)
+                                assistant_mode=contained,
+                                # Mode assistant : la voix appartient à l'identité Symphonia, relue à chaque séance.
+                                live_voice=None if contained else explicit_live_voice(settings) or None)
     model = config.reflex_model if isinstance(config, FrontBrainVoiceConfig) else config.conversation_model
     delegation = delegation_enabled(settings)
     if model.provider_id != "openai":

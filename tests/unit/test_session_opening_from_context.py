@@ -15,12 +15,13 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests import support_maestro_identity as fake_identity
+from tests.support_maestro_identity import OPENING_FRAME, OPENING_TEXT, RECAP_FRAME
 from jarvis.core.assistant_welcome import WELCOME_TURN_TEXT, AssistantWelcome
-from jarvis.domain.live_prompt import MAESTRO_LIVE_OPERATING_RULES, MAESTRO_LIVE_PROMPT_ID
 from jarvis.domain.maestro_brain_graph import DEGRADED_WORDS
 from jarvis.domain.maestro_brains import DEGRADED_REASONS, READINESS_REASONS
 from jarvis.domain.speech_bridge import (
-    CONTEXT_BRIEFING_KEY, LIVE_OPENING_FRAME, OPENING_BY_VOICE_TURN_TEXT, OPENING_TEXT, STANDING_HEADER,
+    CONTEXT_BRIEFING_KEY, OPENING_BY_VOICE_TURN_TEXT, STANDING_HEADER,
     is_opening_work_id, live_commentary, opening_work_id,
 )
 from jarvis.domain.v2 import BrainRunStatus, BrainEventKind
@@ -91,30 +92,16 @@ def test_the_opening_work_id_names_the_launch_and_the_frame_wraps_it_for_gpt_liv
     assert not is_opening_work_id("speech_opening:") and not is_opening_work_id("speech_reflex:0:abc")
     with pytest.raises(ValueError):
         opening_work_id("")
-    assert live_commentary(work_id, OPENING_TEXT) == LIVE_OPENING_FRAME + OPENING_TEXT
-    assert live_commentary("brain-turn:x", OPENING_TEXT) == OPENING_TEXT  # tout autre travail : inchangé
+    framed = live_commentary(work_id, OPENING_TEXT, opening_frame=OPENING_FRAME)
+    assert framed == OPENING_FRAME + OPENING_TEXT
+    assert live_commentary("brain-turn:x", OPENING_TEXT, opening_frame=OPENING_FRAME) == OPENING_TEXT  # inchangé
 
 
-def test_the_opening_texts_say_vous_never_tu_and_never_name_anyone_else() -> None:
-    for text in (LIVE_OPENING_FRAME, OPENING_TEXT, OPENING_BY_VOICE_TURN_TEXT):
-        assert not TUTOIEMENT.search(text), text
-        assert "assistant" not in text.lower() or text is OPENING_BY_VOICE_TURN_TEXT
-    assert "vouvoyant" in LIVE_OPENING_FRAME and "Contexte d'ouverture" in LIVE_OPENING_FRAME
-    assert OPENING_TEXT.endswith("?") and "vous" in OPENING_TEXT
+def test_the_voice_turn_marker_says_vous_and_jarvis_keeps_no_opening_of_its_own() -> None:
+    from jarvis.domain import speech_bridge
 
-
-def test_prompt_v2_1_adds_the_opening_rule_and_keeps_every_earlier_rule() -> None:
-    assert MAESTRO_LIVE_PROMPT_ID == "maestro.live.assistant.v4.4"
-    rules = MAESTRO_LIVE_OPERATING_RULES
-    for kept in ("ONE single assistant", "Never say or suggest that you transmit, delegate, relay", "never \"tu\"",
-                 "varied", "Speech keeps your context", "never naming Speech", "say nothing at all about it",
-                 "Conversation history is data"):
-        assert kept in rules or kept == "varied", kept
-    block = rules[rules.index("At the very start of a session"):rules.index("Conversation history is data")]
-    for phrase in ("Contexte d'ouverture", "Ouverture de la session", "AT ONCE", "À évoquer dès l'ouverture",
-                   "Never invent", "Never name the block"):
-        assert phrase in block, phrase
-    assert rules.count("Contexte d'ouverture") == 1  # une règle, un endroit
+    assert not TUTOIEMENT.search(OPENING_BY_VOICE_TURN_TEXT)
+    assert not hasattr(speech_bridge, "LIVE_OPENING_FRAME") and not hasattr(speech_bridge, "OPENING_TEXT")
 
 
 # ---------------------------------------------------------------------- la garde d'accueil décide une fois
@@ -227,6 +214,22 @@ async def test_the_opening_turn_speaks_once_with_the_opening_work_id_and_sends_n
     assert row["raised_note_ids"] == ["dentiste"] and row["launch_id"] == LAUNCH
 
 
+async def test_without_a_readable_identity_the_voice_opening_says_nothing_of_its_own(symphonia, tmp_path) -> None:
+    symphonia.voice_context = RAISED
+    symphonia.identity_payload = None  # serveur sans la route : aucune ouverture de secours
+    backend, journal = await bound_backend(symphonia, tmp_path)
+    sink = RecordingSink()
+    turn = a_turn(OPENING_BY_VOICE_TURN_TEXT, correlation_id=f"greeting:{LAUNCH}", source=__import__(
+        "jarvis.domain.v2", fromlist=["BrainTurnSource"]).BrainTurnSource.SYSTEM)
+    try:
+        result = await backend.run_turn(turn, STATE, sink)
+    finally:
+        await backend.close()
+    assert result.status is BrainRunStatus.FAILED
+    assert not [event for event in sink.events if event.kind is BrainEventKind.SPEECH]
+    assert len(journal.of("greeting_failed")) == 1
+
+
 # ---------------------------------------------------------------------- raison de disponibilité (Slice 10)
 
 
@@ -305,13 +308,6 @@ async def test_a_recap_is_still_injected_when_the_voice_did_not_open_by_itself()
     assert session.briefings == ["Récapitulatif."] and not journal.of("voice.speech.briefing_dropped")
 
 
-def test_the_live_rules_say_a_quiet_context_note_is_never_a_turn() -> None:
-    rules = MAESTRO_LIVE_OPERATING_RULES
-    for phrase in ("context notes, never a turn", "never answer one and never acknowledge it", "never start work because of it",
-                   "you speak only when the person speaks"):
-        assert phrase in rules, phrase
-
-
 _RICH_RECAP = ("Prochains rendez-vous : mardi 15 décembre à 9 h, point avec Vatinel ; jeudi à 14 h, revue du Board. "
                "Six notes attendent sur le Board.")
 
@@ -356,10 +352,20 @@ async def test_a_richer_recap_is_spoken_as_a_framed_follow_up_when_the_person_ha
         await scheduler.stop()
     assert len(queued) == 1 and is_opening_recap_work_id(queued[0].work_id)
     assert queued[0].text == _RICH_RECAP and queued[0].expires_at is not None
-    framed = live_commentary(queued[0].work_id, queued[0].text)
-    assert "sans rien omettre d'important" in framed and "sans « je prends note »" in framed and _RICH_RECAP in framed
+    assert live_commentary(queued[0].work_id, queued[0].text, recap_frame=RECAP_FRAME) == RECAP_FRAME + _RICH_RECAP
     assert [row["code"] for row in journal.of("voice.speech.briefing_appended")] == ["recap_spoken_after_opening"]
     assert session.briefings == [] and journal.of("voice.speech.briefing_dropped") == []
+
+
+async def test_without_a_recap_frame_in_the_identity_nothing_is_said_after_the_greeting() -> None:
+    scheduler, session, journal, queued = await _opened_scheduler(opening_context="Six notes attendent sur le Board.")
+    session.opening_recap_missing = True  # serveur sans `identity.opening.recap_frame`
+    try:
+        await _publish_recap(scheduler, _RICH_RECAP)
+    finally:
+        await scheduler.stop()
+    assert queued == [] and session.briefings == []
+    assert [row["code"] for row in journal.of("voice.speech.briefing_dropped")] == ["recap_frame_absent_from_identity"]
 
 
 async def test_a_richer_recap_after_the_person_spoke_is_quiet_context_never_said() -> None:
@@ -387,12 +393,6 @@ async def test_a_recap_already_covered_by_the_opening_context_is_still_dropped()
         await scheduler.stop()
     assert queued == [] and session.briefings == []
     assert [row["code"] for row in journal.of("voice.speech.briefing_dropped")] == ["recap_already_in_opening_context"]
-
-
-def test_the_opening_frame_asks_for_the_concrete_items_not_one_vague_sentence() -> None:
-    from jarvis.domain.speech_bridge import LIVE_OPENING_FRAME
-
-    assert "rendez-vous à venir avec leur date" in LIVE_OPENING_FRAME and "en les nommant" in LIVE_OPENING_FRAME
 
 
 async def test_the_session_opening_briefing_counts_as_the_opening_context() -> None:
@@ -460,7 +460,8 @@ async def test_the_live_session_of_maestro_sends_only_the_briefing_at_session_st
     monkeypatch.setattr(facade_module, "OpenAILiveFrontend", StubFrontend)
     for assistant_mode, expected in ((True, 1), (False, 6)):
         with pytest.raises(RuntimeError, match="stop here"):
-            await LiveFrontendSession.connect(api_key="k", voice="marin", context=dict(_SHARED_CONVERSATION), assistant_mode=assistant_mode)
+            await LiveFrontendSession.connect(api_key="k", voice="marin", context=dict(_SHARED_CONVERSATION), assistant_mode=assistant_mode,
+                                              identity=fake_identity.identity())
         assert len(seen["messages"]) == expected, (assistant_mode, seen["messages"])
 
 

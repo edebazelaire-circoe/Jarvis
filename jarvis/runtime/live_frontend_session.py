@@ -10,7 +10,7 @@ from dataclasses import replace
 import uuid
 
 from jarvis.adapters.openai_live_frontend import OpenAILiveFrontend, aiohttp_live_connector
-from jarvis.domain.live_prompt import ASSISTANT_PROMPT_COMPATIBILITY
+from jarvis.domain.maestro_identity import IDENTITY_PROMPT_SOURCE, MaestroIdentity, unavailable_message
 from jarvis.domain.prompt_registry import PromptTarget
 from jarvis.domain.speech_bridge import (
     is_progress_work_id, live_commentary, parse_event_interrupt_work_id,
@@ -253,6 +253,11 @@ class LiveFrontendSession:
         self.start_summary: dict[str, object] | None = None
         #: S16d : le texte (borné) du contexte initial servi, journalisé par `attach_core` (`voice.initial_context.served`).
         self.initial_context_texts: list[dict[str, str]] | None = None
+        #: Cadre de la parole d'ouverture, lu dans l'identité (mode assistant).
+        self.opening_frame = ""
+        #: Cadre du complément d'accueil ; `opening_recap_missing` : l'identité n'en sert pas (rien après l'accueil).
+        self.opening_recap_frame = ""
+        self.opening_recap_missing = False
 
     @classmethod
     async def connect(cls, *, api_key: str, voice: str, context: dict[str, object],
@@ -261,16 +266,27 @@ class LiveFrontendSession:
                       start_timeout_s: float = 15.0, ack_timeout_s: float = 15.0,
                       close_timeout_s: float = 5.0, queue_limit: int = 256,
                       core=None, prompt_overrides=None, assistant_mode: bool = False,
-                      voice_description: str | None = None, **_unused):
+                      voice_description: str | None = None, identity: MaestroIdentity | None = None, **_unused):
         mode = architecture_config or DuplexVoiceConfig(VoiceModelRef("openai", DEFAULT_LIVE_MODEL))
         from jarvis.runtime.prompt_runtime import prompt_channel, prompt_evidence, resolve_prompt
-        # Mode assistant Symphonia : règles de Maestro (réflexes seulement, le PA seul Core), `live_prompt.py`.
-        compatibility = ASSISTANT_PROMPT_COMPATIBILITY if assistant_mode else "explicit"
-        resolution = resolve_prompt(
-            PromptTarget("conversation", "duplex", "openai", mode.conversation_model.model_id, compatibility, "session"),
-            overrides=prompt_overrides,
-            variables={"context": context},
-        )
+        # Mode assistant Symphonia : l'identité de Maestro est celle que Symphonia détient ; aucune n'est embarquée ici.
+        if assistant_mode:
+            if identity is None:
+                raise RuntimeError(unavailable_message("Aucune identité reçue pour cette séance."))
+            instructions = identity.instructions_for(voice)
+            evidence = {"program_id": IDENTITY_PROMPT_SOURCE, "prompt_ids": [identity.rules_id],
+                        "layer_revisions": [str(identity.revision)],
+                        "static_fingerprint": hashlib.sha256(instructions.encode("utf-8")).hexdigest(),
+                        "render_fingerprint": hashlib.sha256(instructions.encode("utf-8")).hexdigest(),
+                        "channel": "session.instructions", "application": "sent"}
+        else:
+            resolution = resolve_prompt(
+                PromptTarget("conversation", "duplex", "openai", mode.conversation_model.model_id, "explicit", "session"),
+                overrides=prompt_overrides,
+                variables={"context": context},
+            )
+            instructions = prompt_channel(resolution, "session.instructions")
+            evidence = prompt_evidence(resolution, application="sent", channel="session.instructions")
         session_id = str(uuid.uuid4())
         owner = DurableLiveSessionOwner(core, session_id) if core is not None else None
         frontend = OpenAILiveFrontend(
@@ -281,15 +297,22 @@ class LiveFrontendSession:
         )
         session = cls(frontend, session_id, poll_interval_s=poll_interval_s,
                       lifecycle_owner=owner,
-                      prompt_evidence=prompt_evidence(resolution, application="sent", channel="session.instructions"),
+                      prompt_evidence=evidence,
                       brain_orchestration=mode.brain_orchestration, converse_only=bool(assistant_mode))
+        session.opening_frame = identity.opening_frame if assistant_mode else ""
+        session.opening_recap_frame = identity.opening_recap_frame if assistant_mode else ""
+        session.opening_recap_missing = bool(assistant_mode and not identity.opening_recap_frame)
         if owner is not None:
             owner.set_fenced_callback(session._on_fenced)
         # Voix originale (PM-D5) : sa description suit les règles, dans un bloc délimité qui ne règle que le jeu ;
         # la note est raccourcie pour tenir dans la borne, jamais les règles (`voice_profiles.with_performance_note`).
         from jarvis.runtime.voice_profiles import with_performance_note
-        instructions, session.performance_note = with_performance_note(
-            prompt_channel(resolution, "session.instructions"), voice_description)
+        if assistant_mode:
+            # Déjà composée par Symphonia, pour sa voix seulement (`instructions_for`).
+            added = identity.note_added and voice == identity.session_voice
+            session.performance_note = {"added": added}
+        else:
+            instructions, session.performance_note = with_performance_note(instructions, voice_description)
         # Le briefing d'ouverture remis à la voix : l'ordonnanceur s'en sert pour ne pas redire un récapitulatif de
         # Speech qui n'en dirait pas plus (`SpeechScheduler._recap_covered_by_opening`).
         briefing = context.get(CONTEXT_BRIEFING_KEY) if isinstance(context, dict) else None
@@ -313,7 +336,7 @@ class LiveFrontendSession:
             "delegation": "none" if assistant_mode else "client", "store": False,
             # The Live start payload carries no VAD / eagerness / silence setting: turn-taking is the provider's.
             "turn_detection": "provider_managed", "assistant_mode": bool(assistant_mode),
-            "voice_description": bool(voice_description), "brain_orchestration": str(mode.brain_orchestration)}
+            "voice_description": bool(session.performance_note.get("added")), "brain_orchestration": str(mode.brain_orchestration)}
         operation = session._operation()
         # No durable lease and no provider socket exist until the exact bounded
         # startup payload has passed validation.
@@ -830,7 +853,9 @@ class LiveFrontendSession:
         # reconnexion partent en contexte de session (`null`), comme avant.
         # Une publication de Speech (Slice 03 maestro-brains-v1) est encadrée : « avec tes mots », ou « mot pour mot »
         # pour le seul verbatim. Toute autre parole part telle quelle.
-        await self._append_chunked("commentary", live_commentary(request.work_id, request.text),
+        await self._append_chunked("commentary", live_commentary(request.work_id, request.text,
+                                                   opening_frame=self.opening_frame,
+                                                   recap_frame=self.opening_recap_frame),
                                    correlation if delegation is None else
                                    replace(correlation, provider_delegation_id=ProviderDelegationId(delegation)))
         return output_id or str(uuid.uuid4())

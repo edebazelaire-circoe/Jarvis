@@ -67,8 +67,9 @@ from jarvis.adapters.symphonia_followups import TurnFollowUps
 from jarvis.adapters.symphonia_utterances import SendOutcome, UtteranceOutbox
 from jarvis.core.speech_observations import SpeechObservationFeed
 from jarvis.domain.maestro_brains import BRAINS_PATH, BrainsSnapshot, SpeechAnnouncement, observations_request
+from jarvis.domain.maestro_identity import IDENTITY_PATH, INVALID as IDENTITY_INVALID, MaestroIdentity
 from jarvis.domain.speech_bridge import (
-    NOTICE_CHANNEL_KEY, NOTICE_CHANNEL_QUIET, OPENING_BY_VOICE_TURN_TEXT, OPENING_TEXT,
+    NOTICE_CHANNEL_KEY, NOTICE_CHANNEL_QUIET, OPENING_BY_VOICE_TURN_TEXT,
     BridgeItem, Delivery, PublicationInbox, event_interrupt_work_id, opening_work_id,
     question_opened_work_id, question_slot_key, quiet_context_texts,
 )
@@ -1833,9 +1834,17 @@ class SymphoniaPersonalAssistantBrainBackend:
     async def _open_by_voice(self, turn: BrainTurnInput, launch_id: str, work_id: str,
                              emit: BrainEventSink) -> BrainTurnResult:
         """Speech tient la voix : la voix accueille tout de suite, d'elle-même, à partir du contexte d'ouverture qu'elle a
-        reçu en briefing. Aucun tour n'est confié au PA ; la seule parole est `speech_opening:<launch_id>` (cadre
-        `LIVE_OPENING_FRAME` sur GPT-Live). Rien n'est écrit au Chat par ce tour : ce que la voix dit y arrive par son registre."""
+        reçu en briefing. Aucun tour n'est confié au PA ; la seule parole est `speech_opening:<launch_id>` : le texte
+        d'ouverture de l'identité détenue par Symphonia (et son cadre, posé par Voice sur GPT-Live). Identité illisible :
+        rien n'est dit, la cause va au journal. Rien n'est écrit au Chat par ce tour : ce que la voix dit y arrive par son registre."""
 
+        try:
+            payload = await self.connection.call("GET", IDENTITY_PATH, operation="maestro_identity_read")
+            opening_text = MaestroIdentity.from_payload(payload).opening_text
+        except SymphoniaCallError as exc:
+            return await self._greeting_unsent(turn, work_id, TurnFailure.NOT_READY_ERROR, exc.code, emit)
+        except WireError:
+            return await self._greeting_unsent(turn, work_id, TurnFailure.NOT_READY_ERROR, IDENTITY_INVALID, emit)
         await emit.emit(BrainEvent(kind=BrainEventKind.ACCEPTED, conversation_id=turn.conversation_id,
                                    correlation_id=turn.correlation_id, work_id=work_id,
                                    public_summary="Ouverture par la voix."))
@@ -1843,7 +1852,7 @@ class SymphoniaPersonalAssistantBrainBackend:
         await emit.emit(BrainEvent(
             kind=BrainEventKind.SPEECH, conversation_id=turn.conversation_id, correlation_id=turn.correlation_id,
             work_id=work_id,
-            speech=SpeechRequest(conversation_id=turn.conversation_id, text=OPENING_TEXT, kind=SpeechKind.RESULT,
+            speech=SpeechRequest(conversation_id=turn.conversation_id, text=opening_text, kind=SpeechKind.RESULT,
                                  priority=SpeechPriority.HIGH, correlation_id=turn.correlation_id,
                                  work_id=opening_id, supersedes_key=opening_id)))
         recap = self.connection.voice_recap

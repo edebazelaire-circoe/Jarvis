@@ -131,7 +131,7 @@ miroir validé (fixture `voice_recap.json`, copie à l'octet) ; un contexte hors
 vide, puis les éléments permanents ; `selected_voice_context` le sert en premier dans les 3000 octets du briefing (les tours
 récents gardent le reste du budget de 8192). Speech lié et contexte reçu (`opens_by_voice`) : la garde d'accueil de Core ouvre un
 tour système `OPENING_BY_VOICE_TURN_TEXT` (issue `opened_by_voice`) ; le backend n'envoie RIEN au PA et émet la seule parole
-`speech_opening:<launch_id>` (`OPENING_TEXT`, cadre `LIVE_OPENING_FRAME` sur GPT-Live) : la voix accueille aussitôt, puis évoque le
+`speech_opening:<launch_id>` (texte `identity.opening.text`, cadre `identity.opening.frame` sur GPT-Live, détenus par Symphonia) : la voix accueille aussitôt, puis évoque le
 point « à évoquer » s'il y en a un (règle du prompt `maestro.live.assistant.v2.4`). Journal : `voice.launch_opening.greeted`
 (`bind_to_request_ms` ; le premier son se lit à `voice.latency.output_first_write` du même `work_id`). Speech non lié, séance
 non ouverte ou demande de la page : l'accueil du PA d'aujourd'hui (L7). Raison de disponibilité ajoutée :
@@ -177,7 +177,7 @@ backend (`next_notices`, rendues aussitôt, même pendant le tour) :
    (`fallback: speech_deadline`) est faite par l'hôte Symphonia (Q4 = C), arrive comme n'importe quelle publication :
    Jarvis n'invente jamais un contenu.
 
-**Règles de Live** (`live_prompt.py`, `maestro.live.assistant.v3`, un seul endroit) : voir § *Voix conversationnelle (S4)*
+**Règles de Live** (détenues par Symphonia, voir [voice-profiles.md](voice-profiles.md) § 3.1) : voir § *Voix conversationnelle (S4)*
 ci-dessous ; la règle « le contenu d'une réponse n'arrive que par un briefing de Speech » (v2) est remplacée par F2/F3
 (task `maestro-fluid-conversation`). Un commentary « Point d'étape » = UNE phrase très courte, celle de Symphonia, sans rien ajouter.
 

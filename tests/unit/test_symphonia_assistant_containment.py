@@ -34,7 +34,8 @@ from jarvis.domain.symphonia_assistant import (
 from jarvis.runtime import assistant_containment as C
 from jarvis.runtime.assistant_status import LOCAL_BLOCK, AssistantStatusView, assistant_block_from_health
 from jarvis.runtime.control_center import SETTINGS_ERROR_CODE_HEADER, ControlCenter
-from jarvis.domain.live_prompt import LIVE_PROMPT_ID, MAESTRO_LIVE_PROMPT_ID
+from jarvis.domain.live_prompt import LIVE_PROMPT_ID
+from jarvis.domain.maestro_identity import IDENTITY_PROMPT_SOURCE
 from jarvis.domain.voice_architecture import DuplexVoiceConfig, VoiceConfigError
 from jarvis.runtime.voice_composition import resolve_voice_composition
 from jarvis.runtime.voice_switch import plan_voice_switch
@@ -172,7 +173,7 @@ def test_the_assistant_duplex_identity_carries_the_maestro_prompt_not_the_local_
     assert local_same_selection.assistant_mode is False
     # Même sélection, autres règles : l'identité change (la Voix locale n'est jamais prise pour celle de Maestro).
     assert assistant.configuration_id != local_same_selection.configuration_id
-    assert MAESTRO_LIVE_PROMPT_ID != LIVE_PROMPT_ID
+    assert IDENTITY_PROMPT_SOURCE != LIVE_PROMPT_ID
 
 
 @pytest.mark.parametrize("value", ["simple", "front_brain", "legacy", "Duplex", "", 1, True, ["duplex"]])

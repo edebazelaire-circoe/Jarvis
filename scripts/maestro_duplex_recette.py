@@ -377,12 +377,25 @@ def assistant_config(model: str):  # noqa: ANN201 - DuplexVoiceConfig
     return replace(composition.selection.config, conversation_model=VoiceModelRef("openai", model))
 
 
+def recette_identity(voice: str, description: str | None):  # noqa: ANN201 - MaestroIdentity
+    """Une identité de recette, pas celle de Maestro (détenue par Symphonia) : la recette mesure le fournisseur."""
+
+    from jarvis.domain.maestro_identity import MaestroIdentity
+    from jarvis.runtime.voice_profiles import with_performance_note
+    instructions, note = with_performance_note(
+        "Session de recette technique. Réponds en français, en une phrase courte.", description)
+    return MaestroIdentity(held=False, revision=0, rules_id="recette", instructions=instructions, addition="",
+                           live_voice="", previous_voice="", custom_voices=(), session_voice=voice,
+                           note_added=bool(note["added"]))
+
+
 async def open_live(key: str, recorder: Recorder, model: str, *, voice: str, description: str | None = None):
     from jarvis.adapters.openai_live_frontend import aiohttp_live_connector
     from jarvis.runtime.live_frontend_session import LiveFrontendSession
     return await LiveFrontendSession.connect(
         api_key=key, voice=voice, context={}, connector=recorder.connector(aiohttp_live_connector(key)),
-        architecture_config=assistant_config(model), assistant_mode=True, voice_description=description)
+        architecture_config=assistant_config(model), assistant_mode=True,
+        identity=recette_identity(voice, description))
 
 
 async def drain(session) -> None:  # noqa: ANN001
